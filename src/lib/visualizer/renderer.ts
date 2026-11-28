@@ -37,6 +37,7 @@ import { drawColorGradeFilter } from './color-grade'
 import { drawGradientMapFilter } from './gradient-map-filter'
 import { drawHalationFilter } from './halation-filter'
 import { drawExposureFilter } from './exposure-filter'
+import { drawThermalFilter } from './thermal-filter'
 import { drawTextureFilter } from './texture-filter'
 import { drawDitherFilter } from './dither-filter'
 import { drawPolaroidFilter } from './polaroid-filter'
@@ -289,6 +290,12 @@ export function renderFrame(rc: RenderContext, frame: AudioFrame, config: Studio
   // a B&W/sepia grade feeds the film stock, before the halation glow so
   // highlights bloom over the graded tones.
   drawExposureFilter(rc, config.exposureFilter, frame, transparent)
+  // Thermal camera — the whole picture re-read as sensor imaging (thermal
+  // heat map / white-hot infrared / UV blacklight / night-vision tube) on a
+  // recolorable temperature ramp, with a hot-end bloom. A color/grade stage
+  // after the film stock: the halation glow lands ON the sensor print, and
+  // the texture / poster layers that follow sit over it.
+  drawThermalFilter(rc, config.thermalFilter, frame, transparent)
   // Halation — the film highlight-bleed glow (effect.app's Halation effect):
   // bright spots of the GRADED picture bloom red/orange halos. After the
   // color stage so the glow lands on the finished tones, before the

@@ -17,6 +17,7 @@ import { DitherFilterSection } from '@/components/studio/dither-filter-section'
 import { VignetteFilterSection } from '@/components/studio/vignette-filter-section'
 import { ShakeFilterSection } from '@/components/studio/shake-filter-section'
 import { StrobeFilterSection } from '@/components/studio/strobe-filter-section'
+import { ThermalFilterSection } from '@/components/studio/thermal-filter-section'
 import { LayersSection } from '@/components/studio/layers-section'
 
 /**
@@ -94,6 +95,10 @@ export function FiltersTab() {
 
       {/* Strobe — random-interval color inversion + beat flashes + tintable negative */}
       <StrobeFilterSection />
+
+      {/* Thermal camera — four sensor simulations (thermal / infrared /
+          UV light / night vision) over a recolorable temperature ramp */}
+      <ThermalFilterSection />
 
       {/* Layers — keep the moving layers colored above every filter.
           (The Polaroid wall lives in the Style tab: it is a background

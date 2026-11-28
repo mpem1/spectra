@@ -1293,6 +1293,58 @@ export interface StrobeFilterConfig {
 }
 
 /**
+ * Thermal camera filter — four sensor simulations over the whole finished
+ * picture: every pixel's color reads as a "temperature" through the mode's
+ * sensor weights (standard brightness on the heat map, warm-biased on the
+ * infrared sensor, cool-biased under the blacklight, green-biased in the
+ * night-vision tube) and lands on a recolorable three-color palette ramp —
+ * thermal's ironbow, infrared's white-hot sensor, UV light's blacklight
+ * wash and night vision's green phosphor. The dark floor lifts per mode so
+ * the amplified sensors never show true black, Contrast snaps the tones
+ * toward the ramp's ends, Glow blooms the hot end, and React to beat surges
+ * the temperature on the song's low end. Deterministic like every
+ * full-frame filter; skipped on transparent backgrounds.
+ */
+export type ThermalModeId = 'thermal' | 'infrared' | 'uv' | 'nightvision'
+
+export interface ThermalFilterConfig {
+  enabled: boolean
+  /** Which sensor simulation runs ('thermal' = the ironbow heat map,
+   *  'infrared' = the white-hot IR sensor, 'uv' = the blacklight,
+   *  'nightvision' = the green phosphor tube). Absent in old saves →
+   *  'thermal'. */
+  mode: ThermalModeId
+  /** The palette's dark end as '#rrggbb' — even the frame's blacks take
+   *  this color's wash on the lifted-floor modes. Garbage falls back to
+   *  the mode's factory pick in the renderer. Absent in old saves → the
+   *  factory pick. */
+  colorLow: string
+  /** The palette's mid as '#rrggbb' (the ramp body around the middle of
+   *  the temperature range). Absent in old saves → the factory pick. */
+  colorMid: string
+  /** The palette's hot end as '#rrggbb' — the ramp caps slightly toward
+   *  white above it (the white-hot end every sensor paints). Absent in
+   *  old saves → the factory pick. */
+  colorHigh: string
+  /** Strength 0..1 — how much of the sensor print takes over (below 1
+   *  the untouched picture fades back through). Absent in old saves → 1. */
+  strength: number
+  /** Contrast 0..1 — the temperature gain around the middle (higher snaps
+   *  the tones harder toward the ramp's ends). Absent in old saves → 0.4. */
+  contrast: number
+  /** Glow 0..1 — the additive bloom over the hot end (a tight + wide
+   *  blurred copy of the mapped frame, tinted by the palette). Absent in
+   *  old saves → 0.2. */
+  glow: number
+  /** React to beat — the frame's temperature surges toward the hot end on
+   *  the song's low end and the glow swells with it; between kicks the
+   *  look rests exactly where it was dialed. Absent in old saves → false. */
+  beatReactive: boolean
+  /** How hard the beat surge hits, 0..1 (only matters when beatReactive) */
+  beatStrength: number
+}
+
+/**
  * Phosphor monitor filter — the lo-fi sci-fi video-tube look: the whole
  * picture is repainted as glowing vertical lines or columns of short
  * horizontal dashes (one sample per cell, tone → shade of the picked
@@ -2205,6 +2257,10 @@ export interface StudioConfig {
   /** Full-frame strobe post-pass (random-interval color inversion + beat
    *  flashes, tintable negative) */
   strobeFilter: StrobeFilterConfig
+  /** Full-frame thermal-camera post-pass (four sensor simulations —
+   *  thermal / infrared / UV light / night vision — over a recolorable
+   *  three-color palette ramp) */
+  thermalFilter: ThermalFilterConfig
   /** How the moving layers interact with the full-frame filter chain */
   layers: LayersConfig
   /** Imported font library — shared by the lyrics and the title card */
@@ -3043,6 +3099,22 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     colorOverlay: false,
     overlayColor: '#ff3b5c',
     randomColorOnBeat: false,
+    beatReactive: false,
+    beatStrength: 0.5,
+  },
+  thermalFilter: {
+    enabled: false,
+    // The heat map first — the classic ironbow look — with the ironbow's
+    // own three-color ramp (near-black plum → crimson → gold, capped
+    // white-hot), the temperature gain at a visible-but-not-crushed punch,
+    // a soft glow over the hot end and the beat surge off until asked.
+    mode: 'thermal',
+    colorLow: '#08020e',
+    colorMid: '#b02240',
+    colorHigh: '#ffc233',
+    strength: 1,
+    contrast: 0.4,
+    glow: 0.2,
     beatReactive: false,
     beatStrength: 0.5,
   },
