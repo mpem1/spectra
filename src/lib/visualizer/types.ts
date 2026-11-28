@@ -3105,11 +3105,12 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   thermalFilter: {
     enabled: false,
     // The heat map first — the classic ironbow look — with the ironbow's
-    // own three-color ramp (near-black plum → crimson → gold, capped
-    // white-hot), the temperature gain at a visible-but-not-crushed punch,
+    // own three-color ramp (deep violet → crimson → gold, capped
+    // white-hot; the cold end is the ironbow's dark purple, not black),
+    // the temperature gain at a visible-but-not-crushed punch,
     // a soft glow over the hot end and the beat surge off until asked.
     mode: 'thermal',
-    colorLow: '#08020e',
+    colorLow: '#36006a',
     colorMid: '#b02240',
     colorHigh: '#ffc233',
     strength: 1,

@@ -4,9 +4,10 @@
  * weights, then lands on a recolorable palette ramp:
  *
  *   · Thermal — the heat-map camera: standard Rec.709 brightness reads as
- *     temperature on the classic ironbow ramp (near-black plum → crimson →
- *     gold → white-hot). The signature comes from the ramp shape: the dark
- *     toe stays dark a while, then the tones rush through red and orange.
+ *     temperature on the classic ironbow ramp (deep violet → magenta →
+ *     crimson → gold → white-hot). The ironbow's cold end is the purple,
+ *     not black — real sensors paint their coldest areas a dark violet-blue
+ *     and the tones rush through magenta and red on the way to orange.
  *   · Infrared — the white-hot IR sensor: a warm-biased reading (red is
  *     read hard, blue barely at all — skin and warm surfaces flare, foliage
  *     sinks) on a maroon → burnt-orange → pale-peach ramp capped toward
@@ -71,7 +72,7 @@ export const THERMAL_MODES: ThermalMode[] = [
     sub: 'heat map · ironbow',
     weights: [0.2126, 0.7152, 0.0722],
     floor: 0,
-    palette: { low: '#08020e', mid: '#b02240', high: '#ffc233' },
+    palette: { low: '#36006a', mid: '#b02240', high: '#ffc233' },
   },
   {
     id: 'infrared',
