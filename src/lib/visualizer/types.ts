@@ -510,6 +510,13 @@ export interface PulseImageConfig {
   outlineWidth: number
   /** Outline color (#rgb / #rrggbb / #rrggbbaa) */
   outlineColor: string
+  /** Beveled edge treatment: a light ramp carved into the image's top-left
+   *  inner edge and a shadow ramp on the bottom-right (clipped to its own
+   *  alpha), so flat logos read embossed / 3D */
+  bevel: boolean
+  /** Bevel depth 0..1 — the edge ramps' width as % of the larger image
+   *  dimension (up to 10%); missing on old saves → 0.35 */
+  bevelDepth: number
   /** Layer order vs. the vinyl & visualizer (same semantics as the bars) */
   layer: 'front' | 'back'
 }
@@ -3058,6 +3065,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     outline: false,
     outlineWidth: 0.4,
     outlineColor: '#ffffff',
+    bevel: false,
+    bevelDepth: 0.35,
     layer: 'front',
   },
 }

@@ -11,7 +11,10 @@
  * outlined shape and tinted per frame, so it radiates outward from the
  * outline and follows its contour. The mask is baked from stacked shadow
  * casts (a hot rim plus a dense wide falloff) and composited additively,
- * scaled by the strength dial — a real shine, not a faint tint.
+ * scaled by the strength dial — a real shine, not a faint tint. Optional
+ * beveled edges: a light ramp carved into the artwork's top-left inner
+ * edge and a shadow ramp on the bottom-right (clipped to its own alpha,
+ * depth-controlled) so a flat logo reads embossed.
  * Deterministic: everything derives from the AudioFrame + config.
  */
 import type { AudioFrame, GradientConfig, PulseImageConfig, RenderContext } from './types'
@@ -315,6 +318,123 @@ function tintedGlow(entry: GlowEntry, color: string): HTMLCanvasElement | null {
   return entry.scratch
 }
 
+/* ------------------------------- bevel edges ------------------------------- */
+/* The classic emboss carved INTO the artwork's own pixels, clipped to its
+ * alpha: a light ramp hugging the top-left inner edge (light from up-left)
+ * and a shadow ramp on the bottom-right. Each ramp is built once per image
+ * + depth from the silhouette: the shape minus a copy of itself shifted
+ * away from the light leaves the crescent along that inner edge, and
+ * stamping crescents at 1×, 2× and 3× the base step with falling alpha
+ * makes a stepped ramp that reads as a facet, not a sticker outline. The
+ * two bands are colorized once (white / black) and composited per frame
+ * 'source-atop' over the sprite — transparent holes stay untouched and
+ * translucent fills catch the lighting too. Cached by depth; rebuilt only
+ * when the depth slider moves. */
+
+interface BevelEntry {
+  highlight: HTMLCanvasElement
+  shadow: HTMLCanvasElement
+  depth: number
+}
+const bevelEntries = new WeakMap<HTMLImageElement, BevelEntry>()
+
+const BEVEL_STEPS = 3 // crescents per ramp (the facet's inward fade)
+const BEVEL_STEP_ALPHA = [1, 0.55, 0.28] // outer edge → inner
+
+function bevelBandsOf(img: HTMLImageElement, cfg: PulseImageConfig): BevelEntry | null {
+  const nw = img.naturalWidth
+  const nh = img.naturalHeight
+  if (nw <= 0 || nh <= 0) return null // SVG without intrinsic size — skip
+  const depthPx = clamp01(cfg.bevelDepth ?? 0.35) * 0.1 * Math.max(nw, nh)
+  if (depthPx < 0.75) return null // sub-pixel depth — nothing to see
+  const cached = bevelEntries.get(img)
+  if (cached && cached.depth === depthPx) return cached
+
+  const sil = silhouetteOf(img, '#000000')
+  if (!sil) return null
+
+  // One crescent alpha-mask: the silhouette minus a copy shifted (dx, dy)
+  // — the inner band along the edge that faces AWAY from the shift.
+  const crescent = (dx: number, dy: number): HTMLCanvasElement | null => {
+    const c = document.createElement('canvas')
+    c.width = nw
+    c.height = nh
+    const g = c.getContext('2d')
+    if (!g) return null
+    g.drawImage(sil, 0, 0)
+    g.globalCompositeOperation = 'destination-out'
+    g.drawImage(sil, dx, dy)
+    g.globalCompositeOperation = 'source-in'
+    g.fillStyle = '#000000' // the fill color is irrelevant — alpha only
+    g.fillRect(0, 0, nw, nh)
+    return c
+  }
+
+  // A ramp = 3 crescents stepping inward (the shift grows 1×..3×) stamped
+  // over each other with falling alpha, then colorized in one 'source-in'
+  // pass.
+  const ramp = (dirX: number, dirY: number, color: string): HTMLCanvasElement | null => {
+    const c = document.createElement('canvas')
+    c.width = nw
+    c.height = nh
+    const g = c.getContext('2d')
+    if (!g) return null
+    for (let s = 0; s < BEVEL_STEPS; s++) {
+      const k = s + 1
+      const band = crescent(dirX * k * depthPx, dirY * k * depthPx)
+      if (!band) return null
+      g.globalAlpha = BEVEL_STEP_ALPHA[s]
+      g.drawImage(band, 0, 0)
+    }
+    g.globalAlpha = 1
+    g.globalCompositeOperation = 'source-in'
+    g.fillStyle = color
+    g.fillRect(0, 0, nw, nh)
+    return c
+  }
+
+  // Light from up-left: the highlight crescents shift down-right (the band
+  // facing the light survives the subtraction), the shadows shift up-left.
+  const highlight = ramp(1, 1, '#ffffff')
+  const shadow = ramp(-1, -1, '#000000')
+  if (!highlight || !shadow) return null
+
+  const entry: BevelEntry = { highlight, shadow, depth: depthPx }
+  bevelEntries.set(img, entry)
+  return entry
+}
+
+/** One canvas per image: this frame's sprite (tinted or raw) with the
+ *  cached light/shadow ramps composited over it, clipped to the artwork's
+ *  alpha so transparent holes stay holes. */
+const bevelSprites = new WeakMap<HTMLImageElement, HTMLCanvasElement>()
+
+function beveledSprite(
+  img: HTMLImageElement,
+  sprite: HTMLImageElement | HTMLCanvasElement,
+  bands: BevelEntry,
+): HTMLImageElement | HTMLCanvasElement {
+  const nw = img.naturalWidth
+  const nh = img.naturalHeight
+  if (nw <= 0 || nh <= 0) return sprite
+  let bc = bevelSprites.get(img)
+  if (!bc) {
+    bc = document.createElement('canvas')
+    bc.width = nw
+    bc.height = nh
+    bevelSprites.set(img, bc)
+  }
+  const bg = bc.getContext('2d')
+  if (!bg) return sprite
+  bg.clearRect(0, 0, nw, nh)
+  bg.drawImage(sprite, 0, 0)
+  bg.globalCompositeOperation = 'source-atop'
+  bg.drawImage(bands.shadow, 0, 0)
+  bg.drawImage(bands.highlight, 0, 0)
+  bg.globalCompositeOperation = 'source-over'
+  return bc
+}
+
 /* -------------------------------- the layer -------------------------------- */
 
 export function drawPulseImage(
@@ -348,6 +468,14 @@ export function drawPulseImage(
   let sprite: HTMLImageElement | HTMLCanvasElement = img
   if (tint > 0.001) {
     sprite = tintSprite(img, mixHex(cfg.tintLow ?? '#ff3b5c', cfg.tintHigh ?? '#2bffa8', drive, tint))
+  }
+
+  // Stage 1.5 — bevel: carve the light/shadow ramps into the sprite's own
+  // pixels (clipped to its alpha), so a flat logo reads embossed. Runs
+  // after the tint so the beat wash sits UNDER the lighting.
+  if (cfg.bevel) {
+    const bands = bevelBandsOf(img, cfg)
+    if (bands) sprite = beveledSprite(img, sprite, bands)
   }
 
   // Stage 2 — outline layers, both derived from the artwork's silhouette

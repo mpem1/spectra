@@ -65,8 +65,9 @@ export function PulseImageSection() {
         A logo or emblem that floats over the scene and pulses with the music
         — it swells on the bass the same way the blob and radial styles
         react. PNG with transparency works best. Turn on Beat tint to wash
-        it in a color that shifts with the sound, or Outline to trace its
-        shape with a stroke the glow hugs.
+        it in a color that shifts with the sound, Outline to trace its
+        shape with a stroke the glow hugs, or Bevel to carve embossed edges
+        into the artwork itself.
       </p>
 
       {pulseImage.enabled ? (
@@ -178,6 +179,7 @@ export function PulseImageSection() {
                 { key: 'spin', label: 'Slow spin' },
                 { key: 'glow', label: 'Glow' },
                 { key: 'outline', label: 'Outline' },
+                { key: 'bevel', label: 'Bevel' },
               ] as const
             ).map(({ key, label }) => (
               <div key={key} className="flex h-8 items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/60 px-2.5">
@@ -201,6 +203,26 @@ export function PulseImageSection() {
               onChange={(spinSpeed) => patchPulseImage({ spinSpeed })}
               format={(v) => `${Math.round(v * 100)}%`}
             />
+          ) : null}
+
+          {pulseImage.bevel ? (
+            <div className="space-y-1.5">
+              <SliderRow
+                label="Bevel depth"
+                value={pulseImage.bevelDepth}
+                min={0.05}
+                max={1}
+                step={0.05}
+                onChange={(bevelDepth) => patchPulseImage({ bevelDepth })}
+                format={(v) => `${Math.round(v * 100)}%`}
+              />
+              <p className="text-[11px] leading-snug text-zinc-600">
+                Carves an embossed facet into the artwork's own edge — a
+                light ramp on the top-left, a shadow on the bottom-right.
+                Clipped to the image's shape, so transparent holes stay
+                untouched and the wider the depth the deeper the relief.
+              </p>
+            </div>
           ) : null}
 
           {pulseImage.glow ? (
