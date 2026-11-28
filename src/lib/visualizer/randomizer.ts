@@ -23,8 +23,10 @@
  *    section's picks and switches roll too: Orientation (and the vertical
  *    Side), the Mirror family (and the offset dials it uncovers), the Glow
  *    switch, the perspective Up/Down colors, the Serato colors pick, the
- *    Dot Sphere card's dot colors / orb face / beat swell, and the Image
- *    card's inner visualizer, switches, glow & bolt color modes,
+ *    Dot Sphere card's dot colors / orb face (its paint rolls 50/50 —
+ *    random deep color vs. a deep color matched to the Neon dot ramp) /
+ *    beat swell, and the Image card's inner visualizer, switches, glow &
+ *    bolt color modes,
  *  - 0–2 color tools (the Color tab effects),
  *  - 0–2 filters (the Filters tab effects),
  *  - the LAYERS switches (the Filters tab's Layers card): "Layers stay
@@ -252,6 +254,15 @@ function vividColor(): string {
 /** Deep backing — the tube/paper-behind-the-glow role: dark, hue-tinted. */
 function deepColor(): string {
   return hslHex(randHue(), 0.55 + Math.random() * 0.35, 0.06 + Math.random() * 0.1)
+}
+
+/** Deep backing keyed to the Dot Sphere's NEON dot ramp — the hue lands
+ *  anywhere between the electric-blue and hot-pink LED poles (the same
+ *  span dot-sphere-style weaves across the ball), dark like deepColor so
+ *  the additive LED dots keep their glow on top. The orb face's "matched
+ *  to the dots" roll. */
+function neonDotFaceColor(): string {
+  return hslHex(233 + Math.random() * 80, 0.7 + Math.random() * 0.25, 0.06 + Math.random() * 0.16)
 }
 
 /** Print ink — the dark print role (halftone ink, MacPaint ink). */
@@ -1044,7 +1055,12 @@ function rollShapeMotion(): string {
   // 3 — the color fields the picks uncover: perspective's own two-color
   // split (its card replaces the shared gradient — two vivid colors a
   // half-wheel apart), the image card's custom glow / bolt colors, the orb
-  // face's paint when it lands 'color'.
+  // face's paint when it lands 'color' — half the rolls a random deep
+  // color, half a color MATCHED to the dots when they ride the Neon ramp
+  // (deep navy↔plum keyed to the blue→pink LED span, so the black circle
+  // joins the dot palette without blowing out the additive dots; palette/
+  // picture dots have no fixed ramp to match, so they keep the random
+  // pick).
   if (viz0.style === 'perspective') {
     const hue = randHue()
     patch.perspUp = hslHex(hue, 0.7 + Math.random() * 0.25, 0.5 + Math.random() * 0.15)
@@ -1053,7 +1069,19 @@ function rollShapeMotion(): string {
   }
   if (patch.imgvizGlowMode === 'custom') patch.imgvizGlowColor = vividColor()
   if (patch.imgvizBoltMode === 'custom') patch.imgvizBoltColor = vividColor()
-  if (patch.dotSphereFace === 'color') patch.dotSphereFaceColor = deepColor()
+  if (patch.dotSphereFace === 'color') {
+    // The Dot colors pick rolls before the Orb face pick, so the rolled
+    // dot mode is already in the patch — read it (falling back to the
+    // swept slate's 'neon') to decide the face paint: 50% matched to the
+    // neon dot ramp when the dots are Neon, else the random deep color.
+    const dots = (patch.dotSphereColors as string | undefined) ?? 'neon'
+    if (dots === 'neon' && Math.random() < 0.5) {
+      patch.dotSphereFaceColor = neonDotFaceColor()
+      note('face matched to dots')
+    } else {
+      patch.dotSphereFaceColor = deepColor()
+    }
+  }
 
   if (Object.keys(patch).length) {
     useStudioStore.getState().patchVisualizer(patch as Partial<VisualizerConfig>)
