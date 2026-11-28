@@ -1294,25 +1294,32 @@ export interface StrobeFilterConfig {
 
 /**
  * Thermal camera filter — four sensor simulations over the whole finished
- * picture: every pixel's color reads as a "temperature" through the mode's
- * sensor weights (standard brightness on the heat map, warm-biased on the
- * infrared sensor, cool-biased under the blacklight, green-biased in the
- * night-vision tube) and lands on a recolorable three-color palette ramp —
- * thermal's ironbow, infrared's white-hot sensor, UV light's blacklight
- * wash and night vision's green phosphor. The dark floor lifts per mode so
- * the amplified sensors never show true black, Contrast snaps the tones
- * toward the ramp's ends, Glow blooms the hot end, and React to beat surges
- * the temperature on the song's low end. Deterministic like every
- * full-frame filter; skipped on transparent backgrounds.
+ * picture. A sensor does not see the photograph's colors, so the pass
+ * never maps "pixel brightness → palette color" (that is a color filter):
+ * it builds a temperature FIELD on the sensor's own low-resolution grid
+ * from the mode's physics — the heat map reads EMITTED heat (skin and
+ * lamps flare hot, open sky sinks cold, visible brightness is only a weak
+ * baseline), the near-IR film reads reflected infrared (foliage flashes
+ * white, blue sky drops to black), the blacklight reads FLUORESCENCE
+ * (whites and bright neon pop), the night-vision tube amplifies the dark
+ * into green phosphor — then diffuses the field like heat does (the
+ * low-res core melts fine texture) and maps it through a recolorable
+ * three-color palette ramp. Per-mode sensor artifacts: grain, tube speckle,
+ * edge falloff, floor lift. Contrast snaps the tones toward the ramp's
+ * ends, Glow blooms the hot end, and React to beat surges the temperature
+ * on the song's low end. Deterministic like every full-frame filter
+ * (the grain hashes from pixel index + song time); skipped on transparent
+ * backgrounds.
  */
 export type ThermalModeId = 'thermal' | 'infrared' | 'uv' | 'nightvision'
 
 export interface ThermalFilterConfig {
   enabled: boolean
-  /** Which sensor simulation runs ('thermal' = the ironbow heat map,
-   *  'infrared' = the white-hot IR sensor, 'uv' = the blacklight,
-   *  'nightvision' = the green phosphor tube). Absent in old saves →
-   *  'thermal'. */
+  /** Which sensor simulation runs ('thermal' = the ironbow heat map —
+   *  emitted heat: skin/lamps hot, sky cold; 'infrared' = the near-IR
+   *  film — foliage glows, sky black; 'uv' = the blacklight — whites and
+   *  neon fluoresce; 'nightvision' = the green phosphor tube). Absent in
+   *  old saves → 'thermal'. */
   mode: ThermalModeId
   /** The palette's dark end as '#rrggbb' — even the frame's blacks take
    *  this color's wash on the lifted-floor modes. Garbage falls back to
@@ -1329,6 +1336,11 @@ export interface ThermalFilterConfig {
   /** Strength 0..1 — how much of the sensor print takes over (below 1
    *  the untouched picture fades back through). Absent in old saves → 1. */
   strength: number
+  /** Sensor 0..1 — the sensor's resolution/melt: low melts fine detail
+   *  and spreads the heat like a cheap thermal core, high keeps
+   *  photo-sharp detail (the physics cues stay on either way — they are
+   *  the reading, not the look). Absent in old saves → 0.6. */
+  sensor: number
   /** Contrast 0..1 — the temperature gain around the middle (higher snaps
    *  the tones harder toward the ramp's ends). Absent in old saves → 0.4. */
   contrast: number
@@ -3114,6 +3126,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     colorMid: '#b02240',
     colorHigh: '#ffc233',
     strength: 1,
+    sensor: 0.6,
     contrast: 0.4,
     glow: 0.2,
     beatReactive: false,

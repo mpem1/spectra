@@ -17,20 +17,23 @@ import { cn } from '@/lib/utils'
 /** The mode caption under each picker group — what the simulation does in
  *  one line, and what the three colors mean on it. */
 const MODE_HINTS: Record<ThermalModeId, string> = {
-  thermal: 'The heat map — brightness reads as temperature on the ramp: shadows stay dark, hot tones rush to white.',
-  infrared: 'The white-hot sensor — warm tones flare first (red is read hardest), deep tones stay dark.',
-  uv: 'The blacklight — cool tones fluoresce on the violet wash; even black lifts into it.',
-  nightvision: 'The phosphor tube — darkness lifts and glows green, the amplified tube never shows true black.',
+  thermal: 'The heat map reads emitted heat — people and lamps flare hot, open sky sinks cold, and the low-res core melts fine texture.',
+  infrared: 'The near-IR film — foliage flashes white, blue sky drops to black, skin glows smooth (chlorophyll reflects infrared like snow).',
+  uv: 'The blacklight reads fluorescence — whites and bright neon pop on the violet wash; dark fabrics stay dark.',
+  nightvision: 'The intensifier tube — gain lifts the dark into green phosphor, with speckle grain, blooming highlights and edge falloff.',
 }
 
 /**
  * Thermal camera card — four sensor simulations over the whole picture:
- * the heat map (ironbow), the white-hot infrared sensor, the UV blacklight
- * and the green night-vision tube. Every pixel reads as a temperature on a
- * recolorable three-color ramp (with a live preview strip), Contrast snaps
- * the tones toward the ends, Glow blooms the hot end, and React to beat
- * surges the temperature on the song's low end. Deterministic, so every
- * export bakes the identical look; skipped on transparent backgrounds.
+ * the ironbow heat map, the near-IR film, the UV blacklight and the
+ * night-vision tube. Each one builds a temperature field from its own
+ * physics (emitted heat / reflected infrared / fluorescence / tube gain)
+ * on the sensor's low-res grid, diffuses it like heat does, and maps it
+ * through a recolorable three-color ramp (with a live preview strip).
+ * Sensor dials the melt, Contrast snaps the tones, Glow blooms the hot
+ * end, React to beat surges the temperature on the song's low end.
+ * Deterministic, so every export bakes the identical look; skipped on
+ * transparent backgrounds.
  */
 export function ThermalFilterSection() {
   const filter = useStudioStore((s) => s.config.thermalFilter)
@@ -75,10 +78,10 @@ export function ThermalFilterSection() {
         />
       </div>
       <p className="text-[11px] leading-snug text-zinc-600">
-        Sensor sims — the whole picture re-read as a temperature on a
-        recolorable ramp: the ironbow heat map, the white-hot infrared
-        sensor, the UV blacklight, the night-vision tube. Every look bakes
-        into every export.
+        Sensor sims — the whole picture re-read as a temperature field from
+        each sensor's physics, not its colors: the ironbow heat map, the
+        near-IR film, the UV blacklight, the night-vision tube. Every look
+        bakes into every export.
       </p>
 
       {filter.enabled ? (
@@ -139,6 +142,21 @@ export function ThermalFilterSection() {
             onChange={set('strength')}
             format={(v) => `${Math.round(v * 100)}%`}
           />
+          <div className="space-y-1">
+            <SliderRow
+              label="Sensor"
+              value={filter.sensor}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={set('sensor')}
+              format={(v) => `${Math.round(v * 100)}%`}
+            />
+            <p className="text-[10px] leading-snug text-zinc-600">
+              The core's resolution — low melts fine detail and spreads the
+              heat like a cheap sensor; high keeps photo-sharp detail.
+            </p>
+          </div>
           <SliderRow
             label="Contrast"
             value={filter.contrast}
@@ -165,8 +183,10 @@ export function ThermalFilterSection() {
             strengthLabel="Beat surge"
           />
           <p className="text-[10px] leading-snug text-zinc-600">
-            The ramp runs dark → mid → hot (capped toward white). React to
-            beat surges the whole frame toward the hot end on every kick.
+            The reading never trusts the picture's colors — skin and lamps
+            read hot, sky reads cold, whatever they look like. The ramp
+            runs dark → mid → hot (capped toward white); React to beat
+            surges the whole frame toward the hot end on every kick.
             Skipped on transparent backgrounds so alpha recordings stay
             clean.
           </p>
