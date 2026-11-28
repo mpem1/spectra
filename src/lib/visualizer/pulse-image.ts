@@ -12,9 +12,15 @@
  * outline and follows its contour. The mask is baked from stacked shadow
  * casts (a hot rim plus a dense wide falloff) and composited additively,
  * scaled by the strength dial — a real shine, not a faint tint. Optional
- * beveled edges: a light ramp carved into the artwork's top-left inner
- * edge and a shadow ramp on the bottom-right (clipped to its own alpha,
- * depth-controlled) so a flat logo reads embossed.
+ * beveled edges: a smooth light ramp carved into the artwork's top-left
+ * inner edge and a shadow ramp on the bottom-right (clipped to its own
+ * alpha, depth-controlled) so a flat logo reads embossed — nested edge
+ * crescents stamped with a solved falling alpha make one continuous
+ * gradient, not offset color bands. All the silhouette work (outline
+ * dilation, glow mask, bevel ramps) runs at a capped working resolution
+ * and the outline/glow dilations are chamfer distance transforms, so wide
+ * strokes on huge images rebuild in milliseconds instead of stalling
+ * the page.
  * Deterministic: everything derives from the AudioFrame + config.
  */
 import type { AudioFrame, GradientConfig, PulseImageConfig, RenderContext } from './types'
@@ -37,6 +43,21 @@ function parseHexRGB(css: string): [number, number, number] | null {
     parseInt(h.slice(0, 2), 16),
     parseInt(h.slice(2, 4), 16),
     parseInt(h.slice(4, 6), 16),
+  ]
+}
+
+/** Parses #rgb / #rgba / #rrggbb / #rrggbbaa into RGB bytes + alpha 0..1
+ *  (null if invalid). */
+function parseHexRGBA(css: string): [number, number, number, number] | null {
+  let h = css.trim().replace(/^#/, '')
+  if (h.length === 3 || h.length === 4) h = h.split('').map((c) => c + c).join('')
+  if (h.length !== 6 && h.length !== 8) return null
+  if (!/^[0-9a-fA-F]+$/.test(h)) return null
+  return [
+    parseInt(h.slice(0, 2), 16),
+    parseInt(h.slice(2, 4), 16),
+    parseInt(h.slice(4, 6), 16),
+    h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
   ]
 }
 
@@ -107,6 +128,109 @@ function silhouetteOf(img: HTMLImageElement, color: string): HTMLCanvasElement |
   return sc
 }
 
+/** A capped-size copy of the full-res silhouette — the dilation builders
+ *  work on this small canvas instead of the source image, so a huge
+ *  upload costs the same few milliseconds as a small one. */
+function smallSilhouette(
+  sil: HTMLCanvasElement,
+  nw: number,
+  nh: number,
+  m: number,
+): HTMLCanvasElement | null {
+  const w = Math.max(2, Math.round(nw * m))
+  const h = Math.max(2, Math.round(nh * m))
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const g = c.getContext('2d')
+  if (!g) return null
+  g.drawImage(sil, 0, 0, w, h)
+  return c
+}
+
+const DILATION_WORK_MAX = 640 // dilation work size, max dimension in px
+
+/** An exactly dilated copy of the silhouette, computed with a two-pass
+ *  chamfer distance transform over the small canvas's alpha grid: every
+ *  pixel's distance to the shape, thresholded into a solid blob padded by
+ *  `pad` px on every side (shape's own footprint included — the callers
+ *  punch it out or blur over it). A few milliseconds at any stroke width;
+ *  the old builders stamped the silhouette on ring after ring (up to
+ *  thousands of full-res blits), which froze the page on big images.
+ *  The outer boundary lands anti-aliased over its last ~1 work px. */
+function dilatedBlobOf(
+  small: HTMLCanvasElement,
+  pad: number,
+  color: string,
+): HTMLCanvasElement | null {
+  const w = small.width
+  const h = small.height
+  const totalW = w + 2 * pad
+  const totalH = h + 2 * pad
+  const g = small.getContext('2d')
+  if (!g) return null
+  const src = g.getImageData(0, 0, w, h)
+  const sa = src.data
+
+  const INF = 1e9
+  const dist = new Float32Array(totalW * totalH).fill(INF)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (sa[(y * w + x) * 4 + 3] >= 128) dist[(y + pad) * totalW + (x + pad)] = 0
+    }
+  }
+  // Chamfer 3-4 weights (divided by 3 at the end → ~true pixel distance).
+  for (let y = 0; y < totalH; y++) {
+    const row = y * totalW
+    for (let x = 0; x < totalW; x++) {
+      const i = row + x
+      let v = dist[i]
+      if (v === 0) continue
+      if (x > 0 && dist[i - 1] + 3 < v) v = dist[i - 1] + 3
+      if (y > 0) {
+        if (dist[i - totalW] + 3 < v) v = dist[i - totalW] + 3
+        if (x > 0 && dist[i - totalW - 1] + 4 < v) v = dist[i - totalW - 1] + 4
+        if (x < totalW - 1 && dist[i - totalW + 1] + 4 < v) v = dist[i - totalW + 1] + 4
+      }
+      dist[i] = v
+    }
+  }
+  for (let y = totalH - 1; y >= 0; y--) {
+    const row = y * totalW
+    for (let x = totalW - 1; x >= 0; x--) {
+      const i = row + x
+      let v = dist[i]
+      if (v === 0) continue
+      if (x < totalW - 1 && dist[i + 1] + 3 < v) v = dist[i + 1] + 3
+      if (y < totalH - 1) {
+        if (dist[i + totalW] + 3 < v) v = dist[i + totalW] + 3
+        if (x < totalW - 1 && dist[i + totalW + 1] + 4 < v) v = dist[i + totalW + 1] + 4
+        if (x > 0 && dist[i + totalW - 1] + 4 < v) v = dist[i + totalW - 1] + 4
+      }
+      dist[i] = v
+    }
+  }
+
+  const rgba = parseHexRGBA(color) ?? [255, 255, 255, 1]
+  const out = new ImageData(totalW, totalH)
+  const od = out.data
+  for (let i = 0; i < dist.length; i++) {
+    const cov = Math.min(1, Math.max(0, pad + 0.5 - dist[i] / 3)) * rgba[3]
+    const o = i * 4
+    od[o] = rgba[0]
+    od[o + 1] = rgba[1]
+    od[o + 2] = rgba[2]
+    od[o + 3] = Math.round(cov * 255)
+  }
+  const blob = document.createElement('canvas')
+  blob.width = totalW
+  blob.height = totalH
+  const bg = blob.getContext('2d')
+  if (!bg) return null
+  bg.putImageData(out, 0, 0)
+  return blob
+}
+
 /**
  * Punch stencil: the artwork's alpha stacked 8× toward opaque (0.45 →
  * ~0.996, 0.3 → ~0.94). Used to cut the ring, so translucent fills (glass,
@@ -134,19 +258,22 @@ function punchStencilOf(img: HTMLImageElement): HTMLCanvasElement | null {
 }
 
 /**
- * Outline ring: the silhouette is stamped on rings from the edge out to
- * the stroke width (a proper morphological dilation — the old single-ring
- * stamp scalloped at wide strokes), then the artwork's own footprint is
- * punched back out ('destination-out'), leaving ONLY the band just
- * outside the edge. The ring is drawn as its own layer BEHIND the
- * artwork, so nothing is ever painted beneath its pixels — transparent
- * holes and translucent fills stay clean no matter how wide the stroke
- * gets. Lives on a padded canvas (pad = stroke width) so the ring never
- * clips. Cached by image + width + color; rebuilt only when a slider or
- * the color moves.
+ * Outline ring: the silhouette is dilated out to the stroke width (an
+ * exact chamfer distance-transform dilation — see dilatedBlobOf), then the
+ * artwork's own footprint is punched back out ('destination-out'), leaving
+ * ONLY the band just outside the edge. The ring is drawn as its own layer
+ * BEHIND the artwork, so nothing is ever painted beneath its pixels —
+ * transparent holes and translucent fills stay clean no matter how wide
+ * the stroke gets. The dilation runs at a capped working resolution and
+ * the small blob is upscaled into the full-res ring canvas, where the
+ * punch-out keeps the inner edge pixel-exact against the artwork; only
+ * the outer boundary lands a work pixel or two soft, invisible against
+ * the stroke's width. Rebuilds in milliseconds at ANY stroke width — the
+ * original ring-stamp dilation blitted the silhouette hundreds of times
+ * per rebuild and froze the page unresponsive on big images. Lives on a
+ * padded canvas (pad = stroke width) so the ring never clips. Cached by
+ * image + width + color; rebuilt only when a slider or the color moves.
  */
-const RING_DIRS = 24
-
 interface RingEntry {
   canvas: HTMLCanvasElement
   pad: number
@@ -164,29 +291,25 @@ function outlineRing(img: HTMLImageElement, cfg: PulseImageConfig): HTMLCanvasEl
   const cached = ringCanvases.get(img)
   if (cached && cached.pad === pad && cached.color === color) return cached.canvas
 
-  const sil = silhouetteOf(img, color)
+  const m = Math.min(1, DILATION_WORK_MAX / Math.max(nw, nh))
+  const sil = silhouetteOf(img, '#000000')
   if (!sil) return null
+  const small = smallSilhouette(sil, nw, nh, m)
+  if (!small) return null
+  const blob = dilatedBlobOf(small, Math.max(1, Math.ceil(pad * m)), color)
+  if (!blob) return null
+
+  // Upscale the blob into the full-res ring canvas, then punch the
+  // artwork's own footprint back out (alpha boosted toward opaque) at full
+  // resolution — the ring keeps only what lies OUTSIDE the artwork's
+  // pixels, the inner edge stays pixel-exact, and as a layer behind the
+  // image it never bleeds through translucent fills.
   const oc = document.createElement('canvas')
   oc.width = nw + 2 * pad
   oc.height = nh + 2 * pad
   const og = oc.getContext('2d')
   if (!og) return null
-
-  // Dilate: stamp the silhouette on rings out to the stroke width. The
-  // radial step widens on very large strokes to keep the one-off rebuild
-  // cheap — playback always reuses the cached canvas.
-  const radial = pad > 48 ? 3 : pad > 16 ? 2 : 1
-  for (let r = radial; r <= pad; r += radial) {
-    for (let k = 0; k < RING_DIRS; k++) {
-      const a = (k / RING_DIRS) * Math.PI * 2
-      og.drawImage(sil, pad + Math.cos(a) * r, pad + Math.sin(a) * r)
-    }
-  }
-  // Punch the artwork's own footprint back out (alpha boosted toward
-  // opaque) — the ring keeps only what lies OUTSIDE the artwork's pixels,
-  // so as a layer behind the image it never bleeds through translucent
-  // fills, and holes only show paint where a nearby edge's outline
-  // legitimately reaches.
+  og.drawImage(blob, 0, 0, oc.width, oc.height)
   const stencil = punchStencilOf(img)
   if (!stencil) return null
   og.globalCompositeOperation = 'destination-out'
@@ -247,30 +370,19 @@ function glowEntryOf(img: HTMLImageElement, cfg: PulseImageConfig): GlowEntry | 
   const totalW = nw + 2 * (pad + haloNat)
   const totalH = nh + 2 * (pad + haloNat)
   const m = Math.min(1, GLOW_WORK_MAX / Math.max(totalW, totalH))
-  const padM = pad * m
 
-  // The outlined shape at mask scale: the silhouette itself plus stamps
-  // out to the stroke width — dilated, NOT punched. (silhouetteOf recolors
-  // one shared canvas per image; every builder re-stamps synchronously
-  // right after its recolor, so sharing stays safe.) The mask only cares
-  // about alpha — the fill color is irrelevant.
+  // The outlined shape at mask scale: the silhouette dilated out to the
+  // stroke width — dilated, NOT punched (the distance-transform dilation
+  // runs in a few ms at any stroke width). (silhouetteOf recolors one
+  // shared canvas per image; every builder re-stamps synchronously right
+  // after its recolor, so sharing stays safe.) The mask only cares about
+  // alpha — the fill color is irrelevant.
   const sil = silhouetteOf(img, '#000000')
   if (!sil) return null
-  const blob = document.createElement('canvas')
-  blob.width = Math.max(2, Math.ceil((nw + 2 * pad) * m))
-  blob.height = Math.max(2, Math.ceil((nh + 2 * pad) * m))
-  const bg = blob.getContext('2d')
-  if (!bg) return null
-  const sw = nw * m
-  const sh = nh * m
-  bg.drawImage(sil, padM, padM, sw, sh)
-  const radialM = padM > 48 ? 3 : padM > 16 ? 2 : 1
-  for (let r = radialM; r <= padM; r += radialM) {
-    for (let k = 0; k < RING_DIRS; k++) {
-      const a = (k / RING_DIRS) * Math.PI * 2
-      bg.drawImage(sil, padM + Math.cos(a) * r, padM + Math.sin(a) * r, sw, sh)
-    }
-  }
+  const silM = smallSilhouette(sil, nw, nh, m)
+  if (!silM) return null
+  const blob = dilatedBlobOf(silM, Math.max(1, Math.ceil(pad * m)), '#000000')
+  if (!blob) return null
 
   // Blur the blob (the halo), then cut the blob back out — what remains is
   // the outward-only glow hugging the outline's contour. The shadow is cast
@@ -322,12 +434,14 @@ function tintedGlow(entry: GlowEntry, color: string): HTMLCanvasElement | null {
 /* The classic emboss carved INTO the artwork's own pixels, clipped to its
  * alpha: a light ramp hugging the top-left inner edge (light from up-left)
  * and a shadow ramp on the bottom-right. Each ramp is built once per image
- * + depth from the silhouette: the shape minus a copy of itself shifted
- * away from the light leaves the crescent along that inner edge, and
- * stamping crescents at 1×, 2× and 3× the base step with falling alpha
- * makes a stepped ramp that reads as a facet, not a sticker outline. The
- * two bands are colorized once (white / black) and composited per frame
- * 'source-atop' over the sprite — transparent holes stay untouched and
+ * + depth from the silhouette as a stack of nested crescents (the shape
+ * minus a copy of itself shifted away from the light) painted DEEPEST
+ * first with a solved falling alpha — the accumulated coverage glides from
+ * a bright apex at the edge into the flat face as one continuous gradient,
+ * so the facet reads as lighting, not offset color bands (the old three
+ * hard steps did). Steps stay ~1.5 work px apart so the staircase never
+ * shows. The ramps run at a capped working size and are upscaled per frame
+ * into the sprite; transparent holes stay untouched ('source-atop') and
  * translucent fills catch the lighting too. Cached by depth; rebuilt only
  * when the depth slider moves. */
 
@@ -338,8 +452,16 @@ interface BevelEntry {
 }
 const bevelEntries = new WeakMap<HTMLImageElement, BevelEntry>()
 
-const BEVEL_STEPS = 3 // crescents per ramp (the facet's inward fade)
-const BEVEL_STEP_ALPHA = [1, 0.55, 0.28] // outer edge → inner
+const BEVEL_WORK_MAX = 640 // ramp work size, max dimension in px
+const BEVEL_STEP_PX = 1.5 // work px between ramp steps (keeps the gradient smooth)
+const BEVEL_MAX_STEPS = 20 // step cap — cost vs. smoothness on the widest depths
+
+/** The lighting profile across the facet: 1 at the edge (full light),
+ *  easing to 0 at the ramp's inner end. The pow shape weights the apex —
+ *  a chamfer catches most of its light right at the rim. */
+function bevelProfile(t: number): number {
+  return Math.pow(1 - t, 1.5)
+}
 
 function bevelBandsOf(img: HTMLImageElement, cfg: PulseImageConfig): BevelEntry | null {
   const nw = img.naturalWidth
@@ -353,43 +475,65 @@ function bevelBandsOf(img: HTMLImageElement, cfg: PulseImageConfig): BevelEntry 
   const sil = silhouetteOf(img, '#000000')
   if (!sil) return null
 
+  // Ramps run at a capped working size; the sprite pass upscales them.
+  const m = Math.min(1, BEVEL_WORK_MAX / Math.max(nw, nh))
+  const small = smallSilhouette(sil, nw, nh, m)
+  if (!small) return null
+  const w = small.width
+  const h = small.height
+  const depthM = depthPx * m
+
+  // Per-stamp alphas solved from the target profile: crescents are painted
+  // deepest first and each shallower one repaints the band closer to the
+  // edge, so stamp k's alpha is chosen so the accumulated coverage of
+  // annulus k lands exactly on profile((k−0.5)/steps) — the ramp is smooth
+  // by construction, whatever the step count.
+  const steps = Math.min(BEVEL_MAX_STEPS, Math.max(4, Math.round(depthM / BEVEL_STEP_PX)))
+  const stampAlphas: number[] = new Array(steps + 1)
+  let below = 0 // 1 − accumulated alpha of everything painted deeper
+  for (let k = steps; k >= 1; k--) {
+    const target = bevelProfile((k - 0.5) / steps)
+    stampAlphas[k] = below === 0 ? target : 1 - (1 - target) / (1 - below)
+    below = target
+  }
+
   // One crescent alpha-mask: the silhouette minus a copy shifted (dx, dy)
   // — the inner band along the edge that faces AWAY from the shift.
   const crescent = (dx: number, dy: number): HTMLCanvasElement | null => {
     const c = document.createElement('canvas')
-    c.width = nw
-    c.height = nh
+    c.width = w
+    c.height = h
     const g = c.getContext('2d')
     if (!g) return null
-    g.drawImage(sil, 0, 0)
+    g.drawImage(small, 0, 0)
     g.globalCompositeOperation = 'destination-out'
-    g.drawImage(sil, dx, dy)
+    g.drawImage(small, dx, dy)
     g.globalCompositeOperation = 'source-in'
     g.fillStyle = '#000000' // the fill color is irrelevant — alpha only
-    g.fillRect(0, 0, nw, nh)
+    g.fillRect(0, 0, w, h)
     return c
   }
 
-  // A ramp = 3 crescents stepping inward (the shift grows 1×..3×) stamped
-  // over each other with falling alpha, then colorized in one 'source-in'
-  // pass.
+  // A ramp = nested crescents stepping inward (the shift grows 1×..steps×
+  // the base step), painted deepest → outermost with the solved alphas,
+  // then colorized in one 'source-in' pass.
   const ramp = (dirX: number, dirY: number, color: string): HTMLCanvasElement | null => {
     const c = document.createElement('canvas')
-    c.width = nw
-    c.height = nh
+    c.width = w
+    c.height = h
     const g = c.getContext('2d')
     if (!g) return null
-    for (let s = 0; s < BEVEL_STEPS; s++) {
-      const k = s + 1
-      const band = crescent(dirX * k * depthPx, dirY * k * depthPx)
+    const stepM = depthM / steps
+    for (let k = steps; k >= 1; k--) {
+      const band = crescent(dirX * k * stepM, dirY * k * stepM)
       if (!band) return null
-      g.globalAlpha = BEVEL_STEP_ALPHA[s]
+      g.globalAlpha = stampAlphas[k]
       g.drawImage(band, 0, 0)
     }
     g.globalAlpha = 1
     g.globalCompositeOperation = 'source-in'
     g.fillStyle = color
-    g.fillRect(0, 0, nw, nh)
+    g.fillRect(0, 0, w, h)
     return c
   }
 
@@ -429,8 +573,10 @@ function beveledSprite(
   bg.clearRect(0, 0, nw, nh)
   bg.drawImage(sprite, 0, 0)
   bg.globalCompositeOperation = 'source-atop'
-  bg.drawImage(bands.shadow, 0, 0)
-  bg.drawImage(bands.highlight, 0, 0)
+  // The ramps were built at the capped working size — upscale them over
+  // the sprite here (a no-op scale for small images, which build 1:1).
+  bg.drawImage(bands.shadow, 0, 0, nw, nh)
+  bg.drawImage(bands.highlight, 0, 0, nw, nh)
   bg.globalCompositeOperation = 'source-over'
   return bc
 }
