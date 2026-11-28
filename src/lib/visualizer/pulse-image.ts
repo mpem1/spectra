@@ -12,11 +12,13 @@
  * outline and follows its contour. The mask is baked from stacked shadow
  * casts (a hot rim plus a dense wide falloff) and composited additively,
  * scaled by the strength dial — a real shine, not a faint tint. Optional
- * beveled edges: a smooth light ramp carved into the artwork's top-left
- * inner edge and a shadow ramp on the bottom-right (clipped to its own
- * alpha, depth-controlled) so a flat logo reads embossed — nested edge
- * crescents stamped with a solved falling alpha make one continuous
- * gradient, not offset color bands. All the silhouette work (outline
+ * beveled edges: a light ramp carved into the artwork's top-left inner
+ * edge and a shadow ramp on the bottom-right (clipped to its own alpha,
+ * depth-controlled) so a flat logo reads embossed — nested edge crescents
+ * stamped with a solved alpha make one continuous lighting surface, in
+ * two cuts: a chiseled gem facet (lit plateau hugging the rim that stops
+ * hard at its inner edge) or a soft rounded cushion that glides into the
+ * face. All the silhouette work (outline
  * dilation, glow mask, bevel ramps) runs at a capped working resolution
  * and the outline/glow dilations are chamfer distance transforms, so wide
  * strokes on huge images rebuild in milliseconds instead of stalling
@@ -434,21 +436,24 @@ function tintedGlow(entry: GlowEntry, color: string): HTMLCanvasElement | null {
 /* The classic emboss carved INTO the artwork's own pixels, clipped to its
  * alpha: a light ramp hugging the top-left inner edge (light from up-left)
  * and a shadow ramp on the bottom-right. Each ramp is built once per image
- * + depth from the silhouette as a stack of nested crescents (the shape
- * minus a copy of itself shifted away from the light) painted DEEPEST
- * first with a solved falling alpha — the accumulated coverage glides from
- * a bright apex at the edge into the flat face as one continuous gradient,
- * so the facet reads as lighting, not offset color bands (the old three
- * hard steps did). Steps stay ~1.5 work px apart so the staircase never
- * shows. The ramps run at a capped working size and are upscaled per frame
- * into the sprite; transparent holes stay untouched ('source-atop') and
- * translucent fills catch the lighting too. Cached by depth; rebuilt only
- * when the depth slider moves. */
+ * + depth + cut from the silhouette as a stack of nested crescents (the
+ * shape minus a copy of itself shifted away from the light) painted DEEPEST
+ * first with a solved falling alpha — the accumulated coverage of every
+ * annulus lands exactly on the cut's lighting profile, so the facet reads
+ * as lighting, not offset color bands. Two cuts: CHISELED keeps the facet
+ * lit — a plateau that stops hard at its inner edge, the gem-cut look —
+ * while SOFT is a cosine cushion, flat at both ends, that glides into the
+ * face with no visible boundary. Steps stay ~1.5 work px apart so even the
+ * plateau's steep inner stop never staircases. The ramps run at a capped
+ * working size and are upscaled per frame into the sprite; transparent
+ * holes stay untouched ('source-atop') and translucent fills catch the
+ * lighting too. Cached by depth + cut; rebuilt only when a dial moves. */
 
 interface BevelEntry {
   highlight: HTMLCanvasElement
   shadow: HTMLCanvasElement
   depth: number
+  style: 'chiseled' | 'soft'
 }
 const bevelEntries = new WeakMap<HTMLImageElement, BevelEntry>()
 
@@ -456,21 +461,25 @@ const BEVEL_WORK_MAX = 640 // ramp work size, max dimension in px
 const BEVEL_STEP_PX = 1.5 // work px between ramp steps (keeps the gradient smooth)
 const BEVEL_MAX_STEPS = 20 // step cap — cost vs. smoothness on the widest depths
 
-/** The lighting profile across the facet: 1 at the edge (full light),
- *  easing to 0 at the ramp's inner end. The pow shape weights the apex —
- *  a chamfer catches most of its light right at the rim. */
-function bevelProfile(t: number): number {
-  return Math.pow(1 - t, 1.5)
+/** The lighting profile across the facet: 1 at the edge (full light) easing
+ *  toward 0 at the ramp's inner end. CHISELED keeps the facet lit — a
+ *  plateau that still carries ~55% of the light at its inner boundary and
+ *  then stops hard into the flat face, the gem-cut look — while SOFT is a
+ *  rounded cosine cushion, flat at both ends, so the lighting glides into
+ *  the face with no visible boundary. */
+function bevelProfile(t: number, style: 'chiseled' | 'soft'): number {
+  return style === 'chiseled' ? 1 - 0.45 * t : 0.5 + 0.5 * Math.cos(Math.PI * t)
 }
 
 function bevelBandsOf(img: HTMLImageElement, cfg: PulseImageConfig): BevelEntry | null {
   const nw = img.naturalWidth
   const nh = img.naturalHeight
   if (nw <= 0 || nh <= 0) return null // SVG without intrinsic size — skip
+  const style: 'chiseled' | 'soft' = cfg.bevelStyle === 'soft' ? 'soft' : 'chiseled'
   const depthPx = clamp01(cfg.bevelDepth ?? 0.35) * 0.1 * Math.max(nw, nh)
   if (depthPx < 0.75) return null // sub-pixel depth — nothing to see
   const cached = bevelEntries.get(img)
-  if (cached && cached.depth === depthPx) return cached
+  if (cached && cached.depth === depthPx && cached.style === style) return cached
 
   const sil = silhouetteOf(img, '#000000')
   if (!sil) return null
@@ -492,7 +501,7 @@ function bevelBandsOf(img: HTMLImageElement, cfg: PulseImageConfig): BevelEntry 
   const stampAlphas: number[] = new Array(steps + 1)
   let below = 0 // 1 − accumulated alpha of everything painted deeper
   for (let k = steps; k >= 1; k--) {
-    const target = bevelProfile((k - 0.5) / steps)
+    const target = bevelProfile((k - 0.5) / steps, style)
     stampAlphas[k] = below === 0 ? target : 1 - (1 - target) / (1 - below)
     below = target
   }
@@ -543,7 +552,7 @@ function bevelBandsOf(img: HTMLImageElement, cfg: PulseImageConfig): BevelEntry 
   const shadow = ramp(-1, -1, '#000000')
   if (!highlight || !shadow) return null
 
-  const entry: BevelEntry = { highlight, shadow, depth: depthPx }
+  const entry: BevelEntry = { highlight, shadow, depth: depthPx, style }
   bevelEntries.set(img, entry)
   return entry
 }

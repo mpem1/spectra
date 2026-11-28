@@ -207,6 +207,30 @@ export function PulseImageSection() {
 
           {pulseImage.bevel ? (
             <div className="space-y-1.5">
+              <MicroLabel>Bevel style</MicroLabel>
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+                {(
+                  [
+                    { id: 'chiseled', label: 'Chiseled' },
+                    { id: 'soft', label: 'Soft' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={pulseImage.bevelStyle === m.id}
+                    onClick={() => patchPulseImage({ bevelStyle: m.id })}
+                    className={cn(
+                      'h-7 rounded-md text-xs transition-colors',
+                      pulseImage.bevelStyle === m.id
+                        ? 'bg-emerald-500 font-medium text-zinc-950'
+                        : 'text-zinc-300 hover:text-zinc-100',
+                    )}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
               <SliderRow
                 label="Bevel depth"
                 value={pulseImage.bevelDepth}
@@ -219,8 +243,10 @@ export function PulseImageSection() {
               <p className="text-[11px] leading-snug text-zinc-600">
                 Carves an embossed facet into the artwork's own edge — a
                 light ramp on the top-left, a shadow on the bottom-right.
-                Clipped to the image's shape, so transparent holes stay
-                untouched and the wider the depth the deeper the relief.
+                Chiseled cuts a crisp gem facet that stops hard at its inner
+                edge; Soft rounds the cushion so the lighting glides into
+                the face. Clipped to the image's shape, so transparent holes
+                stay untouched and the wider the depth the deeper the relief.
               </p>
             </div>
           ) : null}

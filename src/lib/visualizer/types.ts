@@ -517,6 +517,11 @@ export interface PulseImageConfig {
   /** Bevel depth 0..1 — the edge ramps' width as % of the larger image
    *  dimension (up to 10%); missing on old saves → 0.35 */
   bevelDepth: number
+  /** Bevel cut: 'chiseled' — a crisp gem facet (lit plateau hugging the rim
+   *  that stops hard at its inner edge) or 'soft' — a rounded cushion whose
+   *  lighting glides into the flat face with no visible boundary; missing
+   *  on old saves → 'chiseled' */
+  bevelStyle: 'chiseled' | 'soft'
   /** Layer order vs. the vinyl & visualizer (same semantics as the bars) */
   layer: 'front' | 'back'
 }
@@ -3067,6 +3072,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     outlineColor: '#ffffff',
     bevel: false,
     bevelDepth: 0.35,
+    bevelStyle: 'chiseled',
     layer: 'front',
   },
 }
