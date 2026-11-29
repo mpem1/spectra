@@ -22,7 +22,9 @@
  * dilation, glow mask, bevel ramps) runs at a capped working resolution
  * and the outline/glow dilations are chamfer distance transforms, so wide
  * strokes on huge images rebuild in milliseconds instead of stalling
- * the page.
+ * the page. Watermark mode melts the finished sprite into a blurred,
+ * semi-transparent ghost of itself — one padded gaussian pass at a capped
+ * working size, drawn at an opacity dial — for frosted-logo watermarks.
  * Deterministic: everything derives from the AudioFrame + config.
  */
 import type { AudioFrame, GradientConfig, PulseImageConfig, RenderContext } from './types'
@@ -590,6 +592,68 @@ function beveledSprite(
   return bc
 }
 
+/* ----------------------------- watermark ghost ----------------------------- */
+/* Watermark mode renders the artwork as a blurred, semi-transparent ghost of
+ * itself — drop a logo on the scene and let it read like a frosted watermark.
+ * The finished sprite (beat tint + bevel included) is stamped into a padded
+ * scratch canvas and blurred with ONE real gaussian filter pass — the padding
+ * is 3σ of the blur, so the spread never clips hard at the sprite's bounding
+ * box even when the artwork's ink runs to its edges. The blur runs at a
+ * capped working resolution: a ghost hides every detail, so low res is plenty
+ * and a 4K upload costs the same few ms as a small sticker. The scratch
+ * re-stamps every frame (the beat tint recolors per frame); only the canvas
+ * is cached, rebuilt when the blur dial moves. Drawn back at the opacity
+ * dial's alpha — transparency without blur skips the canvas entirely and
+ * just draws the sprite ghosted. */
+
+const GHOST_WORK_MAX = 512 // blur work size, max padded dimension in px
+const GHOST_BLUR_SPAN = 0.14 // max blur radius, ×larger image dimension
+
+interface GhostEntry {
+  canvas: HTMLCanvasElement
+  /** Blur dial value the canvas geometry was built for */
+  blur01: number
+  /** Natural-px padding around the sprite box (3σ of the blur) */
+  padNat: number
+  /** Working scale — canvas px per natural px */
+  m: number
+}
+const ghostEntries = new WeakMap<HTMLImageElement, GhostEntry>()
+
+function ghostOf(
+  img: HTMLImageElement,
+  sprite: HTMLImageElement | HTMLCanvasElement,
+  blur01: number,
+): GhostEntry | null {
+  const nw = img.naturalWidth
+  const nh = img.naturalHeight
+  if (nw <= 0 || nh <= 0) return null // SVG without intrinsic size — skip
+  const b = clamp01(blur01)
+  const blurNat = b * GHOST_BLUR_SPAN * Math.max(nw, nh)
+  if (blurNat < 0.5) return null // sub-pixel blur — plain alpha-only ghost
+  const padNat = Math.ceil(blurNat * 3) // ~3σ of the gaussian spread
+  const totalNatW = nw + 2 * padNat
+  const totalNatH = nh + 2 * padNat
+  const m = Math.min(1, GHOST_WORK_MAX / Math.max(totalNatW, totalNatH))
+  let entry = ghostEntries.get(img)
+  if (!entry || entry.blur01 !== b) {
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(2, Math.round(totalNatW * m))
+    canvas.height = Math.max(2, Math.round(totalNatH * m))
+    entry = { canvas, blur01: b, padNat, m }
+    ghostEntries.set(img, entry)
+  }
+  const g = entry.canvas.getContext('2d')
+  if (!g) return null
+  g.clearRect(0, 0, entry.canvas.width, entry.canvas.height)
+  // One blurred blit: the filter spreads the alpha AND the ink, so a logo
+  // melts into a soft wash while its silhouette still ghosts through.
+  g.filter = `blur(${Math.max(0.2, blurNat * m).toFixed(2)}px)`
+  g.drawImage(sprite, padNat * m, padNat * m, nw * m, nh * m)
+  g.filter = 'none'
+  return entry
+}
+
 /* -------------------------------- the layer -------------------------------- */
 
 export function drawPulseImage(
@@ -632,6 +696,14 @@ export function drawPulseImage(
     const bands = bevelBandsOf(img, cfg)
     if (bands) sprite = beveledSprite(img, sprite, bands)
   }
+
+  // Stage 1.6 — watermark ghost: blur the finished sprite (tint + bevel
+  // included) so the emblem reads as a frosted watermark, drawn at the
+  // opacity dial's alpha below. Blur 0 = transparency-only and skips the
+  // pass entirely. The outline/glow stay independent toggles — a crisp
+  // ring around a ghost is a look, not a bug.
+  const wmAlpha = cfg.watermark ? clamp01(cfg.watermarkOpacity ?? 0.3) : 1
+  const ghost = cfg.watermark ? ghostOf(img, sprite, cfg.watermarkBlur ?? 0.5) : null
 
   // Stage 2 — outline layers, both derived from the artwork's silhouette
   // and painted BEHIND the image, so nothing ever sits beneath its pixels:
@@ -715,6 +787,28 @@ export function drawPulseImage(
     ctx.shadowColor = 'rgba(0,0,0,0)'
     ctx.shadowBlur = 0
   }
-  ctx.drawImage(sprite, -w / 2, -h / 2, w, h)
+  if (ghost) {
+    // The ghost canvas pads the sprite box by 3σ of the blur on every side;
+    // map the whole padded sheet back onto the swollen sprite box (k = draw
+    // px per ghost-canvas px) and blit it at the watermark's alpha.
+    const kx = w / (nw * ghost.m)
+    const ky = h / (nh * ghost.m)
+    ctx.globalAlpha = wmAlpha
+    ctx.drawImage(
+      ghost.canvas,
+      -w / 2 - ghost.padNat * ghost.m * kx,
+      -h / 2 - ghost.padNat * ghost.m * ky,
+      ghost.canvas.width * kx,
+      ghost.canvas.height * ky,
+    )
+    ctx.globalAlpha = 1
+  } else {
+    // Unblurred (or watermark off): the sprite as-is. globalAlpha carries
+    // the transparency-only ghost when the watermark toggle is on with the
+    // blur dial at zero — and stays 1 (a no-op) when it's off.
+    ctx.globalAlpha = wmAlpha
+    ctx.drawImage(sprite, -w / 2, -h / 2, w, h)
+    ctx.globalAlpha = 1
+  }
   ctx.restore()
 }

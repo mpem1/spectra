@@ -66,8 +66,9 @@ export function PulseImageSection() {
         — it swells on the bass the same way the blob and radial styles
         react. PNG with transparency works best. Turn on Beat tint to wash
         it in a color that shifts with the sound, Outline to trace its
-        shape with a stroke the glow hugs, or Bevel to carve embossed edges
-        into the artwork itself.
+        shape with a stroke the glow hugs, Bevel to carve embossed edges
+        into the artwork itself, or Watermark to melt it into a blurred,
+        semi-transparent ghost of itself.
       </p>
 
       {pulseImage.enabled ? (
@@ -180,6 +181,7 @@ export function PulseImageSection() {
                 { key: 'glow', label: 'Glow' },
                 { key: 'outline', label: 'Outline' },
                 { key: 'bevel', label: 'Bevel' },
+                { key: 'watermark', label: 'Watermark' },
               ] as const
             ).map(({ key, label }) => (
               <div key={key} className="flex h-8 items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/60 px-2.5">
@@ -247,6 +249,38 @@ export function PulseImageSection() {
                 edge; Soft rounds the cushion so the lighting glides into
                 the face. Clipped to the image's shape, so transparent holes
                 stay untouched and the wider the depth the deeper the relief.
+              </p>
+            </div>
+          ) : null}
+
+          {pulseImage.watermark ? (
+            <div className="space-y-1.5">
+              <SliderRow
+                label="Opacity"
+                value={pulseImage.watermarkOpacity ?? 0.3}
+                min={0.05}
+                max={1}
+                step={0.05}
+                onChange={(watermarkOpacity) => patchPulseImage({ watermarkOpacity })}
+                format={(v) => `${Math.round(v * 100)}%`}
+              />
+              <SliderRow
+                label="Blur"
+                value={pulseImage.watermarkBlur ?? 0.5}
+                min={0}
+                max={1}
+                step={0.05}
+                onChange={(watermarkBlur) => patchPulseImage({ watermarkBlur })}
+                format={(v) => `${Math.round(v * 100)}%`}
+              />
+              <p className="text-[11px] leading-snug text-zinc-600">
+                Melts the image into a frosted watermark of itself — the
+                whole artwork turns transparent and blurs into a soft ghost
+                that still pulses with the music. Opacity sets how strongly
+                it shows; Blur at zero keeps the shape crisp for a plain
+                transparency ghost, higher values melt it into a wash. Drop
+                your logo behind the scene, park it in a corner, and you
+                have a watermark.
               </p>
             </div>
           ) : null}

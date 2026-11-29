@@ -515,6 +515,7 @@ export interface TitleConfig {
  * Pulse image — a PNG/SVG logo or emblem that floats over (or behind) the
  * scene and breathes with the music, like the blob/radial styles react.
  * Scale swells on bass+energy; optional slow spin and a palette-tinted aura.
+ * Watermark mode renders it as a blurred, semi-transparent ghost of itself.
  */
 export interface PulseImageConfig {
   enabled: boolean
@@ -569,6 +570,17 @@ export interface PulseImageConfig {
    *  lighting glides into the flat face with no visible boundary; missing
    *  on old saves → 'chiseled' */
   bevelStyle: 'chiseled' | 'soft'
+  /** Watermark mode: the artwork renders as a blurred, semi-transparent
+   *  ghost of itself — drop a logo on the scene and let it read like a
+   *  frosted watermark. */
+  watermark: boolean
+  /** Watermark opacity 0..1 — how strongly the ghost shows (missing on
+   *  old saves → 0.3) */
+  watermarkOpacity: number
+  /** Watermark blur 0..1 — the gaussian radius as a % of the larger image
+   *  dimension (up to 14%); 0 = transparency only, no blur (missing on
+   *  old saves → 0.5) */
+  watermarkBlur: number
   /** Layer order vs. the vinyl & visualizer (same semantics as the bars) */
   layer: 'front' | 'back'
 }
@@ -3219,6 +3231,9 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     bevel: false,
     bevelDepth: 0.35,
     bevelStyle: 'chiseled',
+    watermark: false,
+    watermarkOpacity: 0.3,
+    watermarkBlur: 0.5,
     layer: 'front',
   },
 }
