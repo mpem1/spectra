@@ -29,7 +29,7 @@ import { drawScreenFilter } from './screen-filter'
 import { drawVhsFilter } from './vhs-filter'
 import { drawCamcorderFilter } from './camcorder-filter'
 import { drawFilmFilter } from './film-filter'
-import { drawHalftoneFilter, flipGate } from './halftone-filter'
+import { drawHalftoneFilter, flipGate, flipGateKick } from './halftone-filter'
 import { drawGlitchFilter } from './glitch-filter'
 import { drawAnaglyphFilter } from './anaglyph-filter'
 import { drawNeonSplitFilter } from './neon-split'
@@ -384,11 +384,103 @@ export function renderFrame(rc: RenderContext, frame: AudioFrame, config: Studio
 /* --------------------------------- Background ------------------------------- */
 
 /**
+ * The per-frame zoom-motion state handed to drawMediaCover: how much extra
+ * zoom to apply on top of the user's framing (1 = none) and the point of the
+ * picture (fractions 0..1) the draw should drift toward (0.5 / 0.5 = centered,
+ * no pan). null = the plain framing, exactly as before the feature existed.
+ */
+interface ZoomMotionDraw {
+  zoom: number
+  fx: number
+  fy: number
+}
+
+/** A focus region 0..8 (a 3×3 grid, 4 = center) → the picture point it names. */
+function regionPoint(region: number): { fx: number; fy: number } {
+  const r = Math.min(8, Math.max(0, Math.round(region)))
+  return { fx: (r % 3) / 2, fy: Math.floor(r / 3) / 2 }
+}
+
+/** The flicker's deterministic region for kick #n — same frames in, same
+ *  region out, so exports replay the preview's hops. */
+function flickRegionAt(kicks: number): number {
+  return Math.floor(mulberry32((kicks + 1) * 0x9e3779b1)() * 9)
+}
+
+/**
+ * The background zoom motion (image + video media backgrounds), per frame:
+ *
+ *  · The sweep — a slow Ken Burns push: the zoom rises past cover-fit and
+ *    settles back on a cosine-eased ping-pong, a full in-and-out cycle every
+ *    32 s (Speed 0) to 6 s (Speed 1); Depth sets how far past cover-fit the
+ *    push travels (0.06..0.35). It runs on styleTime — the decorative clock,
+ *    alive while the preview is paused, equal to song time in exports.
+ *  · The focus — the push drifts toward the chosen 3×3 focus region: the
+ *    extra zoom's coverage slack pans the picture so that region moves
+ *    toward the canvas center, clamped so the frame never shows an edge
+ *    (center region = pure centered breathing, no pan).
+ *  · The flicker — its own kick detector ('bgZoom' state) on the clean sub
+ *    band, dials independent of Flip on kick and every other card. On each
+ *    detected kick the background INSTANTLY enlarges (+50% punch, no attack
+ *    ramp — the envelope pins at 1 on the kick frame), snaps to a DIFFERENT
+ *    focus region than the previous kick landed on, holds a beat, then eases
+ *    back into the smooth sweep.
+ *
+ * Returns null when the motion is off — drawMediaCover then draws exactly
+ * as it always has.
+ */
+function computeZoomMotion(
+  ctx: CanvasRenderingContext2D,
+  bg: BackgroundConfig,
+  styleTime: number,
+  songTime: number,
+  sub: number,
+): ZoomMotionDraw | null {
+  const speed = clamp01(bg.zoomSpeed ?? 0.35)
+  const depth = clamp01(bg.zoomDepth ?? 0.4)
+  const period = 32 - 26 * speed
+  const cycle = 0.5 - 0.5 * Math.cos((2 * Math.PI * styleTime) / period)
+  const travel = 0.06 + 0.29 * depth
+  // Flicker punch — instant attack, a fixed 0.18 s hold, then the shared
+  // 0.25 s linear release. Each kick lands on a region the previous kick
+  // did NOT land on (the pick nudges one cell over on a collision).
+  let punch = 0
+  let pfx = 0.5
+  let pfy = 0.5
+  if (bg.zoomFlicker) {
+    const { env, kicks } = flipGateKick(
+      ctx,
+      clamp01(sub),
+      songTime,
+      clamp01(bg.flickerSensitivity ?? 0.1),
+      0.18,
+      'bgZoom',
+    )
+    punch = env
+    if (env > 0.001) {
+      let region = flickRegionAt(kicks)
+      if (region === flickRegionAt(kicks - 1)) region = (region + 1) % 9
+      const p = regionPoint(region)
+      pfx = p.fx
+      pfy = p.fy
+    }
+  }
+  // The focus blends toward the flicker region while the punch holds, so
+  // the release eases the pan home instead of snapping when env hits 0.
+  const base = regionPoint(bg.zoomRegion ?? 4)
+  return {
+    zoom: (1 + travel * cycle) * (1 + 0.5 * punch),
+    fx: base.fx + (pfx - base.fx) * punch,
+    fy: base.fy + (pfy - base.fy) * punch,
+  }
+}
+
+/**
  * Cover-fit draw shared by the image AND video/GIF backgrounds: fills the
  * canvas (cropping overflow), centered, with the user's pan/zoom, mirrors,
- * beat motion (bounce zoom / shake jitter / blur swell) and the static media
- * blur. Blur + shake overscan the draw so softened or shifted edges never
- * reveal the canvas beneath.
+ * beat motion (bounce zoom / shake jitter / blur swell), the static media
+ * blur and the zoom motion's push + focus drift. Blur + shake overscan the
+ * draw so softened or shifted edges never reveal the canvas beneath.
  */
 function drawMediaCover(
   ctx: CanvasRenderingContext2D,
@@ -409,6 +501,9 @@ function drawMediaCover(
   beat = 0,
   /** Song time — keeps the beat shake's jitter direction deterministic. */
   time = 0,
+  /** Zoom motion (see computeZoomMotion): extra zoom + the picture point the
+   *  draw drifts toward. null = the plain framing. */
+  motion: ZoomMotionDraw | null = null,
 ): void {
   if (naturalW <= 0 || naturalH <= 0) return
   const fit = Math.max(W / naturalW, H / naturalH)
@@ -431,11 +526,24 @@ function drawMediaCover(
     sx = (rnd() * 2 - 1) * amp
     sy = (rnd() * 2 - 1) * amp
   }
-  const scale = fit * zoom * bounce
+  const scale = fit * zoom * bounce * (motion ? motion.zoom : 1)
   const dw = naturalW * scale
   const dh = naturalH * scale
-  const cx = W / 2 + (bg.x ?? 0) * W + sx
-  const cy = H / 2 + (bg.y ?? 0) * H + sy
+  // Zoom motion focus pan: shift the draw so the focus point moves toward
+  // the canvas center — clamped to the zoom's coverage slack so the picture
+  // always keeps covering the frame. The slack only exists past cover-fit,
+  // which is exactly what the motion's extra zoom provides, so at rest the
+  // picture sits centered and the drift engages as the push grows.
+  let mx = 0
+  let my = 0
+  if (motion && motion.zoom > 1.0005) {
+    const slackX = Math.max(0, (dw - W) / 2)
+    const slackY = Math.max(0, (dh - H) / 2)
+    mx = Math.min(slackX, Math.max(-slackX, (0.5 - motion.fx) * dw))
+    my = Math.min(slackY, Math.max(-slackY, (0.5 - motion.fy) * dh))
+  }
+  const cx = W / 2 + (bg.x ?? 0) * W + sx + mx
+  const cy = H / 2 + (bg.y ?? 0) * H + sy + my
   // Static blur (the Blur slider) + beat blur (Blur pulse swells with the
   // beat driver on top of it — up to ~30px more on a full hit at strength 1).
   const blurPx =
@@ -490,6 +598,14 @@ function drawBackground(
   // the live bass meter exactly as before.
   const beat = flipOn ? flipT : frame.bass
 
+  // Zoom motion (media backgrounds only) — the slow push + focus drift, and
+  // the flicker's punch when its own kick detector fires. null = off, and
+  // drawMediaCover draws exactly the plain framing.
+  const motion =
+    (bg.mode === 'image' || bg.mode === 'video') && !!bg.zoomMotion
+      ? computeZoomMotion(ctx, bg, frame.styleTime, frame.time, clamp01(frame.sub ?? frame.bass))
+      : null
+
   if (bg.mode === 'image') {
     // Zoomed-out / panned images and transparent PNGs don't necessarily
     // repaint the whole canvas. Always lay a dark base first so uncovered
@@ -501,8 +617,21 @@ function drawBackground(
     const img = getBackgroundImage(bg.imageSrc)
     if (img) {
       // Cover-fit base scale, then user zoom/pan/flip/blur (shared with the
-      // video/GIF background), then the shade fader on top.
-      drawMediaCover(ctx, img, img.naturalWidth, img.naturalHeight, bg, W, H, S, beat, frame.time)
+      // video/GIF background), then the zoom motion's push + focus drift,
+      // then the shade fader on top.
+      drawMediaCover(
+        ctx,
+        img,
+        img.naturalWidth,
+        img.naturalHeight,
+        bg,
+        W,
+        H,
+        S,
+        beat,
+        frame.time,
+        motion,
+      )
       // Shade fader — darkens the photo so the visualizer pops.
       const shade = clamp01(bg.shade ?? 0)
       if (shade > 0) {
@@ -527,14 +656,38 @@ function drawBackground(
       if (anim) {
         const gifFrame = gifFrameAt(anim, frame.styleTime * 1000)
         if (gifFrame) {
-          drawMediaCover(ctx, gifFrame, anim.width, anim.height, bg, W, H, S, beat, frame.time)
+          drawMediaCover(
+            ctx,
+            gifFrame,
+            anim.width,
+            anim.height,
+            bg,
+            W,
+            H,
+            S,
+            beat,
+            frame.time,
+            motion,
+          )
           drawn = true
         }
       }
     } else if (src) {
       const media = getBackgroundMedia(src)
       if (media) {
-        drawMediaCover(ctx, media.media, media.width, media.height, bg, W, H, S, beat, frame.time)
+        drawMediaCover(
+          ctx,
+          media.media,
+          media.width,
+          media.height,
+          bg,
+          W,
+          H,
+          S,
+          beat,
+          frame.time,
+          motion,
+        )
         drawn = true
       }
     }

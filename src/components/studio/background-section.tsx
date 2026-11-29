@@ -37,6 +37,67 @@ const MODES: { id: BackgroundMode; label: string; icon: typeof Palette }[] = [
   { id: 'transparent', label: 'Alpha', icon: Grid3x3 },
 ]
 
+/** The zoom focus grid's nine cells, row-major from the top left. */
+const REGION_NAMES = [
+  'Top left',
+  'Top',
+  'Top right',
+  'Left',
+  'Center',
+  'Right',
+  'Bottom left',
+  'Bottom',
+  'Bottom right',
+]
+
+/**
+ * The zoom motion's focus region — a 3×3 grid over the picture; the tapped
+ * cell is the region the push drifts toward (mirrors the renderer's
+ * regionPoint mapping: index = row * 3 + col, fractions col/2, row/2).
+ */
+function FocusRegionPicker({
+  value,
+  onChange,
+}: {
+  value: number
+  onChange: (v: number) => void
+}) {
+  const current = Math.min(8, Math.max(0, Math.round(value)))
+  return (
+    <div className="flex items-center gap-3 pt-1">
+      <div className="grid grid-cols-3 gap-1" role="group" aria-label="Zoom focus region">
+        {REGION_NAMES.map((name, i) => (
+          <button
+            key={name}
+            type="button"
+            aria-label={`Focus region ${name}`}
+            aria-pressed={current === i}
+            onClick={() => onChange(i)}
+            className={cn(
+              'flex size-7 items-center justify-center rounded-md border transition-colors',
+              current === i
+                ? 'border-emerald-400 bg-emerald-500'
+                : 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700',
+            )}
+          >
+            <span
+              className={cn(
+                'size-1.5 rounded-full',
+                current === i ? 'bg-zinc-950' : 'bg-zinc-600',
+              )}
+              aria-hidden
+            />
+          </button>
+        ))}
+      </div>
+      <p className="text-[10px] leading-snug text-zinc-500">
+        Focus region
+        <span className="block font-medium text-zinc-300">{REGION_NAMES[current]}</span>
+      </p>
+    </div>
+  )
+}
+
 /** Read a File into a data URL (for the canvas + project persistence). */
 function fileToDataUrl(file: File, kind = 'image'): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -155,6 +216,69 @@ function MediaBackgroundControls() {
               kick detector as the halftone print and 3D glasses flips (each
               card keeps its own dials): lower sensitivity = only the hardest
               slams, higher = every tap.
+            </p>
+          </>
+        ) : null}
+      </section>
+      {/* Zoom motion — a slow push in/out over the picture, focused on a
+          chosen region, with an optional flicker that instantly enlarges and
+          snaps to a different region on every detected kick. Shared by the
+          image and video/GIF backgrounds. */}
+      <section className="space-y-1.5">
+        <ToggleRow
+          label="Zoom motion"
+          checked={!!background.zoomMotion}
+          onCheckedChange={(zoomMotion) => patchBackground({ zoomMotion })}
+        />
+        {background.zoomMotion ? (
+          <>
+            <SliderRow
+              label="Speed"
+              value={background.zoomSpeed ?? 0.35}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={(zoomSpeed) => patchBackground({ zoomSpeed })}
+              format={(v) => `${Math.round(32 - 26 * v)}s sweep`}
+            />
+            <SliderRow
+              label="Depth"
+              value={background.zoomDepth ?? 0.4}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={(zoomDepth) => patchBackground({ zoomDepth })}
+              format={(v) => `${Math.round(v * 100)}%`}
+            />
+            <FocusRegionPicker
+              value={background.zoomRegion ?? 4}
+              onChange={(zoomRegion) => patchBackground({ zoomRegion })}
+            />
+            <ToggleRow
+              label="Flicker"
+              checked={!!background.zoomFlicker}
+              onCheckedChange={(zoomFlicker) => patchBackground({ zoomFlicker })}
+            />
+            {background.zoomFlicker ? (
+              <SliderRow
+                label="Flicker sensitivity"
+                value={background.flickerSensitivity ?? 0.1}
+                min={0}
+                max={1}
+                step={0.05}
+                onChange={(flickerSensitivity) => patchBackground({ flickerSensitivity })}
+                format={(v) =>
+                  v <= 0.025 ? 'Slams only' : v >= 0.975 ? 'Every hit' : `${Math.round(v * 100)}%`
+                }
+              />
+            ) : null}
+            <p className="text-[10px] leading-snug text-zinc-600">
+              The picture slowly pushes in and settles back — Speed sets the
+              sweep time, Depth how far it travels, and the focus grid picks
+              the region the push drifts toward. Flicker snaps the zoom
+              instantly to a different region on every detected kick (same
+              kick detector as Flip on kick, its own dials): lower sensitivity
+              = only the hardest slams, higher = every tap.
             </p>
           </>
         ) : null}

@@ -287,6 +287,9 @@ interface FlipGateState {
   peakSinceFire: number // loudest bass since the last fire (dip reference)
   quietT: number // last song time the rise was well below the bar
   prevRise: number // the previous frame's rise (persistence test)
+  kicks: number // how many kicks have fired since the last seek — consumers
+  // that react DIFFERENTLY per kick (the background zoom flicker picks a new
+  // focus region on every hit) key their per-kick choices off this count
 }
 /** Per-canvas, per-consumer kick-detector state. The key namespaces consumers
  *  sharing one render canvas (halftone print, 3D glasses) so each filter runs
@@ -411,6 +414,37 @@ export function flipGate(
   holdSec: number,
   key = 'halftone',
 ): number {
+  return flipGateState(ctx, bass, time, sens, holdSec, key).env
+}
+
+/**
+ * The same detector + envelope as flipGate, and also the running count of
+ * FIRED kicks since the last seek. Consumers that must react differently on
+ * each kick — the background zoom motion's flicker snaps to a different
+ * focus region per hit — key their per-kick choices off the count instead of
+ * watching the envelope jump. Same inputs in, same count out, so exports
+ * replay exactly the region hops the preview landed.
+ */
+export function flipGateKick(
+  ctx: CanvasRenderingContext2D,
+  bass: number,
+  time: number,
+  sens: number,
+  holdSec: number,
+  key = 'halftone',
+): { env: number; kicks: number } {
+  const st = flipGateState(ctx, bass, time, sens, holdSec, key)
+  return { env: st.env, kicks: st.kicks }
+}
+
+function flipGateState(
+  ctx: CanvasRenderingContext2D,
+  bass: number,
+  time: number,
+  sens: number,
+  holdSec: number,
+  key = 'halftone',
+): FlipGateState {
   let perCanvas = flipStates.get(ctx)
   if (!perCanvas) {
     perCanvas = new Map()
@@ -437,6 +471,7 @@ export function flipGate(
       peakSinceFire: 0,
       quietT: -Infinity,
       prevRise: 0,
+      kicks: 0,
     }
     perCanvas.set(key, st)
   }
@@ -452,6 +487,7 @@ export function flipGate(
     st.quietT = -Infinity
     st.prevRise = 0
     st.lastRawDt = 0
+    st.kicks = 0
   }
   const rawDt = Math.min(3, Math.max(0, time - st.lastT))
   st.lastRawDt = st.lastRawDt > 0 ? st.lastRawDt * 0.6 + rawDt * 0.4 : rawDt
@@ -527,6 +563,7 @@ export function flipGate(
     st.holdLeft = holdSec
     st.armed = false
     st.peakSinceFire = bass
+    st.kicks++
   }
   st.prevRise = rise
 
@@ -542,7 +579,7 @@ export function flipGate(
     // Release: instant attack (above), then a short linear fall back to rest.
     st.env = Math.max(0, st.env - dt / FLIP_RELEASE)
   }
-  return st.env
+  return st
 }
 
 export function drawHalftoneFilter(

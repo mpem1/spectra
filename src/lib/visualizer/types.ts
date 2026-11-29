@@ -354,6 +354,31 @@ export interface BackgroundConfig {
    *  after a fired kick before the short 0.25 s ease back to still.
    *  0.2 = 0.4 s factory rest. */
   flipHold: number
+  /** Zoom motion — a slow Ken Burns push over the picture: the background
+   *  sweeps in past cover-fit and settles back, drifting toward the chosen
+   *  focus region. The sweep runs on the decorative clock (styleTime), so it
+   *  breathes while the preview is paused and locks to song time in exports. */
+  zoomMotion: boolean
+  /** Zoom motion speed 0..1 — a full in-and-out sweep takes 32 s at 0 down
+   *  to 6 s at 1 */
+  zoomSpeed: number
+  /** Zoom motion depth 0..1 — how far past cover-fit the push travels
+   *  (0.06..0.35 zoom headroom; the same room the focus drift pans into) */
+  zoomDepth: number
+  /** Zoom focus region — a 3×3 grid index 0..8 (4 = center) naming the point
+   *  of the picture the push drifts toward. Corners/edges pan as far as the
+   *  current zoom's coverage slack allows (a corner can never sit dead-center
+   *  while the picture still covers the frame). */
+  zoomRegion: number
+  /** Flicker — on every detected kick the background INSTANTLY enlarges (a
+   *  +50% punch with no attack ramp) and snaps to a different focus region,
+   *  holds a beat, then eases back into the smooth sweep. Its own kick
+   *  detector ('bgZoom' state) keeps its dials independent of Flip on kick
+   *  and every other card. */
+  zoomFlicker: boolean
+  /** Flicker kick sensitivity 0..1 — how sharp a bass onset must be to fire
+   *  the punch (lower = only the hardest slams, higher = every tap) */
+  flickerSensitivity: number
 }
 
 /* ----------------------------------- Lyrics ---------------------------------- */
@@ -2641,6 +2666,14 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     beatFlip: false,
     flipSensitivity: 0.1,
     flipHold: 0.2,
+    // Zoom motion rests off — a still background until the user asks for the
+    // push; the flicker then also rests off inside it.
+    zoomMotion: false,
+    zoomSpeed: 0.35,
+    zoomDepth: 0.4,
+    zoomRegion: 4,
+    zoomFlicker: false,
+    flickerSensitivity: 0.1,
     // The background video's own sound stays muted until the user opts in.
     videoAudio: false,
   },
