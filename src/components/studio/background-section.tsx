@@ -12,12 +12,14 @@ import {
   Palette,
   RotateCcw,
   Trash2,
+  ZoomIn,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { BackgroundMode } from '@/lib/visualizer/types'
 import { useStudioStore } from '@/store/studio'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { GradientEditor } from '@/components/studio/gradient-editor'
 import { ColorPickerButton } from '@/components/studio/color-picker'
 import { parseColor, toHex6 } from '@/components/studio/color-utils'
@@ -51,48 +53,64 @@ const REGION_NAMES = [
 ]
 
 /**
- * The zoom motion's focus region — a 3×3 grid over the picture; the tapped
- * cell is the region the push drifts toward (mirrors the renderer's
- * regionPoint mapping: index = row * 3 + col, fractions col/2, row/2).
+ * The zoom motion's focus regions — the 3×3 grid over the picture; tapping
+ * cells toggles them in and out of the selection (mirrors the renderer's
+ * regionPoint mapping: index = row * 3 + col, fractions col/2, row/2). Each
+ * sweep drifts toward ONE selected region, alternating through the selection
+ * in order — the last selected cell can't be deselected, so the sweep always
+ * keeps a target.
  */
-function FocusRegionPicker({
+function FocusRegionsPicker({
   value,
   onChange,
 }: {
-  value: number
-  onChange: (v: number) => void
+  value: number[]
+  onChange: (v: number[]) => void
 }) {
-  const current = Math.min(8, Math.max(0, Math.round(value)))
+  const selected = value.filter((i) => Number.isInteger(i) && i >= 0 && i <= 8)
+  const toggle = (i: number) => {
+    if (selected.includes(i)) {
+      if (selected.length > 1) onChange(selected.filter((v) => v !== i))
+    } else {
+      onChange([...selected, i].sort((a, b) => a - b))
+    }
+  }
   return (
     <div className="flex items-center gap-3 pt-1">
-      <div className="grid grid-cols-3 gap-1" role="group" aria-label="Zoom focus region">
-        {REGION_NAMES.map((name, i) => (
-          <button
-            key={name}
-            type="button"
-            aria-label={`Focus region ${name}`}
-            aria-pressed={current === i}
-            onClick={() => onChange(i)}
-            className={cn(
-              'flex size-7 items-center justify-center rounded-md border transition-colors',
-              current === i
-                ? 'border-emerald-400 bg-emerald-500'
-                : 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700',
-            )}
-          >
-            <span
+      <div className="grid grid-cols-3 gap-1" role="group" aria-label="Zoom focus regions">
+        {REGION_NAMES.map((name, i) => {
+          const on = selected.includes(i)
+          return (
+            <button
+              key={name}
+              type="button"
+              aria-label={`Focus region ${name}`}
+              aria-pressed={on}
+              onClick={() => toggle(i)}
               className={cn(
-                'size-1.5 rounded-full',
-                current === i ? 'bg-zinc-950' : 'bg-zinc-600',
+                'flex size-7 items-center justify-center rounded-md border transition-colors',
+                on
+                  ? 'border-emerald-400 bg-emerald-500'
+                  : 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700',
               )}
-              aria-hidden
-            />
-          </button>
-        ))}
+            >
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  on ? 'bg-zinc-950' : 'bg-zinc-600',
+                )}
+                aria-hidden
+              />
+            </button>
+          )
+        })}
       </div>
       <p className="text-[10px] leading-snug text-zinc-500">
-        Focus region
-        <span className="block font-medium text-zinc-300">{REGION_NAMES[current]}</span>
+        Focus regions
+        <span className="block font-medium text-zinc-300">
+          {selected.map((i) => REGION_NAMES[i]).join(', ')}
+        </span>
+        <span className="block text-zinc-600">the push alternates through them</span>
       </p>
     </div>
   )
@@ -220,16 +238,36 @@ function MediaBackgroundControls() {
           </>
         ) : null}
       </section>
-      {/* Zoom motion — a slow push in/out over the picture, focused on a
-          chosen region, with an optional flicker that instantly enlarges and
-          snaps to a different region on every detected kick. Shared by the
-          image and video/GIF backgrounds. */}
-      <section className="space-y-1.5">
-        <ToggleRow
-          label="Zoom motion"
-          checked={!!background.zoomMotion}
-          onCheckedChange={(zoomMotion) => patchBackground({ zoomMotion })}
-        />
+      {/* Zoom motion — a boxed sub-category under the media background: the
+          slow Ken Burns push with its multi-region focus, plus the flicker.
+          Off, the box shows just the header and a one-line hint (the vinyl
+          card's minimize pattern); on, the border lights rose and every
+          control returns. Shared by the image and video/GIF backgrounds. */}
+      <section
+        aria-label="Zoom motion"
+        className={cn(
+          'space-y-2 rounded-lg border p-2.5 transition-colors duration-300',
+          background.zoomMotion
+            ? 'border-rose-400/50 bg-rose-500/[0.05]'
+            : 'border-zinc-800 bg-zinc-900/40',
+        )}
+      >
+        <div className="flex h-5 items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <ZoomIn
+              className={cn('size-3.5', background.zoomMotion ? 'text-rose-400' : 'text-zinc-500')}
+              aria-hidden
+            />
+            <MicroLabel className={background.zoomMotion ? 'text-rose-300/80' : undefined}>
+              Zoom motion
+            </MicroLabel>
+          </div>
+          <Switch
+            aria-label="Enable zoom motion"
+            checked={!!background.zoomMotion}
+            onCheckedChange={(zoomMotion) => patchBackground({ zoomMotion })}
+          />
+        </div>
         {background.zoomMotion ? (
           <>
             <SliderRow
@@ -250,38 +288,95 @@ function MediaBackgroundControls() {
               onChange={(zoomDepth) => patchBackground({ zoomDepth })}
               format={(v) => `${Math.round(v * 100)}%`}
             />
-            <FocusRegionPicker
-              value={background.zoomRegion ?? 4}
-              onChange={(zoomRegion) => patchBackground({ zoomRegion })}
+            <FocusRegionsPicker
+              value={background.zoomRegions ?? [4]}
+              onChange={(zoomRegions) => patchBackground({ zoomRegions })}
             />
-            <ToggleRow
-              label="Flicker"
-              checked={!!background.zoomFlicker}
-              onCheckedChange={(zoomFlicker) => patchBackground({ zoomFlicker })}
-            />
-            {background.zoomFlicker ? (
-              <SliderRow
-                label="Flicker sensitivity"
-                value={background.flickerSensitivity ?? 0.1}
-                min={0}
-                max={1}
-                step={0.05}
-                onChange={(flickerSensitivity) => patchBackground({ flickerSensitivity })}
-                format={(v) =>
-                  v <= 0.025 ? 'Slams only' : v >= 0.975 ? 'Every hit' : `${Math.round(v * 100)}%`
-                }
+            {/* Flicker — the inner box: an instant enlargement to a random
+                region at a random zoom, driven by kicks or by its own clock. */}
+            <div
+              className={cn(
+                'space-y-2 rounded-lg border p-2.5 transition-colors',
+                background.zoomFlicker
+                  ? 'border-zinc-700 bg-zinc-900/60'
+                  : 'border-zinc-800 bg-zinc-900/40',
+              )}
+            >
+              <ToggleRow
+                label="Flicker"
+                checked={!!background.zoomFlicker}
+                onCheckedChange={(zoomFlicker) => patchBackground({ zoomFlicker })}
               />
-            ) : null}
+              {background.zoomFlicker ? (
+                <>
+                  <ToggleRow
+                    label="React to audio"
+                    checked={background.flickerAudio ?? true}
+                    onCheckedChange={(flickerAudio) => patchBackground({ flickerAudio })}
+                  />
+                  {background.flickerAudio ?? true ? (
+                    <>
+                      <SliderRow
+                        label="Kick sensitivity"
+                        value={background.flickerSensitivity ?? 0.1}
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        onChange={(flickerSensitivity) => patchBackground({ flickerSensitivity })}
+                        format={(v) =>
+                          v <= 0.025 ? 'Slams only' : v >= 0.975 ? 'Every hit' : `${Math.round(v * 100)}%`
+                        }
+                      />
+                      <p className="text-[10px] leading-snug text-zinc-600">
+                        Each detected kick fires one flicker (same kick detector
+                        as Flip on kick, its own dials): lower sensitivity = only
+                        the hardest slams fire, higher = every tap fires. Nothing
+                        fires without a playing track — switch React to audio off
+                        for the free-running timer.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <SliderRow
+                        label="Flicker rate"
+                        value={background.flickerRate ?? 0.35}
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        onChange={(flickerRate) => patchBackground({ flickerRate })}
+                        format={(v) => `every ~${(6 - 5.2 * v).toFixed(1)}s`}
+                      />
+                      <p className="text-[10px] leading-snug text-zinc-600">
+                        The flickers fire on their own randomized clock — gaps of
+                        50–150% of the average shown — completely independent of
+                        the audio, so they keep going with no track loaded (and
+                        while the preview is paused).
+                      </p>
+                    </>
+                  )}
+                  <p className="text-[10px] leading-snug text-zinc-600">
+                    Every hit snaps the zoom instantly to a RANDOM region at a
+                    RANDOM size (25–75% larger), holds a beat, then eases back
+                    into the sweep — a new draw each time, never the same region
+                    twice in a row.
+                  </p>
+                </>
+              ) : null}
+            </div>
             <p className="text-[10px] leading-snug text-zinc-600">
               The picture slowly pushes in and settles back — Speed sets the
-              sweep time, Depth how far it travels, and the focus grid picks
-              the region the push drifts toward. Flicker snaps the zoom
-              instantly to a different region on every detected kick (same
-              kick detector as Flip on kick, its own dials): lower sensitivity
-              = only the hardest slams, higher = every tap.
+              sweep time, Depth how far it travels. Each sweep drifts toward
+              one selected focus region, alternating through your selection as
+              it settles back, so the hand-off never jumps the frame.
             </p>
           </>
-        ) : null}
+        ) : (
+          <p className="text-[10px] leading-snug text-zinc-600">
+            A slow push in and out over the picture, drifting toward the focus
+            regions you pick, with an optional flicker that snaps to a random
+            region at a random zoom on every hit.
+          </p>
+        )}
       </section>
       {/* Mirror toggles — compose to none / H / V / both */}
       <section className="space-y-1.5">

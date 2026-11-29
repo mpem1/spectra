@@ -384,15 +384,24 @@ export function renderFrame(rc: RenderContext, frame: AudioFrame, config: Studio
 /* --------------------------------- Background ------------------------------- */
 
 /**
- * The per-frame zoom-motion state handed to drawMediaCover: how much extra
- * zoom to apply on top of the user's framing (1 = none) and the point of the
- * picture (fractions 0..1) the draw should drift toward (0.5 / 0.5 = centered,
- * no pan). null = the plain framing, exactly as before the feature existed.
+ * The per-frame zoom-motion state handed to drawMediaCover: the sweep's
+ * extra zoom and drift focus, plus the flicker's punch envelope and its
+ * random region. Zoom 1 = no extra zoom; focus points are picture fractions
+ * 0..1 (0.5 / 0.5 = centered, no pan).
  */
 interface ZoomMotionDraw {
   zoom: number
-  fx: number
-  fy: number
+  /** The current sweep cycle's focus region — the drift target. */
+  driftFx: number
+  driftFy: number
+  /** How far into the push the sweep is (0..1, the cosine cycle) — the
+   *  drift pan rides this, so the region hand-off at the push's bottom
+   *  lands with exactly zero pan. */
+  driftEase: number
+  /** The flicker punch envelope 0..1 and the random region it landed on. */
+  punch: number
+  punchFx: number
+  punchFy: number
 }
 
 /** A focus region 0..8 (a 3×3 grid, 4 = center) → the picture point it names. */
@@ -401,10 +410,48 @@ function regionPoint(region: number): { fx: number; fy: number } {
   return { fx: (r % 3) / 2, fy: Math.floor(r / 3) / 2 }
 }
 
-/** The flicker's deterministic region for kick #n — same frames in, same
- *  region out, so exports replay the preview's hops. */
-function flickRegionAt(kicks: number): number {
-  return Math.floor(mulberry32((kicks + 1) * 0x9e3779b1)() * 9)
+/** The selected focus regions, sanitized — a non-empty ascending subset of
+ *  0..8 (factory: just the center). Empty / corrupted selections fall back
+ *  to the center so the sweep always has a target. */
+function regionPool(regions: number[] | undefined): number[] {
+  const pool = Array.from(
+    new Set((regions ?? []).map((r) => Math.min(8, Math.max(0, Math.round(r))))),
+  ).sort((a, b) => a - b)
+  return pool.length > 0 ? pool : [4]
+}
+
+/**
+ * One deterministic flicker draw for hit #n (audio mode) / slot #n (timer
+ * mode): a RANDOM region 0..8 and a RANDOM punch zoom (25–75% extra). Same
+ * n in, same draw out — exports replay exactly the region hops and punch
+ * sizes the preview landed.
+ */
+function flickDrawAt(n: number): { region: number; punchZoom: number } {
+  const rnd = mulberry32((n + 1) * 0x9e3779b1)
+  return { region: Math.floor(rnd() * 9), punchZoom: 0.25 + rnd() * 0.5 }
+}
+
+/** The timer flicker's random gap for slot #n — 50–150% of the rate's mean
+ *  (mean ~6 s at rate 0 down to ~0.8 s at rate 1). */
+function flickerGap(n: number, mean: number): number {
+  return mean * (0.5 + mulberry32((n + 1) * 0x85ebca6b)())
+}
+
+/**
+ * The timer flicker's slot containing styleTime — flickers fire at slot
+ * boundaries with random gaps in between, all deterministic so exports
+ * replay the exact flicker times. The first gap leads the clock, so nothing
+ * fires at t = 0.
+ */
+function flickerSlotAt(styleTime: number, rate: number): { slot: number; start: number } {
+  const mean = 6 - 5.2 * clamp01(rate)
+  let slot = 0
+  let start = flickerGap(0, mean)
+  for (let guard = 0; guard < 10000 && styleTime >= start + flickerGap(slot + 1, mean); guard++) {
+    start += flickerGap(slot + 1, mean)
+    slot++
+  }
+  return { slot, start }
 }
 
 /**
@@ -415,16 +462,19 @@ function flickRegionAt(kicks: number): number {
  *    32 s (Speed 0) to 6 s (Speed 1); Depth sets how far past cover-fit the
  *    push travels (0.06..0.35). It runs on styleTime — the decorative clock,
  *    alive while the preview is paused, equal to song time in exports.
- *  · The focus — the push drifts toward the chosen 3×3 focus region: the
- *    extra zoom's coverage slack pans the picture so that region moves
- *    toward the canvas center, clamped so the frame never shows an edge
- *    (center region = pure centered breathing, no pan).
- *  · The flicker — its own kick detector ('bgZoom' state) on the clean sub
- *    band, dials independent of Flip on kick and every other card. On each
- *    detected kick the background INSTANTLY enlarges (+50% punch, no attack
- *    ramp — the envelope pins at 1 on the kick frame), snaps to a DIFFERENT
- *    focus region than the previous kick landed on, holds a beat, then eases
- *    back into the smooth sweep.
+ *  · The focus — EACH sweep drifts toward one of the selected focus regions,
+ *    alternating through the selection in order; the hand-off happens at the
+ *    cycle's bottom, where the drift pan is exactly zero (driftEase), so
+ *    moving to the next region never jumps the frame. The drift eases in
+ *    with the push itself.
+ *  · The flicker — the background INSTANTLY enlarges and snaps to a RANDOM
+ *    region at a RANDOM zoom (25–75% punch, a fresh draw every hit, never
+ *    the previous hit's region), holds a beat, then eases back into the
+ *    sweep. Two drives: audio-reactive — its own kick detector ('bgZoom'
+ *    state) on the clean sub band, dials independent of Flip on kick and
+ *    every other card, sensitivity sets how sharp an onset must be — or its
+ *    own randomized timer (flickerAudio off), fully independent of audio,
+ *    with the rate dial setting how often it fires.
  *
  * Returns null when the motion is off — drawMediaCover then draws exactly
  * as it always has.
@@ -441,37 +491,56 @@ function computeZoomMotion(
   const period = 32 - 26 * speed
   const cycle = 0.5 - 0.5 * Math.cos((2 * Math.PI * styleTime) / period)
   const travel = 0.06 + 0.29 * depth
-  // Flicker punch — instant attack, a fixed 0.18 s hold, then the shared
-  // 0.25 s linear release. Each kick lands on a region the previous kick
-  // did NOT land on (the pick nudges one cell over on a collision).
+  // The sweep's focus — one selected region per full sweep, alternating in
+  // selection order (the modulo never goes negative for negative clocks).
+  const pool = regionPool(bg.zoomRegions)
+  const step = ((Math.floor(styleTime / period) % pool.length) + pool.length) % pool.length
+  const drift = regionPoint(pool[step])
+  // The flicker — a random region at a random zoom on every hit, whether
+  // the hits come from the kick detector or the timer.
   let punch = 0
-  let pfx = 0.5
-  let pfy = 0.5
+  let punchFx = 0.5
+  let punchFy = 0.5
+  let punchZoom = 0.5
   if (bg.zoomFlicker) {
-    const { env, kicks } = flipGateKick(
-      ctx,
-      clamp01(sub),
-      songTime,
-      clamp01(bg.flickerSensitivity ?? 0.1),
-      0.18,
-      'bgZoom',
-    )
-    punch = env
-    if (env > 0.001) {
-      let region = flickRegionAt(kicks)
-      if (region === flickRegionAt(kicks - 1)) region = (region + 1) % 9
+    let hit: number
+    if (bg.flickerAudio ?? true) {
+      const { env, kicks } = flipGateKick(
+        ctx,
+        clamp01(sub),
+        songTime,
+        clamp01(bg.flickerSensitivity ?? 0.1),
+        0.18,
+        'bgZoom',
+      )
+      punch = env
+      hit = kicks
+    } else {
+      const { slot, start } = flickerSlotAt(styleTime, clamp01(bg.flickerRate ?? 0.35))
+      const dt = styleTime - start
+      // The same envelope shape as the kick detector: pinned at the hit,
+      // a 0.18 s hold, then the 0.25 s linear release.
+      punch = dt < 0.18 ? 1 : dt < 0.43 ? 1 - (dt - 0.18) / 0.25 : 0
+      hit = slot
+    }
+    if (punch > 0.001) {
+      const draw = flickDrawAt(hit)
+      let region = draw.region
+      if (region === flickDrawAt(hit - 1).region) region = (region + 1) % 9
       const p = regionPoint(region)
-      pfx = p.fx
-      pfy = p.fy
+      punchFx = p.fx
+      punchFy = p.fy
+      punchZoom = draw.punchZoom
     }
   }
-  // The focus blends toward the flicker region while the punch holds, so
-  // the release eases the pan home instead of snapping when env hits 0.
-  const base = regionPoint(bg.zoomRegion ?? 4)
   return {
-    zoom: (1 + travel * cycle) * (1 + 0.5 * punch),
-    fx: base.fx + (pfx - base.fx) * punch,
-    fy: base.fy + (pfy - base.fy) * punch,
+    zoom: (1 + travel * cycle) * (1 + punchZoom * punch),
+    driftFx: drift.fx,
+    driftFy: drift.fy,
+    driftEase: cycle,
+    punch,
+    punchFx,
+    punchFy,
   }
 }
 
@@ -529,18 +598,27 @@ function drawMediaCover(
   const scale = fit * zoom * bounce * (motion ? motion.zoom : 1)
   const dw = naturalW * scale
   const dh = naturalH * scale
-  // Zoom motion focus pan: shift the draw so the focus point moves toward
-  // the canvas center — clamped to the zoom's coverage slack so the picture
-  // always keeps covering the frame. The slack only exists past cover-fit,
-  // which is exactly what the motion's extra zoom provides, so at rest the
-  // picture sits centered and the drift engages as the push grows.
+  // Zoom motion pan, in two parts, always clamped to the zoom's coverage
+  // slack so the picture keeps covering the frame:
+  //  · the sweep's drift toward this cycle's focus region — eased by the
+  //    push itself (driftEase), so the hand-off to the next region at the
+  //    push's bottom lands with exactly zero pan and never jumps;
+  //  · the flicker's instant pan toward its random region — full strength
+  //    from the hit frame, then easing home with the punch envelope.
   let mx = 0
   let my = 0
-  if (motion && motion.zoom > 1.0005) {
+  if (motion) {
     const slackX = Math.max(0, (dw - W) / 2)
     const slackY = Math.max(0, (dh - H) / 2)
-    mx = Math.min(slackX, Math.max(-slackX, (0.5 - motion.fx) * dw))
-    my = Math.min(slackY, Math.max(-slackY, (0.5 - motion.fy) * dh))
+    const clampTo = (v: number, s: number) => Math.min(s, Math.max(-s, v))
+    if (motion.driftEase > 0.001 && motion.zoom > 1.0005) {
+      mx = clampTo((0.5 - motion.driftFx) * dw * motion.driftEase, slackX)
+      my = clampTo((0.5 - motion.driftFy) * dh * motion.driftEase, slackY)
+    }
+    if (motion.punch > 0.001) {
+      mx = clampTo(mx + motion.punch * clampTo((0.5 - motion.punchFx) * dw, slackX), slackX)
+      my = clampTo(my + motion.punch * clampTo((0.5 - motion.punchFy) * dh, slackY), slackY)
+    }
   }
   const cx = W / 2 + (bg.x ?? 0) * W + sx + mx
   const cy = H / 2 + (bg.y ?? 0) * H + sy + my

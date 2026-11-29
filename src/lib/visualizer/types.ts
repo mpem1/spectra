@@ -355,9 +355,10 @@ export interface BackgroundConfig {
    *  0.2 = 0.4 s factory rest. */
   flipHold: number
   /** Zoom motion — a slow Ken Burns push over the picture: the background
-   *  sweeps in past cover-fit and settles back, drifting toward the chosen
-   *  focus region. The sweep runs on the decorative clock (styleTime), so it
-   *  breathes while the preview is paused and locks to song time in exports. */
+   *  sweeps in past cover-fit and settles back, drifting toward the focus
+   *  regions — ONE region per sweep, alternating through the selection. The
+   *  sweep runs on the decorative clock (styleTime), so it breathes while the
+   *  preview is paused and locks to song time in exports. */
   zoomMotion: boolean
   /** Zoom motion speed 0..1 — a full in-and-out sweep takes 32 s at 0 down
    *  to 6 s at 1 */
@@ -365,20 +366,32 @@ export interface BackgroundConfig {
   /** Zoom motion depth 0..1 — how far past cover-fit the push travels
    *  (0.06..0.35 zoom headroom; the same room the focus drift pans into) */
   zoomDepth: number
-  /** Zoom focus region — a 3×3 grid index 0..8 (4 = center) naming the point
-   *  of the picture the push drifts toward. Corners/edges pan as far as the
-   *  current zoom's coverage slack allows (a corner can never sit dead-center
-   *  while the picture still covers the frame). */
-  zoomRegion: number
-  /** Flicker — on every detected kick the background INSTANTLY enlarges (a
-   *  +50% punch with no attack ramp) and snaps to a different focus region,
-   *  holds a beat, then eases back into the smooth sweep. Its own kick
-   *  detector ('bgZoom' state) keeps its dials independent of Flip on kick
-   *  and every other card. */
+  /** Zoom focus regions — the SELECTED cells of the 3×3 grid (indices 0..8,
+   *  ascending; 4 = center). Each sweep drifts toward one of them,
+   *  alternating through the list in order; the switch happens as the push
+   *  settles back to cover-fit, where the drift pan is exactly zero, so the
+   *  hand-off is seamless. The drift eases in with the push itself. */
+  zoomRegions: number[]
+  /** Flicker — the background INSTANTLY enlarges and snaps to a RANDOM
+   *  region at a RANDOM zoom (25–75% punch, new draw every hit), holds a
+   *  beat, then eases back into the smooth sweep. Audio-reactive (its own
+   *  kick detector, 'bgZoom' state, dials independent of Flip on kick and
+   *  every other card) or on its own clock — see flickerAudio. */
   zoomFlicker: boolean
-  /** Flicker kick sensitivity 0..1 — how sharp a bass onset must be to fire
-   *  the punch (lower = only the hardest slams, higher = every tap) */
+  /** Flicker drive — true: fires on detected bass kicks (the clean sub-band
+   *  onset detector, same class as Flip on kick); false: fires on its own
+   *  randomized timer, fully independent of audio — works with or without a
+   *  track, and keeps breathing while the preview is paused. */
+  flickerAudio: boolean
+  /** Flicker kick sensitivity 0..1 (audio mode) — how sharp a bass onset
+   *  must be to fire the punch (lower = only the hardest slams, higher =
+   *  every tap) */
   flickerSensitivity: number
+  /** Flicker rate 0..1 (timer mode) — how often the random flickers fire on
+   *  their own clock: a mean gap of ~6 s at 0 down to ~0.8 s at 1, each gap
+   *  randomly 50–150% of that mean (deterministic, so exports replay the
+   *  exact flicker times). */
+  flickerRate: number
 }
 
 /* ----------------------------------- Lyrics ---------------------------------- */
@@ -2667,13 +2680,16 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     flipSensitivity: 0.1,
     flipHold: 0.2,
     // Zoom motion rests off — a still background until the user asks for the
-    // push; the flicker then also rests off inside it.
+    // push; the flicker (factory: audio-reactive) then also rests off inside
+    // it, and the sweep drifts toward the center region.
     zoomMotion: false,
     zoomSpeed: 0.35,
     zoomDepth: 0.4,
-    zoomRegion: 4,
+    zoomRegions: [4],
     zoomFlicker: false,
+    flickerAudio: true,
     flickerSensitivity: 0.1,
+    flickerRate: 0.35,
     // The background video's own sound stays muted until the user opts in.
     videoAudio: false,
   },

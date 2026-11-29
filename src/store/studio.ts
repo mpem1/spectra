@@ -591,7 +591,22 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
               }
             : {}),
         },
-        background: { ...DEFAULT_STUDIO_CONFIG.background, ...config.background },
+        background: {
+          ...DEFAULT_STUDIO_CONFIG.background,
+          ...config.background,
+          // Saves from before the multi-region focus carried a single
+          // `zoomRegion` number — seed the selection from it (the old
+          // key itself is dropped, it no longer exists on the type).
+          ...(config.background &&
+          !Array.isArray(config.background.zoomRegions) &&
+          typeof (config.background as { zoomRegion?: number }).zoomRegion === 'number'
+            ? {
+                zoomRegions: [
+                  Math.min(8, Math.max(0, Math.round((config.background as { zoomRegion?: number }).zoomRegion ?? 4))),
+                ],
+              }
+            : {}),
+        },
         lyrics: { ...DEFAULT_STUDIO_CONFIG.lyrics, ...config.lyrics },
         title: { ...DEFAULT_STUDIO_CONFIG.title, ...config.title },
         disc: { ...DEFAULT_STUDIO_CONFIG.disc, ...config.disc },
