@@ -606,6 +606,26 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
                 ],
               }
             : {}),
+          // Saves from before the flicker's Interval slider carried
+          // `flickerRate`, a 0..1 dial whose mean gap was 6 − 5.2·rate
+          // seconds — translate it into the real seconds the Interval
+          // slider now sets (the old key itself is dropped, it no longer
+          // exists on the type).
+          ...(config.background &&
+          !('flickerInterval' in config.background) &&
+          typeof (config.background as { flickerRate?: number }).flickerRate === 'number'
+            ? {
+                flickerInterval: Math.min(
+                  15,
+                  Math.max(
+                    0.2,
+                    6 -
+                      5.2 *
+                        Math.min(1, Math.max(0, (config.background as { flickerRate?: number }).flickerRate ?? 0.35)),
+                  ),
+                ),
+              }
+            : {}),
         },
         lyrics: { ...DEFAULT_STUDIO_CONFIG.lyrics, ...config.lyrics },
         title: { ...DEFAULT_STUDIO_CONFIG.title, ...config.title },

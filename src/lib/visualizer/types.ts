@@ -372,26 +372,28 @@ export interface BackgroundConfig {
    *  settles back to cover-fit, where the drift pan is exactly zero, so the
    *  hand-off is seamless. The drift eases in with the push itself. */
   zoomRegions: number[]
-  /** Flicker — the background INSTANTLY enlarges and snaps to a RANDOM
-   *  region at a RANDOM zoom (25–75% punch, new draw every hit), holds a
-   *  beat, then eases back into the smooth sweep. Audio-reactive (its own
-   *  kick detector, 'bgZoom' state, dials independent of Flip on kick and
-   *  every other card) or on its own clock — see flickerAudio. */
+  /** Flicker — the zoom motion becomes a CONTINUOUS chain of instant hops:
+   *  every hit snaps to a RANDOM region at a RANDOM zoom (25–75% punch, new
+   *  draw every hit) and the picture STAYS parked there until the next hit
+   *  jumps straight to the next draw — never easing back to the standard
+   *  framing. Audio-reactive (its own kick detector, 'bgZoom' state, dials
+   *  independent of Flip on kick and every other card) or on its own clock
+   *  — see flickerAudio. */
   zoomFlicker: boolean
   /** Flicker drive — true: fires on detected bass kicks (the clean sub-band
    *  onset detector, same class as Flip on kick); false: fires on its own
-   *  randomized timer, fully independent of audio — works with or without a
-   *  track, and keeps breathing while the preview is paused. */
+   *  clock, fully independent of audio — works with or without a track, and
+   *  keeps going while the preview is paused. */
   flickerAudio: boolean
   /** Flicker kick sensitivity 0..1 (audio mode) — how sharp a bass onset
    *  must be to fire the punch (lower = only the hardest slams, higher =
    *  every tap) */
   flickerSensitivity: number
-  /** Flicker rate 0..1 (timer mode) — how often the random flickers fire on
-   *  their own clock: a mean gap of ~6 s at 0 down to ~0.8 s at 1, each gap
-   *  randomly 50–150% of that mean (deterministic, so exports replay the
-   *  exact flicker times). */
-  flickerRate: number
+  /** Flicker interval in seconds (timer mode) — exactly one flick every
+   *  dialed seconds on the flicker's own clock (0.2–15 s; the first flick
+   *  leads in at t = interval). Deterministic, so exports replay the exact
+   *  flicker times. */
+  flickerInterval: number
 }
 
 /* ----------------------------------- Lyrics ---------------------------------- */
@@ -2681,7 +2683,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     flipHold: 0.2,
     // Zoom motion rests off — a still background until the user asks for the
     // push; the flicker (factory: audio-reactive) then also rests off inside
-    // it, and the sweep drifts toward the center region.
+    // it, and the sweep drifts toward the center region. The timer flicker's
+    // factory interval is 2.5 s.
     zoomMotion: false,
     zoomSpeed: 0.35,
     zoomDepth: 0.4,
@@ -2689,7 +2692,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     zoomFlicker: false,
     flickerAudio: true,
     flickerSensitivity: 0.1,
-    flickerRate: 0.35,
+    flickerInterval: 2.5,
     // The background video's own sound stays muted until the user opts in.
     videoAudio: false,
   },

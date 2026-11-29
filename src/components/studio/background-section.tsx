@@ -332,33 +332,39 @@ function MediaBackgroundControls() {
                         as Flip on kick, its own dials): lower sensitivity = only
                         the hardest slams fire, higher = every tap fires. Nothing
                         fires without a playing track — switch React to audio off
-                        for the free-running timer.
+                        to run the flicks on their own clock instead.
                       </p>
                     </>
                   ) : (
                     <>
                       <SliderRow
-                        label="Flicker rate"
-                        value={background.flickerRate ?? 0.35}
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        onChange={(flickerRate) => patchBackground({ flickerRate })}
-                        format={(v) => `every ~${(6 - 5.2 * v).toFixed(1)}s`}
+                        label="Interval"
+                        value={background.flickerInterval ?? 2.5}
+                        min={0.2}
+                        max={15}
+                        step={0.1}
+                        onChange={(flickerInterval) => patchBackground({ flickerInterval })}
+                        format={(v) =>
+                          v < 0.95
+                            ? `every ${Math.round(v * 1000)}ms`
+                            : `every ${v.toFixed(1)}s`
+                        }
                       />
                       <p className="text-[10px] leading-snug text-zinc-600">
-                        The flickers fire on their own randomized clock — gaps of
-                        50–150% of the average shown — completely independent of
-                        the audio, so they keep going with no track loaded (and
-                        while the preview is paused).
+                        The flicks fire on their own clock — exactly one every
+                        dialed interval — completely independent of the audio, so
+                        they keep going with no track loaded (and while the
+                        preview is paused).
                       </p>
                     </>
                   )}
                   <p className="text-[10px] leading-snug text-zinc-600">
-                    Every hit snaps the zoom instantly to a RANDOM region at a
-                    RANDOM size (25–75% larger), holds a beat, then eases back
-                    into the sweep — a new draw each time, never the same region
-                    twice in a row.
+                    Every flick snaps the zoom instantly to a RANDOM region at a
+                    RANDOM size (25–75% larger) and STAYS parked there — the next
+                    flick jumps straight from that point to a fresh draw, never
+                    easing back to the standard view. Never the same region twice
+                    in a row; while a flick holds, it owns the motion and the
+                    slow sweep resumes when you switch Flicker off.
                   </p>
                 </>
               ) : null}
