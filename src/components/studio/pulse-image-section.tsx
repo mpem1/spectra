@@ -67,8 +67,8 @@ export function PulseImageSection() {
         react. PNG with transparency works best. Turn on Beat tint to wash
         it in a color that shifts with the sound, Outline to trace its
         shape with a stroke the glow hugs, Bevel to carve embossed edges
-        into the artwork itself, or Watermark to melt it into a blurred,
-        semi-transparent ghost of itself.
+        into the artwork itself, or Watermark to turn it into a frosted-glass
+        pane that melts the colors behind it.
       </p>
 
       {pulseImage.enabled ? (
@@ -274,13 +274,14 @@ export function PulseImageSection() {
                 format={(v) => `${Math.round(v * 100)}%`}
               />
               <p className="text-[11px] leading-snug text-zinc-600">
-                Melts the image into a frosted watermark of itself — the
-                whole artwork turns transparent and blurs into a soft ghost
-                that still pulses with the music. Opacity sets how strongly
-                it shows; Blur at zero keeps the shape crisp for a plain
-                transparency ghost, higher values melt it into a wash. Drop
-                your logo behind the scene, park it in a corner, and you
-                have a watermark.
+                Turns the image into a frosted-glass pane shaped like the
+                artwork itself — the silhouette keeps its crisp edges while
+                everything behind it melts into a blur, seen through the
+                pane. Opacity sets how see-through the pane is (the blur
+                shows through the transparency); Blur sets how strongly the
+                colors behind it melt — at zero the backdrop stays untouched
+                and only the transparency remains. Park the logo over a busy
+                scene and it reads like an etched watermark.
               </p>
             </div>
           ) : null}

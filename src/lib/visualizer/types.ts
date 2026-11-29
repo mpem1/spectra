@@ -515,7 +515,8 @@ export interface TitleConfig {
  * Pulse image — a PNG/SVG logo or emblem that floats over (or behind) the
  * scene and breathes with the music, like the blob/radial styles react.
  * Scale swells on bass+energy; optional slow spin and a palette-tinted aura.
- * Watermark mode renders it as a blurred, semi-transparent ghost of itself.
+ * Watermark mode turns it into a frosted-glass pane shaped like the artwork:
+ * the silhouette stays crisp while the scene behind it blurs.
  */
 export interface PulseImageConfig {
   enabled: boolean
@@ -570,16 +571,16 @@ export interface PulseImageConfig {
    *  lighting glides into the flat face with no visible boundary; missing
    *  on old saves → 'chiseled' */
   bevelStyle: 'chiseled' | 'soft'
-  /** Watermark mode: the artwork renders as a blurred, semi-transparent
-   *  ghost of itself — drop a logo on the scene and let it read like a
-   *  frosted watermark. */
+  /** Watermark mode: the artwork renders as a frosted-glass pane shaped
+   *  like itself — the silhouette keeps its pixel-crisp edges while the
+   *  scene behind it blurs, seen through the pane's transparency. */
   watermark: boolean
-  /** Watermark opacity 0..1 — how strongly the ghost shows (missing on
-   *  old saves → 0.3) */
+  /** Watermark opacity 0..1 — how see-through the pane is; the blurred
+   *  backdrop behind it shows at (1 − opacity) (missing on old saves → 0.3) */
   watermarkOpacity: number
-  /** Watermark blur 0..1 — the gaussian radius as a % of the larger image
-   *  dimension (up to 14%); 0 = transparency only, no blur (missing on
-   *  old saves → 0.5) */
+  /** Watermark blur 0..1 — the frosted radius of the backdrop behind the
+   *  pane as a % of its drawn size (up to 14%); 0 = transparency only, the
+   *  backdrop untouched (missing on old saves → 0.5) */
   watermarkBlur: number
   /** Layer order vs. the vinyl & visualizer (same semantics as the bars) */
   layer: 'front' | 'back'

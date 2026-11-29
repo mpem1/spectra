@@ -22,9 +22,10 @@
  * dilation, glow mask, bevel ramps) runs at a capped working resolution
  * and the outline/glow dilations are chamfer distance transforms, so wide
  * strokes on huge images rebuild in milliseconds instead of stalling
- * the page. Watermark mode melts the finished sprite into a blurred,
- * semi-transparent ghost of itself — one padded gaussian pass at a capped
- * working size, drawn at an opacity dial — for frosted-logo watermarks.
+ * the page. Watermark mode turns the finished sprite into a frosted-glass
+ * pane shaped like the artwork — the silhouette stays pixel-crisp while the
+ * scene behind it melts into one padded gaussian pass, seen through the
+ * pane's transparency — for etched-watermark looks.
  * Deterministic: everything derives from the AudioFrame + config.
  */
 import type { AudioFrame, GradientConfig, PulseImageConfig, RenderContext } from './types'
@@ -592,66 +593,88 @@ function beveledSprite(
   return bc
 }
 
-/* ----------------------------- watermark ghost ----------------------------- */
-/* Watermark mode renders the artwork as a blurred, semi-transparent ghost of
- * itself — drop a logo on the scene and let it read like a frosted watermark.
- * The finished sprite (beat tint + bevel included) is stamped into a padded
- * scratch canvas and blurred with ONE real gaussian filter pass — the padding
- * is 3σ of the blur, so the spread never clips hard at the sprite's bounding
- * box even when the artwork's ink runs to its edges. The blur runs at a
- * capped working resolution: a ghost hides every detail, so low res is plenty
- * and a 4K upload costs the same few ms as a small sticker. The scratch
- * re-stamps every frame (the beat tint recolors per frame); only the canvas
- * is cached, rebuilt when the blur dial moves. Drawn back at the opacity
- * dial's alpha — transparency without blur skips the canvas entirely and
- * just draws the sprite ghosted. */
+/* ----------------------------- watermark frost ----------------------------- */
+/* Watermark mode turns the artwork into a FROSTED-GLASS pane shaped like the
+ * artwork itself: the silhouette stays pixel-crisp — the edges NEVER blur,
+ * the mask is the sprite's own alpha — while the scene BEHIND the logo melts
+ * into a gaussian blur seen through the pane. The blur dial sets the frost
+ * radius (up to 14% of the pane's drawn size); the opacity dial is the
+ * pane's transparency, and the frost shows at (1 − opacity) — an opaque logo
+ * covers its own frost, a ghosted one reveals the blurred colors behind it.
+ * Per frame: the region behind the sprite box is copied off the live canvas
+ * (padded by 3σ so the gaussian never samples past its edge), blurred with
+ * ONE filter pass at a capped working size (a blurred backdrop hides every
+ * detail, so low res is plenty and big panes cost the same few ms), masked
+ * 'destination-in' with the sprite under the artwork's exact draw transform
+ * (spin included — holes stay clear glass, translucent fills frost partially
+ * following the artwork's alpha profile), and blitted back at the frost
+ * alpha. The snapshot rides whatever canvas the layer draws onto, so
+ * layer='front' frosts the bars & vinyl it covers, and layer='back' frosts
+ * just the backdrop the disc & bars later cover. Blur 0 skips the pass —
+ * pure transparency, the backdrop untouched. */
 
-const GHOST_WORK_MAX = 512 // blur work size, max padded dimension in px
-const GHOST_BLUR_SPAN = 0.14 // max blur radius, ×larger image dimension
+const FROST_WORK_MAX = 1024 // frost work size, max snapshot dimension in px
+const FROST_BLUR_SPAN = 0.14 // max frost radius, ×the pane's drawn size
 
-interface GhostEntry {
+interface FrostLayer {
   canvas: HTMLCanvasElement
-  /** Blur dial value the canvas geometry was built for */
-  blur01: number
-  /** Natural-px padding around the sprite box (3σ of the blur) */
-  padNat: number
-  /** Working scale — canvas px per natural px */
-  m: number
+  /** Canvas-space origin of the snapshot rect this layer was built from */
+  x: number
+  y: number
+  /** Canvas-space size to blit the (internally downscaled) layer back at */
+  w: number
+  h: number
 }
-const ghostEntries = new WeakMap<HTMLImageElement, GhostEntry>()
 
-function ghostOf(
-  img: HTMLImageElement,
+/** One shared scratch — the frost rebuilds every frame from the live scene,
+ *  so only the buffer is cached (resized when the rect or blur moves). */
+let frostScratch: HTMLCanvasElement | null = null
+
+function frostOf(
+  target: RenderContext,
   sprite: HTMLImageElement | HTMLCanvasElement,
-  blur01: number,
-): GhostEntry | null {
-  const nw = img.naturalWidth
-  const nh = img.naturalHeight
-  if (nw <= 0 || nh <= 0) return null // SVG without intrinsic size — skip
-  const b = clamp01(blur01)
-  const blurNat = b * GHOST_BLUR_SPAN * Math.max(nw, nh)
-  if (blurNat < 0.5) return null // sub-pixel blur — plain alpha-only ghost
-  const padNat = Math.ceil(blurNat * 3) // ~3σ of the gaussian spread
-  const totalNatW = nw + 2 * padNat
-  const totalNatH = nh + 2 * padNat
-  const m = Math.min(1, GHOST_WORK_MAX / Math.max(totalNatW, totalNatH))
-  let entry = ghostEntries.get(img)
-  if (!entry || entry.blur01 !== b) {
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(2, Math.round(totalNatW * m))
-    canvas.height = Math.max(2, Math.round(totalNatH * m))
-    entry = { canvas, blur01: b, padNat, m }
-    ghostEntries.set(img, entry)
+  blurPx: number,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  angle: number,
+): FrostLayer | null {
+  if (blurPx < 0.5) return null // sub-pixel frost — plain transparency only
+  const { ctx, width: W, height: H } = target
+  const pad = Math.ceil(blurPx * 3) // ~3σ of the gaussian spread
+  const x = Math.max(0, Math.floor(cx - w / 2 - pad))
+  const y = Math.max(0, Math.floor(cy - h / 2 - pad))
+  const rw = Math.min(W - x, Math.ceil(w + 2 * pad))
+  const rh = Math.min(H - y, Math.ceil(h + 2 * pad))
+  if (rw < 2 || rh < 2) return null // the pane sits entirely off-frame
+  const m = Math.min(1, FROST_WORK_MAX / Math.max(rw, rh))
+  const cw = Math.max(2, Math.round(rw * m))
+  const ch = Math.max(2, Math.round(rh * m))
+  if (!frostScratch) frostScratch = document.createElement('canvas')
+  const sc = frostScratch
+  if (sc.width !== cw || sc.height !== ch) {
+    sc.width = cw
+    sc.height = ch
   }
-  const g = entry.canvas.getContext('2d')
+  const g = sc.getContext('2d')
   if (!g) return null
-  g.clearRect(0, 0, entry.canvas.width, entry.canvas.height)
-  // One blurred blit: the filter spreads the alpha AND the ink, so a logo
-  // melts into a soft wash while its silhouette still ghosts through.
-  g.filter = `blur(${Math.max(0.2, blurNat * m).toFixed(2)}px)`
-  g.drawImage(sprite, padNat * m, padNat * m, nw * m, nh * m)
+  g.setTransform(1, 0, 0, 1, 0, 0)
+  g.clearRect(0, 0, cw, ch)
+  g.filter = `blur(${Math.max(0.2, blurPx * m).toFixed(2)}px)`
+  g.drawImage(ctx.canvas, x, y, rw, rh, 0, 0, cw, ch)
   g.filter = 'none'
-  return entry
+  // Mask with the sprite's own alpha under the artwork's exact draw
+  // transform — the pane keeps the logo's crisp silhouette (edges never
+  // blur), its holes stay clear glass, and translucent fills frost
+  // partially, following the artwork's alpha profile.
+  g.globalCompositeOperation = 'destination-in'
+  g.translate((cx - x) * m, (cy - y) * m)
+  if (angle !== 0) g.rotate(angle)
+  g.drawImage(sprite, (-w / 2) * m, (-h / 2) * m, w * m, h * m)
+  g.setTransform(1, 0, 0, 1, 0, 0)
+  g.globalCompositeOperation = 'source-over'
+  return { canvas: sc, x, y, w: rw, h: rh }
 }
 
 /* -------------------------------- the layer -------------------------------- */
@@ -697,13 +720,33 @@ export function drawPulseImage(
     if (bands) sprite = beveledSprite(img, sprite, bands)
   }
 
-  // Stage 1.6 — watermark ghost: blur the finished sprite (tint + bevel
-  // included) so the emblem reads as a frosted watermark, drawn at the
-  // opacity dial's alpha below. Blur 0 = transparency-only and skips the
-  // pass entirely. The outline/glow stay independent toggles — a crisp
-  // ring around a ghost is a look, not a bug.
+  // Stage 1.6 — watermark frost: melt the scene BEHIND the sprite (seen
+  // through the pane) while the silhouette itself stays pixel-crisp. The
+  // blur dial sets the frost radius; the frost shows at (1 − opacity) — the
+  // pane's transparency reveals it — and it is drawn before the save/rotate
+  // block so it lands in plain canvas space, under everything this layer
+  // paints. Blur 0 skips the pass entirely (pure transparency). The
+  // outline/glow stay independent toggles — a crisp ring around a frosted
+  // pane is a look, not a bug.
   const wmAlpha = cfg.watermark ? clamp01(cfg.watermarkOpacity ?? 0.3) : 1
-  const ghost = cfg.watermark ? ghostOf(img, sprite, cfg.watermarkBlur ?? 0.5) : null
+  const spinAngle = cfg.spin ? frame.styleTime * 0.45 * Math.max(0, cfg.spinSpeed ?? 1) : 0
+  if (cfg.watermark && wmAlpha < 1) {
+    const frost = frostOf(
+      rc,
+      sprite,
+      clamp01(cfg.watermarkBlur ?? 0.5) * FROST_BLUR_SPAN * Math.max(w, h),
+      cx,
+      cy,
+      w,
+      h,
+      spinAngle,
+    )
+    if (frost) {
+      ctx.globalAlpha = 1 - wmAlpha
+      ctx.drawImage(frost.canvas, frost.x, frost.y, frost.w, frost.h)
+      ctx.globalAlpha = 1
+    }
+  }
 
   // Stage 2 — outline layers, both derived from the artwork's silhouette
   // and painted BEHIND the image, so nothing ever sits beneath its pixels:
@@ -717,7 +760,7 @@ export function drawPulseImage(
 
   ctx.save()
   ctx.translate(cx, cy)
-  if (cfg.spin) ctx.rotate(frame.styleTime * 0.45 * Math.max(0, cfg.spinSpeed ?? 1))
+  if (cfg.spin) ctx.rotate(spinAngle)
   // Aura color: either the visualizer palette at the image's height (so the
   // emblem stays glued to the scene's color story) or the glow's own color
   // when the user picked one. Missing mode = old save → palette tint.
@@ -787,28 +830,12 @@ export function drawPulseImage(
     ctx.shadowColor = 'rgba(0,0,0,0)'
     ctx.shadowBlur = 0
   }
-  if (ghost) {
-    // The ghost canvas pads the sprite box by 3σ of the blur on every side;
-    // map the whole padded sheet back onto the swollen sprite box (k = draw
-    // px per ghost-canvas px) and blit it at the watermark's alpha.
-    const kx = w / (nw * ghost.m)
-    const ky = h / (nh * ghost.m)
-    ctx.globalAlpha = wmAlpha
-    ctx.drawImage(
-      ghost.canvas,
-      -w / 2 - ghost.padNat * ghost.m * kx,
-      -h / 2 - ghost.padNat * ghost.m * ky,
-      ghost.canvas.width * kx,
-      ghost.canvas.height * ky,
-    )
-    ctx.globalAlpha = 1
-  } else {
-    // Unblurred (or watermark off): the sprite as-is. globalAlpha carries
-    // the transparency-only ghost when the watermark toggle is on with the
-    // blur dial at zero — and stays 1 (a no-op) when it's off.
-    ctx.globalAlpha = wmAlpha
-    ctx.drawImage(sprite, -w / 2, -h / 2, w, h)
-    ctx.globalAlpha = 1
-  }
+  // The sprite as-is: globalAlpha carries the pane's transparency when the
+  // watermark toggle is on (and stays 1 — a no-op — when it's off). The
+  // frost behind it was already blitted in canvas space; the artwork keeps
+  // its crisp silhouette over the melted backdrop.
+  ctx.globalAlpha = wmAlpha
+  ctx.drawImage(sprite, -w / 2, -h / 2, w, h)
+  ctx.globalAlpha = 1
   ctx.restore()
 }
