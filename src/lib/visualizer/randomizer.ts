@@ -38,12 +38,16 @@
  * COLOR options: preset selectors (Neon Split's ramp, the color grade's
  * look, the gradient map's ramp library and its shift motion, the
  * instant-film stock, the dither palette, the kaleidoscope's segment
- * style, the cubify tile-shape mix) land a random preset, and color fields
- * (halo tint, inks, papers, lens tints, custom-texture tints) get fresh
- * random colors in their own role — glows stay bright, backings stay dark,
- * tints stay tasteful (the vignette's edge tint rolls deep, and only while
- * the lens carries its color function — the tint picker hides when the edge
- * blur owns the vignette). The gradient map's ramp roll can also land
+ * style, the cubify tile-shape mix, the thermal camera's sensor) land a
+ * random preset, and color fields (halo tint, inks, papers, lens tints,
+ * custom-texture tints) get fresh random colors in their own role — glows
+ * stay bright, backings stay dark, tints stay tasteful (the vignette's
+ * edge tint rolls deep, and only while the lens carries its color function
+ * — the tint picker hides when the edge blur owns the vignette; the
+ * thermal camera's ramp follows its landed sensor into the mode's own
+ * factory ramp, half the rolls recolored into one coordinated custom
+ * temperature ramp — deep dark cold, vivid mid, bright hot). The gradient
+ * map's ramp roll can also land
  * CUSTOM colors: fresh editable stops sampled from the loaded background
  * image or video (dominant colors, luminance-sorted, spread across the
  * track) — vivid rolls when no media is up — exactly like the editor's
@@ -124,6 +128,7 @@ import {
   type StudioConfig,
   type StrobeFilterConfig,
   type TextureFilterConfig,
+  type ThermalFilterConfig,
   type VignetteFilterConfig,
   type VisualizerConfig,
   type VisualizerStyle,
@@ -134,6 +139,7 @@ import { CUBIFY_SHAPE_ORDER } from '@/lib/visualizer/types'
 import { useStudioStore } from '@/store/studio'
 import { RAMPS } from '@/lib/visualizer/neon-split-data'
 import { EXPOSURE_STOCKS } from '@/lib/visualizer/exposure-filter'
+import { THERMAL_MODES } from '@/lib/visualizer/thermal-filter'
 import { getBackgroundImage } from '@/lib/visualizer/image-cache'
 import { getBackgroundMedia, getGifAnimation, isGifSrc } from '@/lib/visualizer/animated-bg'
 
@@ -1756,6 +1762,64 @@ const FILTER_EFFECTS: RandomEffect[] = [
         // stays at factory.
         when: (v) => v.colorOverlay && !v.randomColorOnBeat,
         roll: () => ({ overlayColor: vividColor() }),
+      },
+    ],
+  }),
+  makeEffect<ThermalFilterConfig>({
+    label: 'Thermal camera',
+    get: (c) => c.thermalFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.thermalFilter,
+    patch: (p) => useStudioStore.getState().patchThermalFilter(p),
+    presets: [
+      {
+        label: 'Sensor',
+        key: 'mode',
+        options: THERMAL_MODES.map((m) => m.id),
+        names: Object.fromEntries(THERMAL_MODES.map((m) => [m.id, m.label])),
+        // The palette follows the landed sensor into its own factory ramp —
+        // exactly the UI's mode-switch auto-follow (while the palette is
+        // still factory, switching sensors brings the ramp along). The
+        // ramp color roll below may still recolor half the rolls.
+        extra: (id) => {
+          const palette = THERMAL_MODES.find((m) => m.id === id)?.palette
+          return palette
+            ? { colorLow: palette.low, colorMid: palette.mid, colorHigh: palette.high }
+            : null
+        },
+      },
+    ],
+    switches: [{ label: 'beat surge', key: 'beatReactive' }],
+    params: [
+      { ...param<ThermalFilterConfig>('strength', 0, 1, 0.05), label: 'Strength' },
+      { ...param<ThermalFilterConfig>('sensor', 0, 1, 0.05), label: 'Sensor' },
+      { ...param<ThermalFilterConfig>('contrast', 0, 1, 0.05), label: 'Contrast' },
+      { ...param<ThermalFilterConfig>('glow', 0, 1, 0.05), label: 'Glow' },
+      {
+        ...param<ThermalFilterConfig>('beatStrength', 0, 1, 0.05),
+        label: 'Beat surge',
+        when: (f) => f.beatReactive,
+      },
+    ],
+    colors: [
+      {
+        label: 'Ramp',
+        keys: ['colorLow', 'colorMid', 'colorHigh'],
+        roll: () => {
+          // Half the rolls keep the sensor's own factory ramp (the
+          // authentic read its mode just landed with); half recolor the
+          // ramp as one coordinated temperature scale in the ramp's own
+          // role — a deep dark cold end, a vivid mid body, a bright hot
+          // end, one base hue traveling cold→hot across the track (the
+          // hot cap still tints toward white above the High pick).
+          if (Math.random() < 0.5) return {}
+          const baseHue = randHue()
+          const drift = (Math.random() < 0.5 ? -1 : 1) * (80 + Math.random() * 100)
+          return {
+            colorLow: hslHex(baseHue - drift / 2, 0.55 + Math.random() * 0.35, 0.06 + Math.random() * 0.1),
+            colorMid: hslHex(baseHue, 0.6 + Math.random() * 0.3, 0.35 + Math.random() * 0.12),
+            colorHigh: hslHex(baseHue + drift / 2, 0.75 + Math.random() * 0.2, 0.62 + Math.random() * 0.12),
+          }
+        },
       },
     ],
   }),
