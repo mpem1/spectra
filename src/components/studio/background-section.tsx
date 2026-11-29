@@ -309,6 +309,14 @@ function MediaBackgroundControls() {
               />
               {background.zoomFlicker ? (
                 <>
+                  {/* Continuous — the flick style: on, each flick's point is
+                      held until the next flick jumps; off, the original
+                      punch-and-ease-back. */}
+                  <ToggleRow
+                    label="Continuous"
+                    checked={background.flickerContinuous ?? true}
+                    onCheckedChange={(flickerContinuous) => patchBackground({ flickerContinuous })}
+                  />
                   <ToggleRow
                     label="React to audio"
                     checked={background.flickerAudio ?? true}
@@ -346,26 +354,37 @@ function MediaBackgroundControls() {
                         onChange={(flickerInterval) => patchBackground({ flickerInterval })}
                         format={(v) =>
                           v < 0.95
-                            ? `every ${Math.round(v * 1000)}ms`
-                            : `every ${v.toFixed(1)}s`
+                            ? `~${Math.round(v * 1000)}ms avg`
+                            : `~${v.toFixed(1)}s avg`
                         }
                       />
                       <p className="text-[10px] leading-snug text-zinc-600">
-                        The flicks fire on their own clock — exactly one every
-                        dialed interval — completely independent of the audio, so
-                        they keep going with no track loaded (and while the
-                        preview is paused).
+                        The flicks fire on their own clock — the dialed interval
+                        is the AVERAGE, and each actual gap lands anywhere from
+                        half to 1.5× it, so the timing never falls into a
+                        rhythm. Completely independent of the audio: works with
+                        no track loaded (and while the preview is paused).
                       </p>
                     </>
                   )}
-                  <p className="text-[10px] leading-snug text-zinc-600">
-                    Every flick snaps the zoom instantly to a RANDOM region at a
-                    RANDOM size (25–75% larger) and STAYS parked there — the next
-                    flick jumps straight from that point to a fresh draw, never
-                    easing back to the standard view. Never the same region twice
-                    in a row; while a flick holds, it owns the motion and the
-                    slow sweep resumes when you switch Flicker off.
-                  </p>
+                  {background.flickerContinuous ?? true ? (
+                    <p className="text-[10px] leading-snug text-zinc-600">
+                      Every flick snaps the zoom instantly to a RANDOM region at
+                      a RANDOM size (25–75% larger) and STAYS parked there — the
+                      next flick jumps straight from that point to a fresh draw,
+                      never easing back to the standard view. Never the same
+                      region twice in a row; while a flick holds, it owns the
+                      motion and the slow sweep resumes when you switch Flicker
+                      off.
+                    </p>
+                  ) : (
+                    <p className="text-[10px] leading-snug text-zinc-600">
+                      Every flick snaps the zoom instantly to a RANDOM region at
+                      a RANDOM size (25–75% larger), holds a beat, then eases
+                      back into the smooth sweep — the original flicker. A new
+                      draw each time, never the same region twice in a row.
+                    </p>
+                  )}
                 </>
               ) : null}
             </div>

@@ -433,6 +433,29 @@ function flickDrawAt(n: number): { region: number; punchZoom: number } {
   return { region: Math.floor(rnd() * 9), punchZoom: 0.25 + rnd() * 0.5 }
 }
 
+/** The timer flicker's random gap for slot #n — 50–150% of the dialed mean
+ *  Interval, so the flicks never fall into a steady rhythm. Deterministic
+ *  per slot, so exports replay the exact flicker times. */
+function flickerGap(n: number, mean: number): number {
+  return mean * (0.5 + mulberry32((n + 1) * 0x85ebca6b)())
+}
+
+/**
+ * The timer flicker's slot containing styleTime — flicks fire at slot
+ * boundaries with randomized gaps in between (the dialed Interval is the
+ * AVERAGE gap), all deterministic so exports replay the exact flicker
+ * times. The first gap leads the clock, so nothing fires at t = 0.
+ */
+function flickerSlotAt(styleTime: number, mean: number): { slot: number; start: number } {
+  let slot = 0
+  let start = flickerGap(0, mean)
+  for (let guard = 0; guard < 10000 && styleTime >= start + flickerGap(slot + 1, mean); guard++) {
+    start += flickerGap(slot + 1, mean)
+    slot++
+  }
+  return { slot, start }
+}
+
 /**
  * The background zoom motion (image + video media backgrounds), per frame:
  *
@@ -446,18 +469,21 @@ function flickDrawAt(n: number): { region: number; punchZoom: number } {
  *    cycle's bottom, where the drift pan is exactly zero (driftEase), so
  *    moving to the next region never jumps the frame. The drift eases in
  *    with the push itself.
- *  · The flicker — the zoom motion becomes a CONTINUOUS chain of instant
- *    hops: every hit snaps to a RANDOM region at a RANDOM zoom (25–75%
- *    punch, a fresh draw every hit, never the previous hit's point) and the
- *    picture STAYS parked there until the next hit jumps straight from that
- *    point to the next draw — it never eases back toward the standard
- *    framing, and while it holds, the flick owns the frame (the sweep's
- *    push and drift stand down entirely, so each hold is perfectly still).
- *    Two drives: audio-reactive — its own kick detector ('bgZoom' state) on
- *    the clean sub band, dials independent of Flip on kick and every other
- *    card, sensitivity sets how sharp an onset must be — or its own clock
- *    (flickerAudio off), fully independent of audio, firing exactly one
- *    flick every Interval seconds.
+ *  · The flicker — every hit snaps to a RANDOM region at a RANDOM zoom
+ *    (25–75% punch, a fresh draw every hit, never the previous hit's point),
+ *    in one of two styles: Continuous — the zoom motion becomes a chain of
+ *    instant hops, the picture STAYS parked on each hit's point until the
+ *    next hit jumps straight to the next draw (never easing back toward the
+ *    standard framing; while it holds, the flick owns the frame and the
+ *    sweep's push and drift stand down entirely, so each hold is perfectly
+ *    still) — or the original punch, which holds a beat at the hit and then
+ *    eases back into the smooth sweep. Two drives: audio-reactive — its own
+ *    kick detector ('bgZoom' state) on the clean sub band, dials independent
+ *    of Flip on kick and every other card, sensitivity sets how sharp an
+ *    onset must be — or its own clock (flickerAudio off), fully independent
+ *    of audio, firing on RANDOMIZED gaps around the dialed Interval average
+ *    (each actual gap 50–150% of it, so the timing never falls into a
+ *    rhythm).
  *
  * Returns null when the motion is off — drawMediaCover then draws exactly
  * as it always has.
@@ -479,9 +505,9 @@ function computeZoomMotion(
   const pool = regionPool(bg.zoomRegions)
   const step = ((Math.floor(styleTime / period) % pool.length) + pool.length) % pool.length
   const drift = regionPoint(pool[step])
-  // The flicker — a continuous chain of instant hops: a random region at a
-  // random zoom on every hit, HELD until the next hit jumps. hit -1 = the
-  // flicker hasn't fired yet (the sweep still owns the frame).
+  // The flicker — a random region at a random zoom on every hit, whether
+  // the hits come from the kick detector or the randomized timer. hit -1 =
+  // the flicker hasn't fired yet (the sweep still owns the frame).
   let punch = 0
   let punchFx = 0.5
   let punchFy = 0.5
@@ -489,10 +515,12 @@ function computeZoomMotion(
   let holds = false
   if (bg.zoomFlicker) {
     let hit = -1
+    let hitAt = 0 // when the current hit landed (timer drive)
+    let env = 0 // the kick gate's stamp-in envelope (audio drive)
     if (bg.flickerAudio ?? true) {
       // The kick detector's running count IS the hit index — each detected
-      // kick jumps straight from the held point to the next random draw.
-      const { kicks } = flipGateKick(
+      // kick fires the next random draw.
+      const gate = flipGateKick(
         ctx,
         clamp01(sub),
         songTime,
@@ -500,14 +528,19 @@ function computeZoomMotion(
         0.18,
         'bgZoom',
       )
-      if (kicks > 0) hit = kicks
+      env = gate.env
+      if (gate.kicks > 0) hit = gate.kicks
     } else {
-      // One flick every Interval seconds on its own clock — flicks fire at
-      // t = interval, 2·interval, … (nothing at t = 0), exact and
-      // deterministic so exports replay the exact flicker times.
-      const interval = clamp(bg.flickerInterval ?? 2.5, 0.2, 15)
-      const fired = Math.floor(styleTime / interval)
-      if (fired >= 1) hit = fired - 1
+      // Randomized gaps around the dialed Interval AVERAGE — each actual
+      // gap lands anywhere from half to 1.5× it (deterministic per slot, so
+      // exports replay the exact flicker times). Nothing fires before the
+      // first gap.
+      const mean = clamp(bg.flickerInterval ?? 2.5, 0.2, 15)
+      const { slot, start } = flickerSlotAt(styleTime, mean)
+      if (styleTime >= start) {
+        hit = slot
+        hitAt = start
+      }
     }
     if (hit >= 0) {
       const draw = flickDrawAt(hit)
@@ -517,8 +550,24 @@ function computeZoomMotion(
       punchFx = p.fx
       punchFy = p.fy
       punchZoom = draw.punchZoom
-      punch = 1
-      holds = true
+      if (bg.flickerContinuous ?? true) {
+        // Continuous: the frame parks on the hit's point until the next hit
+        // jumps it straight to a new draw — the flick owns the frame.
+        punch = 1
+        holds = true
+      } else {
+        // The original flicker: pinned at the hit for a 0.18 s hold, then a
+        // 0.25 s linear release easing the punch's zoom and pan back into
+        // the smooth sweep (audio drive: the kick gate's own envelope is
+        // the same shape).
+        holds = false
+        if (bg.flickerAudio ?? true) {
+          punch = env
+        } else {
+          const dt = styleTime - hitAt
+          punch = dt < 0.18 ? 1 : dt < 0.43 ? 1 - (dt - 0.18) / 0.25 : 0
+        }
+      }
     }
   }
   return {

@@ -385,14 +385,19 @@ export interface BackgroundConfig {
    *  clock, fully independent of audio — works with or without a track, and
    *  keeps going while the preview is paused. */
   flickerAudio: boolean
+  /** Flicker style — true (factory): CONTINUOUS, the frame stays parked on
+   *  each hit's point until the next hit jumps straight to a new draw, never
+   *  easing back to the standard framing; false: the original punch — hold a
+   *  beat at the hit, then ease back into the smooth sweep. */
+  flickerContinuous: boolean
   /** Flicker kick sensitivity 0..1 (audio mode) — how sharp a bass onset
    *  must be to fire the punch (lower = only the hardest slams, higher =
    *  every tap) */
   flickerSensitivity: number
-  /** Flicker interval in seconds (timer mode) — exactly one flick every
-   *  dialed seconds on the flicker's own clock (0.2–15 s; the first flick
-   *  leads in at t = interval). Deterministic, so exports replay the exact
-   *  flicker times. */
+  /** Flicker interval in seconds (timer mode) — the AVERAGE gap between
+   *  flicks on the flicker's own clock (0.2–15 s); each actual gap is
+   *  randomized 50–150% of it so the timing never falls into a rhythm.
+   *  Deterministic, so exports replay the exact flicker times. */
   flickerInterval: number
 }
 
@@ -2691,6 +2696,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     zoomRegions: [4],
     zoomFlicker: false,
     flickerAudio: true,
+    flickerContinuous: true,
     flickerSensitivity: 0.1,
     flickerInterval: 2.5,
     // The background video's own sound stays muted until the user opts in.
