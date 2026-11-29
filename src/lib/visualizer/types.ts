@@ -373,9 +373,11 @@ export interface BackgroundConfig {
    *  hand-off is seamless. The drift eases in with the push itself. */
   zoomRegions: number[]
   /** Flicker — the zoom motion becomes a CONTINUOUS chain of instant hops:
-   *  every hit snaps to a RANDOM region at a RANDOM zoom (25–75% punch, new
-   *  draw every hit) and the picture STAYS parked there until the next hit
-   *  jumps straight to the next draw — never easing back to the standard
+   *  every hit snaps to a RANDOM point anywhere in the picture at a RANDOM
+   *  depth (20–90% punch — position and depth are independent seeded draws,
+   *  a fresh pair every hit, unlinked from the 3×3 focus regions — those
+   *  belong to the sweep) and the picture STAYS parked there until the next
+   *  hit jumps straight to the next draw — never easing back to the standard
    *  framing. Audio-reactive (its own kick detector, 'bgZoom' state, dials
    *  independent of Flip on kick and every other card) or on its own clock
    *  — see flickerAudio. */

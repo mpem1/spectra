@@ -386,7 +386,7 @@ export function renderFrame(rc: RenderContext, frame: AudioFrame, config: Studio
 /**
  * The per-frame zoom-motion state handed to drawMediaCover: the sweep's
  * extra zoom and drift focus, plus the flicker's held point and its random
- * region. Zoom 1 = no extra zoom; focus points are picture fractions 0..1
+ * depth. Zoom 1 = no extra zoom; focus points are picture fractions 0..1
  * (0.5 / 0.5 = centered, no pan).
  */
 interface ZoomMotionDraw {
@@ -423,14 +423,42 @@ function regionPool(regions: number[] | undefined): number[] {
 }
 
 /**
- * One deterministic flicker draw for hit #n (audio mode) / slot #n (timer
- * mode): a RANDOM region 0..8 and a RANDOM punch zoom (25–75% extra). Same
- * n in, same draw out — exports replay exactly the region hops and punch
- * sizes the preview landed.
+ * The flicker's raw seeded point for hit #n — the position stream's first
+ * two draws, before any anti-repeat shaping (the shaping compares against
+ * this raw draw, so it never cascades from hit to hit).
  */
-function flickDrawAt(n: number): { region: number; punchZoom: number } {
+function flickPointAt(n: number): { fx: number; fy: number } {
   const rnd = mulberry32((n + 1) * 0x9e3779b1)
-  return { region: Math.floor(rnd() * 9), punchZoom: 0.25 + rnd() * 0.5 }
+  return { fx: rnd(), fy: rnd() }
+}
+
+/**
+ * One deterministic flicker draw for hit #n (audio mode) / slot #n (timer
+ * mode): a RANDOM point ANYWHERE in the picture (0..1 fractions — not the
+ * 3×3 focus grid; the flicker is unlinked from the sweep's regions) at a
+ * RANDOM punch depth (20–90% extra zoom). Position and depth come from
+ * INDEPENDENT seeded streams — how deep a flick goes has nothing to do
+ * with where it lands — and the position re-rolls when it lands too close
+ * to the previous hit's spot (position only; the depth never moves because
+ * of it). Same n in, same draw out — exports replay exactly the hops and
+ * punch sizes the preview landed.
+ */
+function flickDrawAt(n: number): { fx: number; fy: number; punchZoom: number } {
+  const rnd = mulberry32((n + 1) * 0x9e3779b1)
+  let fx = rnd()
+  let fy = rnd()
+  if (n > 0) {
+    const prev = flickPointAt(n - 1)
+    for (
+      let tries = 0;
+      tries < 3 && Math.hypot(fx - prev.fx, fy - prev.fy) < 0.28;
+      tries++
+    ) {
+      fx = rnd()
+      fy = rnd()
+    }
+  }
+  return { fx, fy, punchZoom: 0.2 + mulberry32((n + 1) * 0x27d4eb2f)() * 0.7 }
 }
 
 /** The timer flicker's random gap for slot #n — 50–150% of the dialed mean
@@ -469,9 +497,12 @@ function flickerSlotAt(styleTime: number, mean: number): { slot: number; start: 
  *    cycle's bottom, where the drift pan is exactly zero (driftEase), so
  *    moving to the next region never jumps the frame. The drift eases in
  *    with the push itself.
- *  · The flicker — every hit snaps to a RANDOM region at a RANDOM zoom
- *    (25–75% punch, a fresh draw every hit, never the previous hit's point),
- *    in one of two styles: Continuous — the zoom motion becomes a chain of
+ *  · The flicker — every hit snaps to a RANDOM point ANYWHERE in the
+ *    picture at a RANDOM depth (20–90% punch — position and depth are
+ *    independent seeded draws, a fresh pair every hit, never landing on the
+ *    previous hit's spot; unlinked from the 3×3 focus regions, those belong
+ *    to the sweep alone), in one of two styles: Continuous — the zoom
+ *    motion becomes a chain of
  *    instant hops, the picture STAYS parked on each hit's point until the
  *    next hit jumps straight to the next draw (never easing back toward the
  *    standard framing; while it holds, the flick owns the frame and the
@@ -505,8 +536,9 @@ function computeZoomMotion(
   const pool = regionPool(bg.zoomRegions)
   const step = ((Math.floor(styleTime / period) % pool.length) + pool.length) % pool.length
   const drift = regionPoint(pool[step])
-  // The flicker — a random region at a random zoom on every hit, whether
-  // the hits come from the kick detector or the randomized timer. hit -1 =
+  // The flicker — a random point anywhere in the picture at a random depth
+  // on every hit, whether the hits come from the kick detector or the
+  // randomized timer. hit -1 =
   // the flicker hasn't fired yet (the sweep still owns the frame).
   let punch = 0
   let punchFx = 0.5
@@ -544,11 +576,8 @@ function computeZoomMotion(
     }
     if (hit >= 0) {
       const draw = flickDrawAt(hit)
-      let region = draw.region
-      if (region === flickDrawAt(hit - 1).region) region = (region + 1) % 9
-      const p = regionPoint(region)
-      punchFx = p.fx
-      punchFy = p.fy
+      punchFx = draw.fx
+      punchFy = draw.fy
       punchZoom = draw.punchZoom
       if (bg.flickerContinuous ?? true) {
         // Continuous: the frame parks on the hit's point until the next hit
@@ -645,7 +674,7 @@ function drawMediaCover(
   //  · the sweep's drift toward this cycle's focus region — eased by the
   //    push itself (driftEase), so the hand-off to the next region at the
   //    push's bottom lands with exactly zero pan and never jumps;
-  //  · the flicker's instant pan toward its random region — full strength
+  //  · the flicker's instant pan toward its random point — full strength
   //    from the hit and for the whole hold: the frame stays parked on its
   //    point until the next flick jumps straight to a new draw (the drift
   //    stands down while it holds — driftEase 0).

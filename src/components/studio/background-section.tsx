@@ -293,7 +293,8 @@ function MediaBackgroundControls() {
               onChange={(zoomRegions) => patchBackground({ zoomRegions })}
             />
             {/* Flicker — the inner box: an instant enlargement to a random
-                region at a random zoom, driven by kicks or by its own clock. */}
+                point at a random depth, driven by kicks or by its own
+                clock. */}
             <div
               className={cn(
                 'space-y-2 rounded-lg border p-2.5 transition-colors',
@@ -369,20 +370,24 @@ function MediaBackgroundControls() {
                   )}
                   {background.flickerContinuous ?? true ? (
                     <p className="text-[10px] leading-snug text-zinc-600">
-                      Every flick snaps the zoom instantly to a RANDOM region at
-                      a RANDOM size (25–75% larger) and STAYS parked there — the
-                      next flick jumps straight from that point to a fresh draw,
-                      never easing back to the standard view. Never the same
-                      region twice in a row; while a flick holds, it owns the
-                      motion and the slow sweep resumes when you switch Flicker
-                      off.
+                      Every flick snaps the zoom instantly to a RANDOM point
+                      anywhere in the picture at a RANDOM depth (20–90%
+                      larger) and STAYS parked there — the next flick jumps
+                      straight from that point to a fresh draw, never easing
+                      back to the standard view. Points and depths are
+                      independent draws, unlinked from the focus regions
+                      above, and never the same spot twice in a row; while a
+                      flick holds, it owns the motion and the slow sweep
+                      resumes when you switch Flicker off.
                     </p>
                   ) : (
                     <p className="text-[10px] leading-snug text-zinc-600">
-                      Every flick snaps the zoom instantly to a RANDOM region at
-                      a RANDOM size (25–75% larger), holds a beat, then eases
-                      back into the smooth sweep — the original flicker. A new
-                      draw each time, never the same region twice in a row.
+                      Every flick snaps the zoom instantly to a RANDOM point
+                      anywhere in the picture at a RANDOM depth (20–90%
+                      larger), holds a beat, then eases back into the smooth
+                      sweep — the original flicker. Fresh draws each time —
+                      points and depths independent, unlinked from the focus
+                      regions above, never the same spot twice in a row.
                     </p>
                   )}
                 </>
@@ -399,7 +404,7 @@ function MediaBackgroundControls() {
           <p className="text-[10px] leading-snug text-zinc-600">
             A slow push in and out over the picture, drifting toward the focus
             regions you pick, with an optional flicker that snaps to a random
-            region at a random zoom on every hit.
+            point at a random depth on every hit.
           </p>
         )}
       </section>
