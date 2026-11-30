@@ -459,17 +459,29 @@ export interface LyricsConfig {
 /**
  * Title card — a free-floating text (song title, artist…) that lives in its
  * own time window: fades in at `startTime`, holds for `duration` seconds,
- * fades out. Same styling language as the lyrics (fill sweep, outline, glow)
- * with its own palette option and a free X/Y position.
+ * fades out (or stays for the whole video with `fullDuration`). Same styling
+ * language as the lyrics (fill sweep, outline, glow) with its own palette
+ * option and a free X/Y position.
  */
 export interface TitleConfig {
   enabled: boolean
   /** Title text — \n splits stacked lines */
   text: string
+  /** Optional subtitle block under the title (artist, “official video”…) —
+   *  drawn in its own smaller size; \n splits stacked lines. Empty = no
+   *  subtitle. Shares the title's fill/outline/glow styling. */
+  subtitle: string
+  /** Subtitle px relative to 720p canvas */
+  subtitleSize: number
+  /** Subtitle color when fill = solid (the gradient fill sweeps it too) */
+  subtitleColor: string
   /** Seconds into the song when the card appears */
   startTime: number
-  /** Seconds the card stays on screen */
+  /** Seconds the card stays on screen (ignored when fullDuration is on) */
   duration: number
+  /** Card stays up for the entire video — it still fades in at startTime,
+   *  but the fade-out never comes */
+  fullDuration: boolean
   /** Fade in/out seconds */
   fade: number
   /** 'sans' | 'serif' | 'mono' — or the id of an imported custom font ("cf_…") */
@@ -2749,8 +2761,12 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   title: {
     enabled: false,
     text: 'SONG TITLE',
+    subtitle: '',
+    subtitleSize: 36,
+    subtitleColor: '#ffffff',
     startTime: 0,
     duration: 6,
+    fullDuration: false,
     fade: 0.8,
     font: 'sans',
     size: 64,

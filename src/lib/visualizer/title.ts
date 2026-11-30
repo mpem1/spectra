@@ -3,8 +3,13 @@
  *
  * A free-floating text card (song title, artist, channel name…) that lives in
  * its own time window: it fades in at `startTime`, holds for `duration`
- * seconds, then fades out. Multi-line via \n; every line auto-shrinks so the
- * widest one fits 92% of the canvas.
+ * seconds, then fades out — or, with `fullDuration`, it stays up for the
+ * entire video (the fade-out never comes).
+ *
+ * An optional `subtitle` block sits under the title in its own smaller size
+ * (the classic "big song title / small artist line" lockup). Both blocks
+ * share the styling — fill sweep, outline, glow — and auto-shrink so the
+ * widest line fits 92% of the canvas. Multi-line via \n in either block.
  *
  * Fill mirrors the lyrics design language: flat color, a sweep of the
  * visualizer palette, the title's own gradient (angle-aware, honors stop
@@ -34,18 +39,26 @@ export function drawTitle(
   palette: GradientConfig,
 ): void {
   if (!title.enabled) return
-  const raw = title.uppercase ? title.text.toUpperCase() : title.text
+  const upper = title.uppercase
+  const raw = upper ? title.text.toUpperCase() : title.text
   const lines = raw.split('\n').filter((l) => l.trim().length > 0)
   if (lines.length === 0) return
+  const subRaw = upper ? title.subtitle.toUpperCase() : title.subtitle
+  const subLines = subRaw.split('\n').filter((l) => l.trim().length > 0)
 
   const { ctx, width, height } = rc
   const S = height / 720
   const t = frame.time
 
-  // Visibility window with soft edges. Strictly outside → nothing to draw.
+  // Visibility window with soft edges. Full-duration mode holds the card up
+  // until the video ends: an infinite end makes the fade-out term clamp to 1
+  // forever, so only the fade-in still shapes the entrance. Strictly before
+  // start → nothing to draw.
   const start = Math.max(0, title.startTime)
-  const end = start + Math.max(title.duration, 0.1)
-  if (t < start || t >= end) return
+  const end = title.fullDuration
+    ? Number.POSITIVE_INFINITY
+    : start + Math.max(title.duration, 0.1)
+  if (t < start) return
   const fade = Math.max(title.fade, 0.001)
   const alpha = clamp01((t - start) / fade) * clamp01((end - t) / fade)
   if (alpha <= 0.002) return
@@ -64,29 +77,37 @@ export function drawTitle(
   const level = clamp01(frame.energy * 2)
   const pulseScale = 1 + clamp01(title.pulse) * level
 
-  // Auto-shrink the block until its widest line fits 92% of the canvas (fit is
-  // computed at the base size so layout stays stable — the pulse then swells
-  // from there).
+  // Auto-shrink each block until its widest line fits 92% of the canvas (fit
+  // is computed at the base size so layout stays stable — the pulse then
+  // swells from there). Title and subtitle shrink independently.
   const fontFor = (size: number) => `${title.weight} ${size}px ${fontStack(title.font)}`
-  let px = title.size * S
-  ctx.save()
-  ctx.font = fontFor(px)
   const maxW = width * 0.92
+  ctx.save()
+  let px = title.size * S
+  ctx.font = fontFor(px)
   const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), 1)
   if (widest > maxW && widest > 0) {
     px = Math.max(10, px * (maxW / widest))
   }
   px *= pulseScale
-  ctx.font = fontFor(px)
-  const lineH = px * 1.25
+  let subPx = title.subtitleSize * S
+  if (subLines.length > 0) {
+    ctx.font = fontFor(subPx)
+    const subWidest = Math.max(...subLines.map((l) => ctx.measureText(l).width), 1)
+    if (subWidest > maxW && subWidest > 0) {
+      subPx = Math.max(8, subPx * (maxW / subWidest))
+    }
+    subPx *= pulseScale
+  }
 
-  const paint = (text: string, x: number, py: number) => {
+  const paint = (text: string, x: number, py: number, sizePx: number, solidColor: string) => {
     ctx.save()
+    ctx.font = fontFor(sizePx)
     ctx.globalAlpha = alpha
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
 
-    const font = fontFor(px)
+    const font = fontFor(sizePx)
 
     // Hollow fill: no body is drawn, so the glow has to be a pure outward
     // halo baked from the full dilated glyph (see hollow-glow) — the old
@@ -104,7 +125,7 @@ export function drawTitle(
           py,
           text,
           font,
-          px,
+          sizePx,
           (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale,
           title.glowColor,
           strokePx,
@@ -137,7 +158,7 @@ export function drawTitle(
     }
     if (title.fill === 'gradient' && fillPalette.stops.length > 0) {
       const tw = Math.max(ctx.measureText(text).width, 1)
-      const th = px
+      const th = sizePx
       if (fillPalette.shape === 'radial') {
         // Palette radiates from the line's center out to its edges.
         ctx.fillStyle = buildRadialGradient(
@@ -167,7 +188,7 @@ export function drawTitle(
         )
       }
     } else {
-      ctx.fillStyle = title.color
+      ctx.fillStyle = solidColor
     }
     if (!title.glow) {
       // Base readability shadow (skipped when the glow replaces it).
@@ -178,7 +199,11 @@ export function drawTitle(
     ctx.restore()
   }
 
-  // Stack lines around the vertical anchor so the block stays centered.
+  // Stack the title lines and the optional subtitle block around the vertical
+  // anchor so the lockup stays centered: title lines at their size, a gap of
+  // 40% of a title line, then the subtitle lines at their own smaller size.
+  // With no subtitle the gap is zero and the layout is byte-identical to the
+  // old single-block behavior.
   // Swivel: the block swings rotationally around its own center axis. Runs on
   // the decorative clock so it keeps moving while paused; exports lock it to
   // song time (see AudioFrame.styleTime) so video stays deterministic.
@@ -189,9 +214,19 @@ export function drawTitle(
     ctx.rotate(ang)
     ctx.translate(-cx, -cy)
   }
+  const lineH = px * 1.25
+  const subLineH = subPx * 1.25
   const blockH = (lines.length - 1) * lineH
+  const subBlockH = (subLines.length - 1) * subLineH
+  const gap = subLines.length > 0 ? px * 0.4 : 0
+  const totalH = blockH + gap + subBlockH
+  const top = cy - totalH / 2
   for (let i = 0; i < lines.length; i++) {
-    paint(lines[i], cx, cy - blockH / 2 + i * lineH)
+    paint(lines[i], cx, top + i * lineH, px, title.color)
+  }
+  const subTop = top + blockH + gap
+  for (let j = 0; j < subLines.length; j++) {
+    paint(subLines[j], cx, subTop + j * subLineH, subPx, title.subtitleColor)
   }
   ctx.restore()
 }

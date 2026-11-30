@@ -1012,18 +1012,32 @@ export function LyricsTab() {
           />
         </div>
         <p className="text-[11px] leading-snug text-zinc-600">
-          A big intro title — fades in at its start time, holds for the set duration, then
-          fades out. One line per row; extra lines stack downwards. Pulse swells the size
-          with the music; Swivel swings it around its center axis.
+          A big intro title — fades in at its start time, holds for the set duration (or the
+          whole video with Full video duration), then fades out. The optional Subtitle sits
+          under it in its own smaller size. Pulse swells the size with the music; Swivel
+          swings it around its center axis.
         </p>
 
         <Textarea
           value={title.text}
           onChange={(e) => patchTitle({ text: e.target.value })}
-          placeholder={'Song title\nArtist name'}
+          placeholder={'Song title'}
           className="min-h-16 bg-zinc-950/60 font-mono text-xs"
           aria-label="Title text"
         />
+
+        {/* Subtitle — the smaller second line under the title (artist, “official
+            video”…). \n stacks more subtitle lines; empty hides the block. */}
+        <div className="space-y-1.5">
+          <MicroLabel>Subtitle</MicroLabel>
+          <Textarea
+            value={title.subtitle}
+            onChange={(e) => patchTitle({ subtitle: e.target.value })}
+            placeholder={'Artist name · Album · Year'}
+            className="min-h-12 bg-zinc-950/60 font-mono text-xs"
+            aria-label="Title subtitle text"
+          />
+        </div>
 
         {/* Timing */}
         <div className="flex h-8 items-center gap-2">
@@ -1050,6 +1064,22 @@ export function LyricsTab() {
           onChange={(duration) => patchTitle({ duration })}
           format={(v) => `${v.toFixed(1)}s`}
         />
+        {/* Full video duration — the card outlives its hold time and stays up
+            until the video ends (the fade-out never comes). */}
+        <div className="flex h-8 items-center gap-2">
+          <MicroLabel className="flex-1">Full video duration</MicroLabel>
+          <Switch
+            aria-label="Keep the title card up for the full video"
+            checked={title.fullDuration}
+            onCheckedChange={(fullDuration) => patchTitle({ fullDuration })}
+          />
+        </div>
+        {title.fullDuration ? (
+          <p className="text-[11px] leading-snug text-zinc-600">
+            The card stays up for the whole video — it still fades in at its start time, but
+            the fade-out never comes. Turn off to use the Hold-for duration again.
+          </p>
+        ) : null}
         <SliderRow
           label="Fade"
           value={title.fade}
@@ -1087,6 +1117,17 @@ export function LyricsTab() {
           onChange={(size) => patchTitle({ size })}
           format={(v) => `${Math.round(v)}px`}
         />
+        {title.subtitle.trim().length > 0 ? (
+          <SliderRow
+            label="Subtitle size"
+            value={title.subtitleSize}
+            min={10}
+            max={80}
+            step={1}
+            onChange={(subtitleSize) => patchTitle({ subtitleSize })}
+            format={(v) => `${Math.round(v)}px`}
+          />
+        ) : null}
         <SliderRow
           label="Pulse with music"
           value={title.pulse}
@@ -1246,20 +1287,41 @@ export function LyricsTab() {
               See-through text — the letters show only their Outline and Glow below.
             </p>
           ) : (
-            <div className="flex h-8 items-center gap-2">
-              <MicroLabel className="flex-1">Color</MicroLabel>
-              <ColorPickerButton
-                value={title.color}
-                onChange={(color) => patchTitle({ color })}
-                ariaLabel="Title color"
-              />
-              <input
-                type="color"
-                value={toHex6(parseColor(title.color) ?? { r: 255, g: 255, b: 255, a: 1 })}
-                onChange={(e) => patchTitle({ color: e.target.value })}
-                className="h-7 w-10 cursor-pointer rounded-md border border-zinc-800 bg-zinc-950 p-0.5"
-                aria-label="Native title color picker"
-              />
+            <div className="space-y-1.5">
+              <div className="flex h-8 items-center gap-2">
+                <MicroLabel className="flex-1">Color</MicroLabel>
+                <ColorPickerButton
+                  value={title.color}
+                  onChange={(color) => patchTitle({ color })}
+                  ariaLabel="Title color"
+                />
+                <input
+                  type="color"
+                  value={toHex6(parseColor(title.color) ?? { r: 255, g: 255, b: 255, a: 1 })}
+                  onChange={(e) => patchTitle({ color: e.target.value })}
+                  className="h-7 w-10 cursor-pointer rounded-md border border-zinc-800 bg-zinc-950 p-0.5"
+                  aria-label="Native title color picker"
+                />
+              </div>
+              {title.subtitle.trim().length > 0 ? (
+                <div className="flex h-8 items-center gap-2">
+                  <MicroLabel className="flex-1">Subtitle color</MicroLabel>
+                  <ColorPickerButton
+                    value={title.subtitleColor}
+                    onChange={(subtitleColor) => patchTitle({ subtitleColor })}
+                    ariaLabel="Title subtitle color"
+                  />
+                  <input
+                    type="color"
+                    value={toHex6(
+                      parseColor(title.subtitleColor) ?? { r: 255, g: 255, b: 255, a: 1 },
+                    )}
+                    onChange={(e) => patchTitle({ subtitleColor: e.target.value })}
+                    className="h-7 w-10 cursor-pointer rounded-md border border-zinc-800 bg-zinc-950 p-0.5"
+                    aria-label="Native subtitle color picker"
+                  />
+                </div>
+              ) : null}
             </div>
           )}
         </div>
