@@ -1017,7 +1017,8 @@ export function LyricsTab() {
           under it in its own smaller size — Spacing sets the distance between them, and
           Align lines everything up on one edge. Uppercase caps the title and Subtitle
           uppercase caps the subtitle, independently. Pulse swells the size with the music;
-          Blur smears it with the music; Swivel swings it around its center axis.
+          Blur smears it with the music; Stretch X smears it wide on the same drive; Swivel
+          swings it around its center axis.
         </p>
 
         <Textarea
@@ -1180,7 +1181,24 @@ export function LyricsTab() {
           <p className="text-[11px] leading-snug text-zinc-600">
             The card smears with the music — with React to beat it punches into a distorted
             blur on every kick and relaxes between hits; without it, it breathes with the
-            overall loudness.
+            overall loudness. Pair it with Stretch X to drag the smear sideways.
+          </p>
+        ) : null}
+        <SliderRow
+          label="Stretch X"
+          value={title.stretchX}
+          min={0}
+          max={1}
+          step={0.05}
+          onChange={(stretchX) => patchTitle({ stretchX })}
+          format={(v) => (v <= 0 ? 'Off' : `${Math.round(v * 100)}%`)}
+        />
+        {title.stretchX > 0 ? (
+          <p className="text-[11px] leading-snug text-zinc-600">
+            The card smears WIDE on every hit — horizontal only, same drive as the pulse and
+            blur (with blur dialed up it reads as the blur being dragged sideways). React to
+            beat punches it on kicks and relaxes between; without it, it breathes with the
+            loudness.
           </p>
         ) : null}
         <SliderRow

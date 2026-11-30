@@ -524,6 +524,13 @@ export interface TitleConfig {
    *  mix when React to beat is on, overall loudness otherwise): 0 = off,
    *  1 = up to ~24px @720p of blur on the loudest hit, relaxing between */
   blur: number
+  /** Kick stretch — a horizontal-only distortion on the SAME drive as the
+   *  pulse/blur (the beat mix when React to beat is on, overall loudness
+   *  otherwise): the whole lockup smears wide around its center axis on
+   *  every hit and relaxes between — with the blur dialed up it reads as
+   *  the blur itself being dragged sideways. 0 = off, 1 = up to 2× the
+   *  width on a full hit. */
+  stretchX: number
   /** Swivel — the block swings rotationally around its own center axis */
   swivel: boolean
   /** Swing amplitude in degrees (0..180) */
@@ -2807,6 +2814,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     pulse: 0,
     beatReactive: false,
     blur: 0,
+    stretchX: 0,
     swivel: false,
     swivelRange: 12,
     swivelSpeed: 0.4,

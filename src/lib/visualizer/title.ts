@@ -30,8 +30,11 @@
  * default, or the pulse image's bass+energy beat mix with `beatReactive`
  * (deterministic in exports either way) — `blur` smears the whole lockup
  * with that SAME drive (so React to beat kicks it into a distorted blur on
- * every hit and it relaxes between), and `swivel` swings the whole block
- * rotationally around its own center axis on the decorative clock.
+ * every hit and it relaxes between), `stretchX` smears it WIDE on that same
+ * drive (horizontal-only, around the swivel's pivot — with the blur dialed
+ * up it reads as the blur itself dragged sideways), and `swivel` swings the
+ * whole block rotationally around its own center axis on the decorative
+ * clock.
  *
  * Deterministic — a pure function of (rc, frame, title, palette).
  */
@@ -107,6 +110,15 @@ export function drawTitle(
   // save/restore below; exports ride the same frame data, so they blur on
   // the exact same frames as the live preview.
   const blurPx = clamp01(title.blur) * 24 * S * level
+
+  // Kick stretch: a horizontal-only distortion on the SAME drive — with
+  // React to beat the bass punch smears the lockup WIDE on every hit (and
+  // with the blur dial up it reads as the blur itself being dragged
+  // sideways into a glitch streak), relaxing as the bass collapses between
+  // hits; the default loudness drive breathes instead. 0 keeps the render
+  // byte-identical — the transform is never set. Exports ride the same
+  // frame data, so they stretch on the exact same frames as the preview.
+  const stretch = clamp01(title.stretchX) * level
 
   // Auto-shrink each block until its widest line fits 92% of the canvas (fit
   // is computed at the base size so layout stays stable — the pulse then
@@ -292,6 +304,16 @@ export function drawTitle(
   // lines of both blocks); sub-quarter-pixel amounts skip the filter pass
   // entirely. The outer restore clears it.
   if (blurPx >= 0.25) ctx.filter = `blur(${blurPx.toFixed(2)}px)`
+  // The horizontal distortion widens around the card's own center axis —
+  // the same pivot the swivel swings on, and after the swivel so the smear
+  // rides the text's own axis. Every pass below (glow, outline, fill, the
+  // hollow-glow composite) stretches with it; sub-half-percent amounts skip
+  // the transform entirely. The outer restore clears it.
+  if (stretch >= 0.005) {
+    ctx.translate(cx, cy)
+    ctx.scale(1 + stretch, 1)
+    ctx.translate(-cx, -cy)
+  }
   const lineH = px * 1.25
   const subLineH = subPx * 1.25
   const blockH = (lines.length - 1) * lineH
