@@ -1196,10 +1196,12 @@ export function LyricsTab() {
         />
         {title.stretchX > 0 ? (
           <p className="text-[11px] leading-snug text-zinc-600">
-            The card smears WIDE on every hit — horizontal only, same drive as the pulse and
-            blur (with blur dialed up it reads as the blur being dragged sideways). React to
-            beat punches it on kicks and relaxes between; without it, it breathes with the
-            loudness.
+            The card smears WIDE on every hit — every line stretches around its own center,
+            so the spread is identical whichever align is selected, and near the text&apos;s
+            left/right edges the smear also pulls vertically. Horizontal only, same drive as
+            the pulse and blur (with blur dialed up it reads as the blur being dragged
+            sideways); React to beat punches it on kicks and relaxes between, the loudness
+            drive breathes instead.
           </p>
         ) : null}
         <SliderRow
@@ -1216,7 +1218,8 @@ export function LyricsTab() {
             A fake-3D swing — on every detected kick the card stamps tilted with one side
             toward the viewer (bigger) and the other pushed back (smaller), ALTERNATING sides
             kick to kick: left big, then right big, back and forth, resting flat between
-            hits. Depth rides the same drive as the pulse and blur.
+            hits. Depth rides the same drive as the pulse and blur, and the glow wraps the
+            tilted card seamlessly.
           </p>
         ) : null}
         <SliderRow

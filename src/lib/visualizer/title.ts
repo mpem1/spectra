@@ -31,15 +31,22 @@
  * (deterministic in exports either way) — `blur` smears the whole lockup
  * with that SAME drive (so React to beat kicks it into a distorted blur on
  * every hit and it relaxes between), `stretchX` smears it WIDE on that same
- * drive (horizontal-only, around the swivel's pivot — with the blur dialed
- * up it reads as the blur itself dragged sideways), and `perspective`
+ * drive — every line around its OWN ink center, the exact spread center
+ * alignment gives, so left/right-aligned lockups stretch identically
+ * instead of sliding off their pinned edge, and near the lockup's
+ * left/right edges the same drive also drags the ink vertically (the edges
+ * stretch taller, ramping from zero at the middle) — and `perspective`
  * stamps the lockup tilted in fake 3D on every DETECTED kick — the side
  * toward the viewer swells, the far side shrinks — ALTERNATING sides kick
  * to kick (left big, right big, back and forth) via the shared flipGate
  * detector; canvas 2D has no projective transform, so the swing resamples
  * an offscreen render of the finished card in vertical strips, each strip
- * scaled by the perspective factor at its own x. `swivel` swings the whole
- * block rotationally around its own center axis on the decorative clock.
+ * scaled by the perspective factor at its own x — and the glow halo is
+ * applied AFTER the strip-compose (a shadow on the composed silhouette),
+ * because a halo baked into the sliced layer bands: every strip scales it
+ * by a slightly different factor and the smooth gradient shows each step.
+ * `swivel` swings the whole block rotationally around its own center axis
+ * on the decorative clock.
  *
  * Deterministic — a pure function of (rc, frame, title, palette).
  */
@@ -62,6 +69,14 @@ function clamp01(v: number): number {
 // inputs and exports render identical swings.
 let swingLayer: HTMLCanvasElement | null = null
 let swingCtx: CanvasRenderingContext2D | null = null
+
+// Second scratch for the post-glow compose: when the glow rides outside
+// the strip-compose (see the swing path below), the strips land here first
+// and the finished distorted silhouette is shadow-drawn to the canvas
+// whole — the halo then wraps the distorted shape seamlessly. Same
+// grow-only rule as swingLayer; cleared and redrawn every frame.
+let composeLayer: HTMLCanvasElement | null = null
+let composeCtx: CanvasRenderingContext2D | null = null
 
 // Perspective strength at |tilt| = 1: the near edge scales by 1/(1−k) ≈
 // 1.72×, the far edge by 1/(1+k) ≈ 0.70× — a strong, readable 3D throw.
@@ -170,6 +185,25 @@ export function drawTitle(
   }
   const useSwing = Math.abs(tilt) * TILT_K >= 0.01
 
+  // The smear's vertical companion: near the lockup's left/right edges the
+  // same drive ALSO drags the ink vertically — slices there stretch taller
+  // around the card's vertical center, ramping smoothly from zero at the
+  // middle (a quadratic of the horizontal position), so only the edges of
+  // the text distort. It resamples the finished card in strips exactly like
+  // the perspective swing, so both share the pass below; sub-2% edge growth
+  // keeps the flat path.
+  const edgeY = 0.4 * stretch
+  const useEdgeY = edgeY >= 0.02
+
+  // With the glow on, the halo rides OUTSIDE the strip-compose: baked into
+  // the sliced layer it would band — every strip scales the smooth gradient
+  // by a slightly different factor and each step shows as a vertical seam
+  // (crisp ink hides the seams; a soft halo does not). The strips compose
+  // into a second scratch instead, and the finished distorted silhouette is
+  // shadow-drawn to the canvas whole, so the halo wraps the distorted shape
+  // seamlessly. Hollow fill keeps its inline halo — it IS the ink.
+  const postGlow = title.glow && title.fill !== 'empty'
+
   // Auto-shrink each block until its widest line fits 92% of the canvas (fit
   // is computed at the base size so layout stays stable — the pulse then
   // swells from there). Title and subtitle shrink independently.
@@ -209,6 +243,7 @@ export function drawTitle(
     py: number,
     sizePx: number,
     solidColor: string,
+    glowInline: boolean,
   ) => {
     g.save()
     g.font = fontFor(sizePx)
@@ -260,6 +295,25 @@ export function drawTitle(
           ? x - sweepW / 2
           : x
 
+    // Kick stretch, per line: each line widens around its OWN ink center —
+    // exactly the spread the center alignment gives (there the pivot IS
+    // every line's center), so a left- or right-aligned lockup smears
+    // symmetrically in place too, instead of sliding sideways off its
+    // pinned edge. Center keeps the old pivot (the anchor itself) so its
+    // render stays byte-identical; lines without usable ink metrics fall
+    // back to the anchor as well.
+    if (stretch >= 0.005) {
+      const pivotX =
+        title.align === 'center'
+          ? x
+          : hasInk
+            ? anchor + (abr - abl) / 2
+            : anchor
+      g.translate(pivotX, 0)
+      g.scale(1 + stretch, 1)
+      g.translate(-pivotX, 0)
+    }
+
     // Hollow fill: no body is drawn, so the glow has to be a pure outward
     // halo baked from the full dilated glyph (see hollow-glow) — the old
     // pass's solid body would otherwise show through the empty fill.
@@ -270,6 +324,9 @@ export function drawTitle(
     // halo reads at low strengths too. Breathes with the pulse.
     if (title.glow) {
       if (hollow) {
+        // Hollow's halo IS the ink — there'd be no silhouette left to
+        // shadow, so it always rides inline (the slice-compose distorts it
+        // like every other pass).
         drawHollowGlow(
           g,
           boxCx,
@@ -281,7 +338,7 @@ export function drawTitle(
           title.glowColor,
           strokePx,
         )
-      } else {
+      } else if (glowInline) {
         g.save()
         g.shadowColor = title.glowColor
         g.shadowBlur = (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale
@@ -290,6 +347,8 @@ export function drawTitle(
         g.fillText(text, anchor, py)
         g.restore()
       }
+      // else: the halo rides OUTSIDE the strip-compose (post-glow in the
+      // swing path below) — baked into the sliced layer it would band.
     }
 
     // Outline stroke behind the fill (scales with the pulse).
@@ -365,13 +424,16 @@ export function drawTitle(
   const top = cy - totalH / 2
   const subTop = top + blockH + gap
 
-  // One lockup pass — swivel, kick blur and kick stroke ride the target ctx
-  // exactly as they always have; the caller picks the destination (the main
-  // canvas, or the perspective swing's offscreen layer).
-  // Swivel: the block swings rotationally around its own center axis. Runs on
-  // the decorative clock so it keeps moving while paused; exports lock it to
-  // song time (see AudioFrame.styleTime) so video stays deterministic.
-  const renderLockup = (g: CanvasRenderingContext2D) => {
+  // One lockup pass — swivel and kick blur ride the target ctx exactly as
+  // they always have; the caller picks the destination (the main canvas, or
+  // the perspective swing's offscreen layer) and whether the glow stays
+  // inline or rides outside the strip-compose (the swing path's post-glow).
+  // The kick stretch lives INSIDE paint now, per line around its own ink
+  // center (see there). Swivel: the block swings rotationally around its own
+  // center axis. Runs on the decorative clock so it keeps moving while
+  // paused; exports lock it to song time (see AudioFrame.styleTime) so video
+  // stays deterministic.
+  const renderLockup = (g: CanvasRenderingContext2D, glowInline: boolean) => {
     g.save()
     if (title.swivel && title.swivelRange > 0.05) {
       const swingAng = (title.swivelRange * Math.PI) / 180
@@ -385,30 +447,21 @@ export function drawTitle(
     // lines of both blocks); sub-quarter-pixel amounts skip the filter pass
     // entirely. The save/restore clears it.
     if (blurPx >= 0.25) g.filter = `blur(${blurPx.toFixed(2)}px)`
-    // The horizontal distortion widens around the card's own center axis —
-    // the same pivot the swivel swings on, and after the swivel so the smear
-    // rides the text's own axis. Every pass below (glow, outline, fill, the
-    // hollow-glow composite) stretches with it; sub-half-percent amounts skip
-    // the transform entirely.
-    if (stretch >= 0.005) {
-      g.translate(cx, cy)
-      g.scale(1 + stretch, 1)
-      g.translate(-cx, -cy)
-    }
     for (let i = 0; i < lines.length; i++) {
-      paint(g, lines[i], cx, top + i * lineH, px, title.color)
+      paint(g, lines[i], cx, top + i * lineH, px, title.color, glowInline)
     }
     for (let j = 0; j < subLines.length; j++) {
-      paint(g, subLines[j], cx, subTop + j * subLineH, subPx, title.subtitleColor)
+      paint(g, subLines[j], cx, subTop + j * subLineH, subPx, title.subtitleColor, glowInline)
     }
     g.restore()
   }
 
-  // Flat path — no swing this frame: draw straight to the canvas, byte for
-  // byte the render the card has always made.
-  if (!useSwing) {
+  // Flat path — neither the perspective swing nor the edge pull is active
+  // this frame: draw straight to the canvas, byte for byte the render the
+  // card has always made.
+  if (!useSwing && !useEdgeY) {
     ctx.save()
-    renderLockup(ctx)
+    renderLockup(ctx, true)
     ctx.restore()
     return
   }
@@ -441,21 +494,31 @@ export function drawTitle(
     (title.outline && title.outlineWidth > 0 ? title.outlineWidth * S * pulseScale * 0.5 : 0) +
     blurPx * 3 +
     8 * S
+  // The stretch pivots per line (see paint), so the window's horizontal
+  // extents grow around the widest line's own center — for the center
+  // alignment that is cx, byte-identical to the old window.
+  const pivotW =
+    title.align === 'left' ? cx + maxAdv / 2 : title.align === 'right' ? cx - maxAdv / 2 : cx
   const advL =
     title.align === 'left' ? cx : title.align === 'right' ? cx - maxAdv : cx - maxAdv / 2
   const advR =
     title.align === 'left' ? cx + maxAdv : title.align === 'right' ? cx : cx + maxAdv / 2
-  const xL1 = cx + (advL - cx) * (1 + stretch) - spill
-  const xR1 = cx + (advR - cx) * (1 + stretch) + spill
+  const inkL = pivotW - (pivotW - advL) * (1 + stretch)
+  const inkR = pivotW + (advR - pivotW) * (1 + stretch)
+  const xL1 = inkL - spill
+  const xR1 = inkR + spill
   const pvx = (xL1 + xR1) / 2
   const halfW = Math.max((xR1 - xL1) / 2, 1)
   const sNear = 1 / (1 - Math.abs(tilt) * TILT_K)
+  // The window's vertical span grows for the strongest strip scale: the
+  // near side's perspective swell times the edge pull's full growth.
+  const vMax = sNear * (1 + edgeY)
   const lastCenter =
     subLines.length > 0 ? subTop + (subLines.length - 1) * subLineH : top + blockH
   const yT1 = top - px * 1.35 - spill
   const yB1 = lastCenter + (subLines.length > 0 ? subPx : px) * 1.35 + spill
-  const yT2 = cy + (yT1 - cy) * sNear
-  const yB2 = cy + (yB1 - cy) * sNear
+  const yT2 = cy + (yT1 - cy) * vMax
+  const yB2 = cy + (yB1 - cy) * vMax
   const bx0 = Math.max(0, Math.floor(pvx - halfW * sNear))
   const by0 = Math.max(0, Math.floor(yT2))
   const bx1 = Math.min(width, Math.ceil(pvx + halfW * sNear))
@@ -469,10 +532,22 @@ export function drawTitle(
     swingCtx = swingLayer.getContext('2d')
   }
   const bctx = swingCtx
+  // The post-glow compose scratch — prepared BEFORE the paint so a missing
+  // context degrades to the inline glow instead of losing it.
+  if (postGlow && !composeLayer) {
+    composeLayer = document.createElement('canvas')
+    composeCtx = composeLayer.getContext('2d')
+  }
+  const cctx = postGlow ? composeCtx : null
+  if (cctx && composeLayer && (composeLayer.width < bw || composeLayer.height < bh)) {
+    composeLayer.width = bw // realloc clears — every frame redraws from scratch anyway
+    composeLayer.height = bh
+  }
+  const toCompose = !!(postGlow && cctx && composeLayer)
   if (!bctx || !swingLayer) {
     // No layer available — degrade to the flat render rather than skip the card.
     ctx.save()
-    renderLockup(ctx)
+    renderLockup(ctx, true)
     ctx.restore()
     return
   }
@@ -489,26 +564,63 @@ export function drawTitle(
   bctx.clearRect(0, 0, swingLayer.width, swingLayer.height)
   bctx.save()
   bctx.translate(-bx0, -by0)
-  renderLockup(bctx)
+  renderLockup(bctx, !toCompose)
   bctx.restore()
+  if (cctx && composeLayer) {
+    cctx.setTransform(1, 0, 0, 1, 0, 0)
+    cctx.globalAlpha = 1
+    cctx.globalCompositeOperation = 'source-over'
+    cctx.shadowColor = 'transparent'
+    cctx.shadowBlur = 0
+    cctx.filter = 'none'
+    cctx.clearRect(0, 0, composeLayer.width, composeLayer.height)
+  }
 
   // Slice-compose: 48 strips across the window, each drawn at the
   // perspective scale of its own center (a ~0.75px destination overlap
   // hides the seams the differing scales would otherwise open). The strip's
-  // vertical span scales around the card's center (cy) and its horizontal
-  // center converges toward the pivot on the far side — both the same s(u)
-  // a real perspective divide gives. The fade alpha is already baked into
-  // the layer, so transparent strips composite as no-ops.
+  // vertical span scales around the card's center (cy) — the perspective's
+  // s(u) times the edge pull's ramp, zero at the middle of the ink and
+  // growing toward its left/right edges — and its horizontal center
+  // converges toward the pivot on the far side, the same s(u) a real
+  // perspective divide gives. The fade alpha is already baked into the
+  // layer, so transparent strips composite as no-ops.
   const STRIPS = 48
   const stripW = bw / STRIPS
+  const inkMid = (inkL + inkR) / 2
+  const inkHalf = Math.max((inkR - inkL) / 2, 1)
+  const composeDst = toCompose ? cctx : null
+  const composeSrc = toCompose ? swingLayer : null
   for (let i = 0; i < STRIPS; i++) {
     const sx = i * stripW
-    const uC = (bx0 + sx + stripW / 2 - pvx) / halfW
+    const xC = bx0 + sx + stripW / 2
+    const uC = (xC - pvx) / halfW
     const s = 1 / (1 + uC * tilt * TILT_K)
+    const uE = Math.min(1, Math.abs((xC - inkMid) / inkHalf))
+    const v = s * (1 + edgeY * uE * uE)
     const dw = stripW * s + 0.75
-    const dx = pvx + (bx0 + sx + stripW / 2 - pvx) * s - dw / 2
-    const dy = cy + (by0 - cy) * s
-    const dh = bh * s
-    ctx.drawImage(swingLayer, sx, 0, stripW, bh, dx, dy, dw, dh)
+    const dx = pvx + (xC - pvx) * s - dw / 2
+    const dy = cy + (by0 - cy) * v
+    const dh = bh * v
+    if (composeDst && composeSrc) {
+      composeDst.drawImage(composeSrc, sx, 0, stripW, bh, dx - bx0, dy - by0, dw, dh)
+    } else {
+      ctx.drawImage(swingLayer, sx, 0, stripW, bh, dx, dy, dw, dh)
+    }
+  }
+
+  // Post-glow: the composed distorted silhouette is shadow-drawn WHOLE —
+  // twice, the same double pass the inline glow uses — so the halo wraps
+  // the tilted/pulled shape seamlessly instead of banding at the strip
+  // seams. The fade alpha is baked into the composed ink, and the shadow
+  // follows its alpha.
+  if (composeDst && composeSrc) {
+    ctx.save()
+    ctx.filter = 'none'
+    ctx.shadowColor = title.glowColor
+    ctx.shadowBlur = (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale
+    ctx.drawImage(composeSrc, 0, 0, bw, bh, bx0, by0, bw, bh)
+    ctx.drawImage(composeSrc, 0, 0, bw, bh, bx0, by0, bw, bh)
+    ctx.restore()
   }
 }

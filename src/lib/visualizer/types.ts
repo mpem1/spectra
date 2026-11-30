@@ -526,10 +526,14 @@ export interface TitleConfig {
   blur: number
   /** Kick stretch — a horizontal-only distortion on the SAME drive as the
    *  pulse/blur (the beat mix when React to beat is on, overall loudness
-   *  otherwise): the whole lockup smears wide around its center axis on
-   *  every hit and relaxes between — with the blur dialed up it reads as
-   *  the blur itself being dragged sideways. 0 = off, 1 = up to 2× the
-   *  width on a full hit. */
+   *  otherwise): every line smears wide around its OWN ink center — the
+   *  same spread center alignment gives, so left/right-aligned lockups
+   *  stretch identically instead of sliding off their pinned edge — and
+   *  near the lockup's left/right edges the same drive also drags the ink
+   *  vertically (the edges stretch taller, ramping from zero at the
+   *  middle). With the blur dialed up it reads as the blur itself being
+   *  dragged sideways. 0 = off, 1 = up to 2× the width (+40% edge height)
+   *  on a full hit. */
   stretchX: number
   /** Kick perspective — a fake-3D swing driven by the DETECTED kick train
    *  (the shared flipGate onset detector on the clean sub-band channel, its
@@ -539,7 +543,9 @@ export interface TitleConfig {
    *  big, then right big, back and forth), resting flat between hits. The
    *  depth rides the SAME drive as the pulse/blur/stretch (level), so React
    *  to beat swaps the loudness drive for the beat mix. 0 = off, 1 = the
-   *  near side swells to ~1.7× on a full-hit kick. Seeks restart the
+   *  near side swells to ~1.7× on a full-hit kick. The glow halo is
+   *  applied AFTER the strip-compose (a shadow on the composed silhouette)
+   *  so it never bands at strip seams. Seeks restart the
    *  alternation; exports replay the detector frame-exactly. */
   perspective: number
   /** Swivel — the block swings rotationally around its own center axis */
