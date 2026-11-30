@@ -7,9 +7,12 @@
  * entire video (the fade-out never comes).
  *
  * An optional `subtitle` block sits under the title in its own smaller size
- * (the classic "big song title / small artist line" lockup). Both blocks
- * share the styling — fill sweep, outline, glow — and auto-shrink so the
- * widest line fits 92% of the canvas. Multi-line via \n in either block.
+ * (the classic "big song title / small artist line" lockup), separated by a
+ * dialable `spacing` gap (px @720p, breathing with the pulse). `align` lines
+ * every line up on one shared edge — centered (classic), or flush left/right;
+ * Position X pins the block's chosen edge. Both blocks share the styling —
+ * fill sweep, outline, glow — and auto-shrink so the widest line fits 92% of
+ * the canvas. Multi-line via \n in either block.
  *
  * Fill mirrors the lyrics design language: flat color, a sweep of the
  * visualizer palette, the title's own gradient (angle-aware, honors stop
@@ -104,10 +107,17 @@ export function drawTitle(
     ctx.save()
     ctx.font = fontFor(sizePx)
     ctx.globalAlpha = alpha
-    ctx.textAlign = 'center'
+    ctx.textAlign = title.align
     ctx.textBaseline = 'middle'
 
     const font = fontFor(sizePx)
+    // The text-box's horizontal center for the current alignment — fillText
+    // anchors at x by the align mode, but the glow layer and the gradients
+    // want the box's true center (left-aligned text spans [x, x+tw], so its
+    // center is x + tw/2, and mirrored for right).
+    const tw = Math.max(ctx.measureText(text).width, 1)
+    const boxCx =
+      title.align === 'left' ? x + tw / 2 : title.align === 'right' ? x - tw / 2 : x
 
     // Hollow fill: no body is drawn, so the glow has to be a pure outward
     // halo baked from the full dilated glyph (see hollow-glow) — the old
@@ -121,7 +131,7 @@ export function drawTitle(
       if (hollow) {
         drawHollowGlow(
           ctx,
-          x,
+          boxCx,
           py,
           text,
           font,
@@ -157,13 +167,12 @@ export function drawTitle(
       return
     }
     if (title.fill === 'gradient' && fillPalette.stops.length > 0) {
-      const tw = Math.max(ctx.measureText(text).width, 1)
       const th = sizePx
       if (fillPalette.shape === 'radial') {
         // Palette radiates from the line's center out to its edges.
         ctx.fillStyle = buildRadialGradient(
           ctx,
-          x,
+          boxCx,
           py,
           Math.max(tw, th) / 2,
           fillPalette.stops,
@@ -177,9 +186,9 @@ export function drawTitle(
         const ln = gradientLine(fillPalette.angle, tw, th)
         ctx.fillStyle = buildGradient(
           ctx,
-          x + ln.x0 - tw / 2,
+          boxCx + ln.x0 - tw / 2,
           py + ln.y0 - th / 2,
-          x + ln.x1 - tw / 2,
+          boxCx + ln.x1 - tw / 2,
           py + ln.y1 - th / 2,
           fillPalette.stops,
           frame.styleTime,
@@ -200,10 +209,12 @@ export function drawTitle(
   }
 
   // Stack the title lines and the optional subtitle block around the vertical
-  // anchor so the lockup stays centered: title lines at their size, a gap of
-  // 40% of a title line, then the subtitle lines at their own smaller size.
+  // anchor so the lockup stays centered: title lines at their size, then the
+  // user-dialed spacing gap (px @720p, breathing with the pulse so a swollen
+  // lockup never collides), then the subtitle lines at their own smaller size.
   // With no subtitle the gap is zero and the layout is byte-identical to the
-  // old single-block behavior.
+  // old single-block behavior. Horizontal placement rides ctx.textAlign —
+  // every line shares one edge (center / left / right) pinned at cx.
   // Swivel: the block swings rotationally around its own center axis. Runs on
   // the decorative clock so it keeps moving while paused; exports lock it to
   // song time (see AudioFrame.styleTime) so video stays deterministic.
@@ -218,7 +229,7 @@ export function drawTitle(
   const subLineH = subPx * 1.25
   const blockH = (lines.length - 1) * lineH
   const subBlockH = (subLines.length - 1) * subLineH
-  const gap = subLines.length > 0 ? px * 0.4 : 0
+  const gap = subLines.length > 0 ? Math.max(0, title.spacing) * S * pulseScale : 0
   const totalH = blockH + gap + subBlockH
   const top = cy - totalH / 2
   for (let i = 0; i < lines.length; i++) {

@@ -473,6 +473,13 @@ export interface TitleConfig {
   subtitle: string
   /** Subtitle px relative to 720p canvas */
   subtitleSize: number
+  /** Distance between the title block and the subtitle block, px relative to
+   *  the 720p canvas — breathes with the pulse so a swollen lockup never
+   *  collides */
+  spacing: number
+  /** Line alignment within the card — center (the classic lockup), or every
+   *  line flush on one shared left/right edge */
+  align: 'center' | 'left' | 'right'
   /** Subtitle color when fill = solid (the gradient fill sweeps it too) */
   subtitleColor: string
   /** Seconds into the song when the card appears */
@@ -491,7 +498,9 @@ export interface TitleConfig {
   /** 300..800 */
   weight: number
   uppercase: boolean
-  /** Horizontal position 0..100 (50 = centered) */
+  /** Horizontal position 0..100 (of width) — pins the edge chosen by align:
+   *  50 = centered on screen for align 'center', the pinned left/right edge
+   *  otherwise */
   positionX: number
   /** Vertical position 0..100 (50 = center) */
   positionY: number
@@ -2764,6 +2773,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     subtitle: '',
     subtitleSize: 36,
     subtitleColor: '#ffffff',
+    spacing: 40,
+    align: 'center',
     startTime: 0,
     duration: 6,
     fullDuration: false,

@@ -1014,8 +1014,9 @@ export function LyricsTab() {
         <p className="text-[11px] leading-snug text-zinc-600">
           A big intro title — fades in at its start time, holds for the set duration (or the
           whole video with Full video duration), then fades out. The optional Subtitle sits
-          under it in its own smaller size. Pulse swells the size with the music; Swivel
-          swings it around its center axis.
+          under it in its own smaller size — Spacing sets the distance between them, and
+          Align lines everything up on one edge. Pulse swells the size with the music;
+          Swivel swings it around its center axis.
         </p>
 
         <Textarea
@@ -1118,15 +1119,26 @@ export function LyricsTab() {
           format={(v) => `${Math.round(v)}px`}
         />
         {title.subtitle.trim().length > 0 ? (
-          <SliderRow
-            label="Subtitle size"
-            value={title.subtitleSize}
-            min={10}
-            max={80}
-            step={1}
-            onChange={(subtitleSize) => patchTitle({ subtitleSize })}
-            format={(v) => `${Math.round(v)}px`}
-          />
+          <>
+            <SliderRow
+              label="Subtitle size"
+              value={title.subtitleSize}
+              min={10}
+              max={80}
+              step={1}
+              onChange={(subtitleSize) => patchTitle({ subtitleSize })}
+              format={(v) => `${Math.round(v)}px`}
+            />
+            <SliderRow
+              label="Spacing"
+              value={title.spacing}
+              min={0}
+              max={200}
+              step={1}
+              onChange={(spacing) => patchTitle({ spacing })}
+              format={(v) => `${Math.round(v)}px`}
+            />
+          </>
         ) : null}
         <SliderRow
           label="Pulse with music"
@@ -1158,6 +1170,35 @@ export function LyricsTab() {
             checked={title.uppercase}
             onCheckedChange={(uppercase) => patchTitle({ uppercase })}
           />
+        </div>
+
+        {/* Align — which shared edge every line hangs from (Position X pins it) */}
+        <div className="space-y-1.5">
+          <MicroLabel>Align</MicroLabel>
+          <div className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+            {(['left', 'center', 'right'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={title.align === mode}
+                onClick={() => patchTitle({ align: mode })}
+                className={cn(
+                  'h-7 rounded-md text-xs capitalize transition-colors',
+                  title.align === mode
+                    ? 'bg-emerald-500 font-medium text-zinc-950'
+                    : 'text-zinc-300 hover:text-zinc-100',
+                )}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+          {title.align !== 'center' ? (
+            <p className="text-[11px] leading-snug text-zinc-600">
+              Every line hangs on the same {title.align} edge — Position X moves that edge
+              across the canvas.
+            </p>
+          ) : null}
         </div>
 
         {/* Move */}
