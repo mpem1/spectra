@@ -28,7 +28,9 @@
  *
  * Motion: `pulse` swells the px size with the track — overall loudness by
  * default, or the pulse image's bass+energy beat mix with `beatReactive`
- * (deterministic in exports either way) — and `swivel` swings the whole block
+ * (deterministic in exports either way) — `blur` smears the whole lockup
+ * with that SAME drive (so React to beat kicks it into a distorted blur on
+ * every hit and it relaxes between), and `swivel` swings the whole block
  * rotationally around its own center axis on the decorative clock.
  *
  * Deterministic — a pure function of (rc, frame, title, palette).
@@ -95,6 +97,16 @@ export function drawTitle(
     ? Math.min(1, 0.6 * frame.bass + 0.4 * frame.energy)
     : clamp01(frame.energy * 2)
   const pulseScale = 1 + clamp01(title.pulse) * level
+
+  // Kick blur: smears the whole lockup with the SAME drive as the pulse —
+  // with React to beat the bass+energy mix punches the blur to full on every
+  // kick (the text is swelling at the same instant, so the hit reads as one
+  // distorted punch) and it relaxes as the bass collapses between hits; the
+  // default loudness drive breathes with the track instead. 0 keeps the
+  // render byte-identical — the filter is never set. Contained by the
+  // save/restore below; exports ride the same frame data, so they blur on
+  // the exact same frames as the live preview.
+  const blurPx = clamp01(title.blur) * 24 * S * level
 
   // Auto-shrink each block until its widest line fits 92% of the canvas (fit
   // is computed at the base size so layout stays stable — the pulse then
@@ -276,6 +288,10 @@ export function drawTitle(
     ctx.rotate(ang)
     ctx.translate(-cx, -cy)
   }
+  // The blur filter applies to every pass below (glow, outline, fill — all
+  // lines of both blocks); sub-quarter-pixel amounts skip the filter pass
+  // entirely. The outer restore clears it.
+  if (blurPx >= 0.25) ctx.filter = `blur(${blurPx.toFixed(2)}px)`
   const lineH = px * 1.25
   const subLineH = subPx * 1.25
   const blockH = (lines.length - 1) * lineH

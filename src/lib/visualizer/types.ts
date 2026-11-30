@@ -520,6 +520,10 @@ export interface TitleConfig {
    *  sustain) instead of only swelling with overall loudness; off = the
    *  classic loudness-only breathing, byte-identical to the old render */
   beatReactive: boolean
+  /** Kick blur — smears the card with the SAME drive as the pulse (the beat
+   *  mix when React to beat is on, overall loudness otherwise): 0 = off,
+   *  1 = up to ~24px @720p of blur on the loudest hit, relaxing between */
+  blur: number
   /** Swivel — the block swings rotationally around its own center axis */
   swivel: boolean
   /** Swing amplitude in degrees (0..180) */
@@ -2802,6 +2806,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     positionY: 38,
     pulse: 0,
     beatReactive: false,
+    blur: 0,
     swivel: false,
     swivelRange: 12,
     swivelSpeed: 0.4,

@@ -1017,7 +1017,7 @@ export function LyricsTab() {
           under it in its own smaller size — Spacing sets the distance between them, and
           Align lines everything up on one edge. Uppercase caps the title and Subtitle
           uppercase caps the subtitle, independently. Pulse swells the size with the music;
-          Swivel swings it around its center axis.
+          Blur smears it with the music; Swivel swings it around its center axis.
         </p>
 
         <Textarea
@@ -1166,6 +1166,22 @@ export function LyricsTab() {
                 : 'Size breathes with the loudness — quiet passages stay near the set size, loud hits swell it up to the shown percentage.'}
             </p>
           </>
+        ) : null}
+        <SliderRow
+          label="Blur with music"
+          value={title.blur}
+          min={0}
+          max={1}
+          step={0.05}
+          onChange={(blur) => patchTitle({ blur })}
+          format={(v) => (v <= 0 ? 'Off' : `${Math.round(v * 100)}%`)}
+        />
+        {title.blur > 0 ? (
+          <p className="text-[11px] leading-snug text-zinc-600">
+            The card smears with the music — with React to beat it punches into a distorted
+            blur on every kick and relaxes between hits; without it, it breathes with the
+            overall loudness.
+          </p>
         ) : null}
         <SliderRow
           label="Weight"
