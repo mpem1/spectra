@@ -30,7 +30,9 @@
  * default, or the pulse image's bass+energy beat mix with `beatReactive`
  * (deterministic in exports either way) — `blur` smears the whole lockup
  * with that SAME drive (so React to beat kicks it into a distorted blur on
- * every hit and it relaxes between), `stretchX` smears it WIDE on that same
+ * every hit and it relaxes between) — rendered crisp and blurred in ONE
+ * filtered draw at the end of the frame, because a filter on every text
+ * pass tanked the preview frame rate — `stretchX` smears it WIDE on that same
  * drive — every line around its OWN ink center, the exact spread center
  * alignment gives, so left/right-aligned lockups stretch identically
  * instead of sliding off their pinned edge, and near the lockup's
@@ -40,11 +42,13 @@
  * toward the viewer swells, the far side shrinks — ALTERNATING sides kick
  * to kick (left big, right big, back and forth) via the shared flipGate
  * detector; canvas 2D has no projective transform, so the swing resamples
- * an offscreen render of the finished card in vertical strips, each strip
- * scaled by the perspective factor at its own x — and the glow halo is
- * applied AFTER the strip-compose (a shadow on the composed silhouette),
- * because a halo baked into the sliced layer bands: every strip scales it
- * by a slightly different factor and the smooth gradient shows each step.
+ * an offscreen render of the finished card in vertical strips whose
+ * destination spans are the EXACT mapped spans of their source slices (they
+ * tile edge to edge — an overlap "safety margin" double-exposed ghost
+ * columns at every seam) — and the glow halo is applied AFTER the
+ * strip-compose (a shadow on the composed silhouette), because a halo
+ * baked into the sliced layer bands: every strip scales it by a slightly
+ * different factor and the smooth gradient shows each step.
  * `swivel` swings the whole block rotationally around its own center axis
  * on the decorative clock.
  *
@@ -81,6 +85,12 @@ let composeCtx: CanvasRenderingContext2D | null = null
 // Perspective strength at |tilt| = 1: the near edge scales by 1/(1−k) ≈
 // 1.72×, the far edge by 1/(1+k) ≈ 0.70× — a strong, readable 3D throw.
 const TILT_K = 0.42
+
+// The slice-compose tessellation: 48 strips across the swing window, and a
+// reusable scratch for their mapped destination edges (filled per frame —
+// no per-frame allocation).
+const STRIPS = 48
+const stripLefts = new Float64Array(STRIPS + 1)
 
 export function drawTitle(
   rc: RenderContext,
@@ -443,10 +453,11 @@ export function drawTitle(
       g.rotate(ang)
       g.translate(-cx, -cy)
     }
-    // The blur filter applies to every pass below (glow, outline, fill — all
-    // lines of both blocks); sub-quarter-pixel amounts skip the filter pass
-    // entirely. The save/restore clears it.
-    if (blurPx >= 0.25) g.filter = `blur(${blurPx.toFixed(2)}px)`
+    // NOTE: no ctx.filter in here anymore. The kick blur used to wrap this
+    // whole pass — a filtered draw call PER text pass (glow ×2, outline,
+    // fill, every line of both blocks) — which is what made the blur dial
+    // tank the preview frame rate. The lockup renders CRISP here and the
+    // blur rides the final blit as ONE filtered draw per frame.
     for (let i = 0; i < lines.length; i++) {
       paint(g, lines[i], cx, top + i * lineH, px, title.color, glowInline)
     }
@@ -456,17 +467,20 @@ export function drawTitle(
     g.restore()
   }
 
-  // Flat path — neither the perspective swing nor the edge pull is active
-  // this frame: draw straight to the canvas, byte for byte the render the
-  // card has always made.
-  if (!useSwing && !useEdgeY) {
+  // Flat path — no strips and no blur this frame: draw straight to the
+  // canvas, byte for byte the render the card has always made.
+  const blurActive = blurPx >= 0.25
+  const useStrips = useSwing || useEdgeY
+  if (!useStrips && !blurActive) {
     ctx.save()
     renderLockup(ctx, true)
     ctx.restore()
     return
   }
 
-  // Perspective path. The finished card is rendered to a scratch layer once,
+  // Scratch path — the perspective swing, the stretch's edge pull, or the
+  // kick blur is active this frame. The finished card is rendered to a
+  // scratch layer once,
   // then blitted back in vertical strips, each strip scaled by the
   // perspective factor at its own x: s(u) = 1 / (1 + u·tilt·k) with u ∈
   // [−1, 1] across the card — the near edge swells past 1, the far edge
@@ -532,18 +546,24 @@ export function drawTitle(
     swingCtx = swingLayer.getContext('2d')
   }
   const bctx = swingCtx
-  // The post-glow compose scratch — prepared BEFORE the paint so a missing
-  // context degrades to the inline glow instead of losing it.
-  if (postGlow && !composeLayer) {
+  // The compose scratch — the strips land here whenever the glow halo rides
+  // OUTSIDE them (post-glow) and whenever the kick blur is active (the
+  // final blit filters the finished card ONCE; filtering each of the 48
+  // strip draws would be just as slow as the per-pass filters this path
+  // replaced). Prepared BEFORE the paint so a missing context degrades to
+  // the inline glow instead of losing it.
+  const wantCompose = useStrips && (postGlow || blurActive)
+  if (wantCompose && !composeLayer) {
     composeLayer = document.createElement('canvas')
     composeCtx = composeLayer.getContext('2d')
   }
-  const cctx = postGlow ? composeCtx : null
+  const cctx = wantCompose ? composeCtx : null
   if (cctx && composeLayer && (composeLayer.width < bw || composeLayer.height < bh)) {
     composeLayer.width = bw // realloc clears — every frame redraws from scratch anyway
     composeLayer.height = bh
   }
-  const toCompose = !!(postGlow && cctx && composeLayer)
+  const stripDst = cctx && composeLayer ? cctx : null
+  const doneLayer = stripDst ? composeLayer : null
   if (!bctx || !swingLayer) {
     // No layer available — degrade to the flat render rather than skip the card.
     ctx.save()
@@ -564,63 +584,87 @@ export function drawTitle(
   bctx.clearRect(0, 0, swingLayer.width, swingLayer.height)
   bctx.save()
   bctx.translate(-bx0, -by0)
-  renderLockup(bctx, !toCompose)
+  renderLockup(bctx, !stripDst)
   bctx.restore()
-  if (cctx && composeLayer) {
-    cctx.setTransform(1, 0, 0, 1, 0, 0)
-    cctx.globalAlpha = 1
-    cctx.globalCompositeOperation = 'source-over'
-    cctx.shadowColor = 'transparent'
-    cctx.shadowBlur = 0
-    cctx.filter = 'none'
-    cctx.clearRect(0, 0, composeLayer.width, composeLayer.height)
+  if (stripDst && doneLayer) {
+    stripDst.setTransform(1, 0, 0, 1, 0, 0)
+    stripDst.globalAlpha = 1
+    stripDst.globalCompositeOperation = 'source-over'
+    stripDst.shadowColor = 'transparent'
+    stripDst.shadowBlur = 0
+    stripDst.filter = 'none'
+    stripDst.clearRect(0, 0, doneLayer.width, doneLayer.height)
   }
 
-  // Slice-compose: 48 strips across the window, each drawn at the
-  // perspective scale of its own center (a ~0.75px destination overlap
-  // hides the seams the differing scales would otherwise open). The strip's
-  // vertical span scales around the card's center (cy) — the perspective's
-  // s(u) times the edge pull's ramp, zero at the middle of the ink and
-  // growing toward its left/right edges — and its horizontal center
-  // converges toward the pivot on the far side, the same s(u) a real
-  // perspective divide gives. The fade alpha is already baked into the
-  // layer, so transparent strips composite as no-ops.
-  const STRIPS = 48
-  const stripW = bw / STRIPS
-  const inkMid = (inkL + inkR) / 2
-  const inkHalf = Math.max((inkR - inkL) / 2, 1)
-  const composeDst = toCompose ? cctx : null
-  const composeSrc = toCompose ? swingLayer : null
-  for (let i = 0; i < STRIPS; i++) {
-    const sx = i * stripW
-    const xC = bx0 + sx + stripW / 2
-    const uC = (xC - pvx) / halfW
-    const s = 1 / (1 + uC * tilt * TILT_K)
-    const uE = Math.min(1, Math.abs((xC - inkMid) / inkHalf))
-    const v = s * (1 + edgeY * uE * uE)
-    const dw = stripW * s + 0.75
-    const dx = pvx + (xC - pvx) * s - dw / 2
-    const dy = cy + (by0 - cy) * v
-    const dh = bh * v
-    if (composeDst && composeSrc) {
-      composeDst.drawImage(composeSrc, sx, 0, stripW, bh, dx - bx0, dy - by0, dw, dh)
-    } else {
-      ctx.drawImage(swingLayer, sx, 0, stripW, bh, dx, dy, dw, dh)
+  // Slice-compose: 48 strips across the window — only when the perspective
+  // swing or the stretch's edge pull is active (the plain blur path blits
+  // the crisp layer whole below). Each strip's destination span is the EXACT
+  // mapped span of its source slice: the perspective maps a source column x
+  // to P(x) = pvx + (x − pvx)·s(x), and strip i draws into
+  // [P(x_i), P(x_{i+1})] — so adjacent strips tile edge to edge with no
+  // overlap and no gap. The old build padded every strip by ~0.75px "to
+  // hide the seams" and instead double-exposed a ghost column at each of
+  // the 47 boundaries — the "weird slices" artifact. The strip's vertical
+  // span scales around the card's center (cy) — the perspective's s(u) times
+  // the edge pull's ramp, zero at the middle of the ink and growing toward
+  // its left/right edges. The fade alpha is already baked into the layer,
+  // so transparent strips composite as no-ops.
+  if (useStrips) {
+    const stripW = bw / STRIPS
+    const inkMid = (inkL + inkR) / 2
+    const inkHalf = Math.max((inkR - inkL) / 2, 1)
+    for (let i = 0; i <= STRIPS; i++) {
+      const xB = bx0 + i * stripW
+      stripLefts[i] = pvx + (xB - pvx) / (1 + ((xB - pvx) / halfW) * tilt * TILT_K)
+    }
+    for (let i = 0; i < STRIPS; i++) {
+      const sx = i * stripW
+      const xC = bx0 + sx + stripW / 2
+      const s = 1 / (1 + ((xC - pvx) / halfW) * tilt * TILT_K)
+      const uE = Math.min(1, Math.abs((xC - inkMid) / inkHalf))
+      const v = s * (1 + edgeY * uE * uE)
+      const dx = stripLefts[i]
+      const dw = stripLefts[i + 1] - dx
+      const dy = cy + (by0 - cy) * v
+      const dh = bh * v
+      if (stripDst) {
+        stripDst.drawImage(swingLayer, sx, 0, stripW, bh, dx - bx0, dy - by0, dw, dh)
+      } else {
+        ctx.drawImage(swingLayer, sx, 0, stripW, bh, dx, dy, dw, dh)
+      }
     }
   }
 
-  // Post-glow: the composed distorted silhouette is shadow-drawn WHOLE —
-  // twice, the same double pass the inline glow uses — so the halo wraps
-  // the tilted/pulled shape seamlessly instead of banding at the strip
-  // seams. The fade alpha is baked into the composed ink, and the shadow
-  // follows its alpha.
-  if (composeDst && composeSrc) {
+  // Final blit. When the strips composed into the scratch, the FINISHED
+  // distorted card lives in composeLayer — THAT is what lands on the canvas.
+  // (An earlier build blitted the pre-compose layer here by mistake, so the
+  // perspective — and the stretch's edge pull with it — silently vanished
+  // whenever the glow was on: the tilted strips were composed into a scratch
+  // that nothing ever showed.) The glow halo rides this draw — a shadow on
+  // the composed silhouette, twice, the same double pass the inline glow
+  // uses — which is why it wraps the tilted/pulled shape seamlessly. The
+  // kick blur rides it too: ONE filtered draw per frame lands the whole
+  // finished card, instead of the old per-pass filter that ran a blur
+  // behind every text pass and tanked the frame rate. The fade alpha is
+  // baked into the composed ink, and the shadow follows its alpha.
+  if (doneLayer && stripDst) {
     ctx.save()
-    ctx.filter = 'none'
-    ctx.shadowColor = title.glowColor
-    ctx.shadowBlur = (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale
-    ctx.drawImage(composeSrc, 0, 0, bw, bh, bx0, by0, bw, bh)
-    ctx.drawImage(composeSrc, 0, 0, bw, bh, bx0, by0, bw, bh)
+    if (blurActive) ctx.filter = `blur(${blurPx.toFixed(2)}px)`
+    if (postGlow) {
+      ctx.shadowColor = title.glowColor
+      ctx.shadowBlur = (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale
+      ctx.drawImage(doneLayer, 0, 0, bw, bh, bx0, by0, bw, bh)
+      ctx.drawImage(doneLayer, 0, 0, bw, bh, bx0, by0, bw, bh)
+    } else {
+      ctx.drawImage(doneLayer, 0, 0, bw, bh, bx0, by0, bw, bh)
+    }
+    ctx.restore()
+  } else if (blurActive && !useStrips) {
+    // Flat + blur (no strips this frame): the crisp lockup sits in the
+    // scratch layer — one filtered blit lands it, blurred, on the canvas.
+    ctx.save()
+    ctx.filter = `blur(${blurPx.toFixed(2)}px)`
+    ctx.drawImage(swingLayer, 0, 0, bw, bh, bx0, by0, bw, bh)
     ctx.restore()
   }
 }

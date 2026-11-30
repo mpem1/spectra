@@ -522,7 +522,9 @@ export interface TitleConfig {
   beatReactive: boolean
   /** Kick blur — smears the card with the SAME drive as the pulse (the beat
    *  mix when React to beat is on, overall loudness otherwise): 0 = off,
-   *  1 = up to ~24px @720p of blur on the loudest hit, relaxing between */
+   *  1 = up to ~24px @720p of blur on the loudest hit, relaxing between.
+   *  The card renders crisp and is blurred in ONE filtered draw at the end
+   *  of the frame (a filter on every text pass dropped the frame rate) */
   blur: number
   /** Kick stretch — a horizontal-only distortion on the SAME drive as the
    *  pulse/blur (the beat mix when React to beat is on, overall loudness
@@ -545,8 +547,9 @@ export interface TitleConfig {
    *  to beat swaps the loudness drive for the beat mix. 0 = off, 1 = the
    *  near side swells to ~1.7× on a full-hit kick. The glow halo is
    *  applied AFTER the strip-compose (a shadow on the composed silhouette)
-   *  so it never bands at strip seams. Seeks restart the
-   *  alternation; exports replay the detector frame-exactly. */
+   *  so it never bands at strip seams, and the strips tile exactly edge to
+   *  edge through the perspective mapping (no seam ghosting). Seeks restart
+   *  the alternation; exports replay the detector frame-exactly. */
   perspective: number
   /** Swivel — the block swings rotationally around its own center axis */
   swivel: boolean
