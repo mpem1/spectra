@@ -1015,7 +1015,8 @@ export function LyricsTab() {
           A big intro title — fades in at its start time, holds for the set duration (or the
           whole video with Full video duration), then fades out. The optional Subtitle sits
           under it in its own smaller size — Spacing sets the distance between them, and
-          Align lines everything up on one edge. Pulse swells the size with the music;
+          Align lines everything up on one edge. Uppercase caps the title and Subtitle
+          uppercase caps the subtitle, independently. Pulse swells the size with the music;
           Swivel swings it around its center axis.
         </p>
 
@@ -1182,6 +1183,18 @@ export function LyricsTab() {
             onCheckedChange={(uppercase) => patchTitle({ uppercase })}
           />
         </div>
+        {/* The subtitle's caps ride their own switch — mounted only when the
+            subtitle exists, like Subtitle size / Spacing. */}
+        {title.subtitle.trim().length > 0 ? (
+          <div className="flex h-7 items-center justify-between">
+            <MicroLabel>Subtitle uppercase</MicroLabel>
+            <Switch
+              aria-label="Uppercase subtitle"
+              checked={title.subtitleUppercase}
+              onCheckedChange={(subtitleUppercase) => patchTitle({ subtitleUppercase })}
+            />
+          </div>
+        ) : null}
 
         {/* Align — which shared edge every line hangs from (Position X pins it) */}
         <div className="space-y-1.5">

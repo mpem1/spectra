@@ -13,9 +13,12 @@
  * on the painted ink (optical margin alignment: side bearings scale with
  * size and drift between fonts, so the anchor compensates per line and the
  * glyph edges land on one exact column); Position X pins the block's chosen
- * edge. Both blocks share the styling —
- * fill sweep, outline, glow — and auto-shrink so the widest line fits 92% of
- * the canvas. Multi-line via \n in either block.
+ * edge. Case is per block too: `uppercase` caps the title lines,
+ * `subtitleUppercase` caps the subtitle lines — independently, so a caps
+ * subtitle keeps its caps when the title's switch goes off and the classic
+ * caps-title / mixed-case artist line is dialable. Both blocks share the
+ * styling — fill sweep, outline, glow — and auto-shrink so the widest line
+ * fits 92% of the canvas. Multi-line via \n in either block.
  *
  * Fill mirrors the lyrics design language: flat color, a sweep of the
  * visualizer palette, the title's own gradient (angle-aware, honors stop
@@ -50,7 +53,10 @@ export function drawTitle(
   const raw = upper ? title.text.toUpperCase() : title.text
   const lines = raw.split('\n').filter((l) => l.trim().length > 0)
   if (lines.length === 0) return
-  const subRaw = upper ? title.subtitle.toUpperCase() : title.subtitle
+  // The subtitle's caps ride their own switch — independent of the title's,
+  // so a capital subtitle STAYS capital when the title's switch goes off,
+  // and a caps title can sit over a mixed-case artist line.
+  const subRaw = title.subtitleUppercase ? title.subtitle.toUpperCase() : title.subtitle
   const subLines = subRaw.split('\n').filter((l) => l.trim().length > 0)
 
   const { ctx, width, height } = rc

@@ -501,6 +501,12 @@ export interface TitleConfig {
   /** 300..800 */
   weight: number
   uppercase: boolean
+  /** Subtitle caps — independent of the title's Uppercase switch, so a caps
+   *  subtitle STAYS capital when the title's switch goes off and the classic
+   *  caps-title / mixed-case artist line is dialable. Saves from before the
+   *  split hydrate it from the old coupled flag (see setConfig) and render
+   *  exactly as they did. */
+  subtitleUppercase: boolean
   /** Horizontal position 0..100 (of width) — pins the edge chosen by align:
    *  50 = centered on screen for align 'center', the pinned left/right edge
    *  otherwise */
@@ -2791,6 +2797,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     size: 64,
     weight: 800,
     uppercase: true,
+    subtitleUppercase: true,
     positionX: 50,
     positionY: 38,
     pulse: 0,

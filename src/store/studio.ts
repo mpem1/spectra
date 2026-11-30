@@ -628,7 +628,21 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
             : {}),
         },
         lyrics: { ...DEFAULT_STUDIO_CONFIG.lyrics, ...config.lyrics },
-        title: { ...DEFAULT_STUDIO_CONFIG.title, ...config.title },
+        title: {
+          ...DEFAULT_STUDIO_CONFIG.title,
+          ...config.title,
+          // Saves from before the subtitle got its own case switch rendered
+          // the subtitle's caps off the title's Uppercase flag — backfill the
+          // new per-block flag from that old coupled one (not the factory
+          // default) so existing lockups render exactly as they did.
+          ...(config.title && !('subtitleUppercase' in config.title)
+            ? {
+                subtitleUppercase:
+                  (config.title as { uppercase?: boolean }).uppercase ??
+                  DEFAULT_STUDIO_CONFIG.title.uppercase,
+              }
+            : {}),
+        },
         disc: { ...DEFAULT_STUDIO_CONFIG.disc, ...config.disc },
         watermark: { ...DEFAULT_STUDIO_CONFIG.watermark, ...config.watermark },
         pulseImage: { ...DEFAULT_STUDIO_CONFIG.pulseImage, ...config.pulseImage },
