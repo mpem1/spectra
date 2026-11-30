@@ -1206,8 +1206,9 @@ export function LyricsTab() {
           </div>
           {title.align !== 'center' ? (
             <p className="text-[11px] leading-snug text-zinc-600">
-              Every line hangs on the same {title.align} edge — Position X moves that edge
-              across the canvas.
+              Every line&apos;s painted edge hangs exactly on the same {title.align} edge — bearings
+              are compensated per line, so sizes and fonts stay flush — and Position X moves
+              that edge across the canvas.
             </p>
           ) : null}
         </div>

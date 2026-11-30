@@ -478,7 +478,10 @@ export interface TitleConfig {
    *  collides */
   spacing: number
   /** Line alignment within the card — center (the classic lockup), or every
-   *  line flush on one shared left/right edge */
+   *  line flush on one shared left/right edge. Left/right align on the
+   *  painted ink (optical margin alignment) — side bearings scale with the
+   *  size and drift between fonts, so each line's anchor is compensated to
+   *  put the glyph edges on one exact column. */
   align: 'center' | 'left' | 'right'
   /** Subtitle color when fill = solid (the gradient fill sweeps it too) */
   subtitleColor: string

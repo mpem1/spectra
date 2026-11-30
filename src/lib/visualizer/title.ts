@@ -9,8 +9,11 @@
  * An optional `subtitle` block sits under the title in its own smaller size
  * (the classic "big song title / small artist line" lockup), separated by a
  * dialable `spacing` gap (px @720p, breathing with the pulse). `align` lines
- * every line up on one shared edge — centered (classic), or flush left/right;
- * Position X pins the block's chosen edge. Both blocks share the styling —
+ * every line up on one shared edge — centered (classic), or flush left/right
+ * on the painted ink (optical margin alignment: side bearings scale with
+ * size and drift between fonts, so the anchor compensates per line and the
+ * glyph edges land on one exact column); Position X pins the block's chosen
+ * edge. Both blocks share the styling —
  * fill sweep, outline, glow — and auto-shrink so the widest line fits 92% of
  * the canvas. Multi-line via \n in either block.
  *
@@ -118,13 +121,48 @@ export function drawTitle(
     ctx.textBaseline = 'middle'
 
     const font = fontFor(sizePx)
-    // The text-box's horizontal center for the current alignment — fillText
-    // anchors at x by the align mode, but the glow layer and the gradients
-    // want the box's true center (left-aligned text spans [x, x+tw], so its
-    // center is x + tw/2, and mirrored for right).
-    const tw = Math.max(ctx.measureText(text).width, 1)
+    // Optical alignment: canvas anchors text on the ADVANCE box, but the
+    // painted ink hides inside it behind side bearings that scale with the
+    // font size — so at mixed sizes (big title, small subtitle) or fonts
+    // with loose bearings (Georgia vs system-ui) the blocks' painted edges
+    // land a few px apart even though their boxes share the anchor, and the
+    // lockup reads slightly off. Measure the real ink box and shift each
+    // line so its painted edge hangs exactly on the pinned edge — classic
+    // optical margin alignment. Center keeps the advance center: uniform
+    // margins read better than per-line optical centering there.
+    // (Metrics are relative to the alignment point ctx.textAlign chooses,
+    // so they're read after it is set — inkLeft = anchor − ABBLeft and
+    // inkRight = anchor + ABBRight hold in every mode.)
+    const m = ctx.measureText(text)
+    const tw = Math.max(m.width, 1)
+    const abl = m.actualBoundingBoxLeft
+    const abr = m.actualBoundingBoxRight
+    const hasInk =
+      typeof abl === 'number' && Number.isFinite(abl) &&
+      typeof abr === 'number' && Number.isFinite(abr) && abl + abr > 2
+    const inkW = hasInk ? Math.max(abl + abr, 1) : tw
+    // fillText's anchor, shifted so the INK lands on the pinned edge: left
+    // mode backs it out by the left bearing, right mode pushes it in by the
+    // right one (both reduce to the anchor itself for center, or when a
+    // browser reports no usable ink metrics — the old advance-box behavior).
+    const anchor =
+      hasInk && title.align === 'left'
+        ? x + abl
+        : hasInk && title.align === 'right'
+          ? x - abr
+          : x
+    // The fill box's horizontal center for the current alignment — the glow
+    // layer and the gradients want the box's true center. Left/right hang on
+    // the ink box (the sweep then starts on the first glyph's paint and ends
+    // on the last's, instead of bleeding into the bearings); center keeps
+    // the advance box exactly as before.
+    const sweepW = hasInk && title.align !== 'center' ? inkW : tw
     const boxCx =
-      title.align === 'left' ? x + tw / 2 : title.align === 'right' ? x - tw / 2 : x
+      title.align === 'left'
+        ? x + sweepW / 2
+        : title.align === 'right'
+          ? x - sweepW / 2
+          : x
 
     // Hollow fill: no body is drawn, so the glow has to be a pure outward
     // halo baked from the full dilated glyph (see hollow-glow) — the old
@@ -152,8 +190,8 @@ export function drawTitle(
         ctx.shadowColor = title.glowColor
         ctx.shadowBlur = (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale
         ctx.fillStyle = title.glowColor
-        ctx.fillText(text, x, py)
-        ctx.fillText(text, x, py)
+        ctx.fillText(text, anchor, py)
+        ctx.fillText(text, anchor, py)
         ctx.restore()
       }
     }
@@ -164,7 +202,7 @@ export function drawTitle(
       ctx.strokeStyle = title.outlineColor
       ctx.lineJoin = 'round'
       ctx.miterLimit = 2
-      ctx.strokeText(text, x, py)
+      ctx.strokeText(text, anchor, py)
     }
 
     // Fill: palette sweep, flat color — or nothing at all when the fill is
@@ -181,7 +219,7 @@ export function drawTitle(
           ctx,
           boxCx,
           py,
-          Math.max(tw, th) / 2,
+          Math.max(sweepW, th) / 2,
           fillPalette.stops,
           frame.styleTime,
           fillPalette.cycleColors,
@@ -190,12 +228,12 @@ export function drawTitle(
       } else {
         // Gradient line across the text's box, rotated by the palette angle —
         // same semantics as the lyrics sweep.
-        const ln = gradientLine(fillPalette.angle, tw, th)
+        const ln = gradientLine(fillPalette.angle, sweepW, th)
         ctx.fillStyle = buildGradient(
           ctx,
-          boxCx + ln.x0 - tw / 2,
+          boxCx + ln.x0 - sweepW / 2,
           py + ln.y0 - th / 2,
-          boxCx + ln.x1 - tw / 2,
+          boxCx + ln.x1 - sweepW / 2,
           py + ln.y1 - th / 2,
           fillPalette.stops,
           frame.styleTime,
@@ -211,7 +249,7 @@ export function drawTitle(
       ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'
       ctx.shadowBlur = 12 * S
     }
-    ctx.fillText(text, x, py)
+    ctx.fillText(text, anchor, py)
     ctx.restore()
   }
 
