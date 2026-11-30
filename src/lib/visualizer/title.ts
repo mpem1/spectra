@@ -20,9 +20,10 @@
  * letter showing only its outline stroke and/or glow halo. The card is
  * positioned freely via positionX/positionY (0..100, 50/50 = dead center).
  *
- * Motion: `pulse` swells the px size with the track's loudness (energy-driven,
- * deterministic in exports), and `swivel` swings the whole block rotationally
- * around its own center axis on the decorative clock.
+ * Motion: `pulse` swells the px size with the track — overall loudness by
+ * default, or the pulse image's bass+energy beat mix with `beatReactive`
+ * (deterministic in exports either way) — and `swivel` swings the whole block
+ * rotationally around its own center axis on the decorative clock.
  *
  * Deterministic — a pure function of (rc, frame, title, palette).
  */
@@ -74,10 +75,16 @@ export function drawTitle(
   const cx = (title.positionX / 100) * width
   const cy = (title.positionY / 100) * height
 
-  // Audio-reactive size ("pulse"): the text swells with the track's loudness.
-  // Real music RMS lands ~0.1–0.4, so it's stretched to full scale by 0.5 to
-  // make the slider feel alive. Deterministic — identical in exports.
-  const level = clamp01(frame.energy * 2)
+  // Audio-reactive size ("pulse"): the text swells with the track. The
+  // default drive is overall loudness — real music RMS lands ~0.1–0.4, so
+  // it's stretched to full scale by 0.5 to make the slider feel alive. React
+  // to beat swaps in the pulse image's mix (0.6·bass + 0.4·energy): bass
+  // gives the punch on every kick, energy the sustain between hits, so the
+  // card dances like the logo layer instead of only breathing with loudness.
+  // Deterministic — identical in exports.
+  const level = title.beatReactive
+    ? Math.min(1, 0.6 * frame.bass + 0.4 * frame.energy)
+    : clamp01(frame.energy * 2)
   const pulseScale = 1 + clamp01(title.pulse) * level
 
   // Auto-shrink each block until its widest line fits 92% of the canvas (fit

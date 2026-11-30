@@ -1150,10 +1150,21 @@ export function LyricsTab() {
           format={(v) => (v <= 0 ? 'Off' : `+${Math.round(v * 100)}%`)}
         />
         {title.pulse > 0 ? (
-          <p className="text-[11px] leading-snug text-zinc-600">
-            Size breathes with the loudness — quiet passages stay near the set size, loud
-            hits swell it up to the shown percentage.
-          </p>
+          <>
+            <div className="flex h-5 items-center justify-between">
+              <MicroLabel>React to beat</MicroLabel>
+              <Switch
+                aria-label="React to beat"
+                checked={title.beatReactive}
+                onCheckedChange={(beatReactive) => patchTitle({ beatReactive })}
+              />
+            </div>
+            <p className="text-[11px] leading-snug text-zinc-600">
+              {title.beatReactive
+                ? 'Punches on every kick — the same bass+energy drive as the pulse image — and keeps swelling with the loudness between hits.'
+                : 'Size breathes with the loudness — quiet passages stay near the set size, loud hits swell it up to the shown percentage.'}
+            </p>
+          </>
         ) : null}
         <SliderRow
           label="Weight"

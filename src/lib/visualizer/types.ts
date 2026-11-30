@@ -506,6 +506,11 @@ export interface TitleConfig {
   positionY: number
   /** Audio-reactive size: 0 = fixed px · 1 = up to +100% bigger on the loudest sound */
   pulse: number
+  /** React to beat — swaps the pulse drive for the pulse image's bass+energy
+   *  mix, so the card punches on every kick (bass gives the punch, energy the
+   *  sustain) instead of only swelling with overall loudness; off = the
+   *  classic loudness-only breathing, byte-identical to the old render */
+  beatReactive: boolean
   /** Swivel — the block swings rotationally around its own center axis */
   swivel: boolean
   /** Swing amplitude in degrees (0..180) */
@@ -2786,6 +2791,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     positionX: 50,
     positionY: 38,
     pulse: 0,
+    beatReactive: false,
     swivel: false,
     swivelRange: 12,
     swivelSpeed: 0.4,
