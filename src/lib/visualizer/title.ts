@@ -32,9 +32,14 @@
  * with that SAME drive (so React to beat kicks it into a distorted blur on
  * every hit and it relaxes between), `stretchX` smears it WIDE on that same
  * drive (horizontal-only, around the swivel's pivot — with the blur dialed
- * up it reads as the blur itself dragged sideways), and `swivel` swings the
- * whole block rotationally around its own center axis on the decorative
- * clock.
+ * up it reads as the blur itself dragged sideways), and `perspective`
+ * stamps the lockup tilted in fake 3D on every DETECTED kick — the side
+ * toward the viewer swells, the far side shrinks — ALTERNATING sides kick
+ * to kick (left big, right big, back and forth) via the shared flipGate
+ * detector; canvas 2D has no projective transform, so the swing resamples
+ * an offscreen render of the finished card in vertical strips, each strip
+ * scaled by the perspective factor at its own x. `swivel` swings the whole
+ * block rotationally around its own center axis on the decorative clock.
  *
  * Deterministic — a pure function of (rc, frame, title, palette).
  */
@@ -42,10 +47,25 @@ import type { AudioFrame, GradientConfig, RenderContext, TitleConfig } from './t
 import { fontStack } from './custom-fonts'
 import { buildGradient, buildRadialGradient, gradientLine } from './gradients'
 import { drawHollowGlow } from './hollow-glow'
+import { flipGateKick } from './halftone-filter'
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v
 }
+
+// Scratch layer for the perspective swing: the finished card is rendered
+// offscreen once per frame, then blitted back in vertical strips with a
+// per-strip perspective scale (canvas 2D has no projective transform, so
+// slices fake it). One module-level canvas that only ever grows — the same
+// scratch-canvas rule as hollow-glow and the pulse image stages; everything
+// on it is redrawn per call, so the output stays a pure function of the
+// inputs and exports render identical swings.
+let swingLayer: HTMLCanvasElement | null = null
+let swingCtx: CanvasRenderingContext2D | null = null
+
+// Perspective strength at |tilt| = 1: the near edge scales by 1/(1−k) ≈
+// 1.72×, the far edge by 1/(1+k) ≈ 0.70× — a strong, readable 3D throw.
+const TILT_K = 0.42
 
 export function drawTitle(
   rc: RenderContext,
@@ -120,35 +140,81 @@ export function drawTitle(
   // frame data, so they stretch on the exact same frames as the preview.
   const stretch = clamp01(title.stretchX) * level
 
+  // Kick perspective: a fake-3D swing driven by the DETECTED kick train —
+  // the shared flipGate onset detector on the clean sub-band channel (its
+  // own key, so the dials stay independent of every other consumer). On
+  // each detected kick the card stamps tilted in perspective with ONE side
+  // toward the viewer (bigger) and the other pushed back (smaller), and the
+  // side ALTERNATES kick to kick: the detector's running kick count flips
+  // the sign every fire, so kick N throws the left side big, kick N+1 the
+  // right, back and forth. Depth rides the SAME drive as the
+  // pulse/blur/stretch (level) and the detector's own envelope shapes the
+  // stamp (instant on the hit, holds ~0.2 s, releases), so the card rests
+  // flat between kicks. Seeks/loop restarts drop the stale count (the
+  // alternation restarts) and exports replay the detector frame-exactly —
+  // the same contract as the zoom motion's per-kick focus hops. Off (0)
+  // never calls the detector and renders byte-identical.
+  const swing = clamp01(title.perspective)
+  let tilt = 0
+  if (swing > 0) {
+    const gate = flipGateKick(
+      ctx,
+      frame.sub ?? frame.bass,
+      frame.time,
+      0.15,
+      0.2,
+      'title-perspective',
+    )
+    const side = gate.kicks % 2 === 0 ? 1 : -1
+    tilt = swing * level * gate.env * side
+  }
+  const useSwing = Math.abs(tilt) * TILT_K >= 0.01
+
   // Auto-shrink each block until its widest line fits 92% of the canvas (fit
   // is computed at the base size so layout stays stable — the pulse then
   // swells from there). Title and subtitle shrink independently.
   const fontFor = (size: number) => `${title.weight} ${size}px ${fontStack(title.font)}`
   const maxW = width * 0.92
-  ctx.save()
-  let px = title.size * S
-  ctx.font = fontFor(px)
-  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), 1)
-  if (widest > maxW && widest > 0) {
-    px = Math.max(10, px * (maxW / widest))
-  }
-  px *= pulseScale
-  let subPx = title.subtitleSize * S
-  if (subLines.length > 0) {
-    ctx.font = fontFor(subPx)
-    const subWidest = Math.max(...subLines.map((l) => ctx.measureText(l).width), 1)
-    if (subWidest > maxW && subWidest > 0) {
-      subPx = Math.max(8, subPx * (maxW / subWidest))
-    }
-    subPx *= pulseScale
-  }
-
-  const paint = (text: string, x: number, py: number, sizePx: number, solidColor: string) => {
+  const shrink = () => {
     ctx.save()
-    ctx.font = fontFor(sizePx)
-    ctx.globalAlpha = alpha
-    ctx.textAlign = title.align
-    ctx.textBaseline = 'middle'
+    let px = title.size * S
+    ctx.font = fontFor(px)
+    const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), 1)
+    if (widest > maxW && widest > 0) {
+      px = Math.max(10, px * (maxW / widest))
+    }
+    px *= pulseScale
+    let subPx = title.subtitleSize * S
+    if (subLines.length > 0) {
+      ctx.font = fontFor(subPx)
+      const subWidest = Math.max(...subLines.map((l) => ctx.measureText(l).width), 1)
+      if (subWidest > maxW && subWidest > 0) {
+        subPx = Math.max(8, subPx * (maxW / subWidest))
+      }
+      subPx *= pulseScale
+    }
+    ctx.restore()
+    return { px, subPx }
+  }
+  const { px, subPx } = shrink()
+
+  // The paint pass targets whichever ctx the caller hands it — the main
+  // canvas directly, or the perspective swing's offscreen layer (which the
+  // caller pre-translates by the layer's origin, so every coordinate here
+  // stays in canvas space).
+  const paint = (
+    g: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    py: number,
+    sizePx: number,
+    solidColor: string,
+  ) => {
+    g.save()
+    g.font = fontFor(sizePx)
+    g.globalAlpha = alpha
+    g.textAlign = title.align
+    g.textBaseline = 'middle'
 
     const font = fontFor(sizePx)
     // Optical alignment: canvas anchors text on the ADVANCE box, but the
@@ -163,7 +229,7 @@ export function drawTitle(
     // (Metrics are relative to the alignment point ctx.textAlign chooses,
     // so they're read after it is set — inkLeft = anchor − ABBLeft and
     // inkRight = anchor + ABBRight hold in every mode.)
-    const m = ctx.measureText(text)
+    const m = g.measureText(text)
     const tw = Math.max(m.width, 1)
     const abl = m.actualBoundingBoxLeft
     const abr = m.actualBoundingBoxRight
@@ -205,7 +271,7 @@ export function drawTitle(
     if (title.glow) {
       if (hollow) {
         drawHollowGlow(
-          ctx,
+          g,
           boxCx,
           py,
           text,
@@ -216,23 +282,23 @@ export function drawTitle(
           strokePx,
         )
       } else {
-        ctx.save()
-        ctx.shadowColor = title.glowColor
-        ctx.shadowBlur = (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale
-        ctx.fillStyle = title.glowColor
-        ctx.fillText(text, anchor, py)
-        ctx.fillText(text, anchor, py)
-        ctx.restore()
+        g.save()
+        g.shadowColor = title.glowColor
+        g.shadowBlur = (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale
+        g.fillStyle = title.glowColor
+        g.fillText(text, anchor, py)
+        g.fillText(text, anchor, py)
+        g.restore()
       }
     }
 
     // Outline stroke behind the fill (scales with the pulse).
     if (strokePx > 0) {
-      ctx.lineWidth = strokePx
-      ctx.strokeStyle = title.outlineColor
-      ctx.lineJoin = 'round'
-      ctx.miterLimit = 2
-      ctx.strokeText(text, anchor, py)
+      g.lineWidth = strokePx
+      g.strokeStyle = title.outlineColor
+      g.lineJoin = 'round'
+      g.miterLimit = 2
+      g.strokeText(text, anchor, py)
     }
 
     // Fill: palette sweep, flat color — or nothing at all when the fill is
@@ -245,8 +311,8 @@ export function drawTitle(
       const th = sizePx
       if (fillPalette.shape === 'radial') {
         // Palette radiates from the line's center out to its edges.
-        ctx.fillStyle = buildRadialGradient(
-          ctx,
+        g.fillStyle = buildRadialGradient(
+          g,
           boxCx,
           py,
           Math.max(sweepW, th) / 2,
@@ -259,8 +325,8 @@ export function drawTitle(
         // Gradient line across the text's box, rotated by the palette angle —
         // same semantics as the lyrics sweep.
         const ln = gradientLine(fillPalette.angle, sweepW, th)
-        ctx.fillStyle = buildGradient(
-          ctx,
+        g.fillStyle = buildGradient(
+          g,
           boxCx + ln.x0 - sweepW / 2,
           py + ln.y0 - th / 2,
           boxCx + ln.x1 - sweepW / 2,
@@ -272,15 +338,15 @@ export function drawTitle(
         )
       }
     } else {
-      ctx.fillStyle = solidColor
+      g.fillStyle = solidColor
     }
     if (!title.glow) {
       // Base readability shadow (skipped when the glow replaces it).
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'
-      ctx.shadowBlur = 12 * S
+      g.shadowColor = 'rgba(0, 0, 0, 0.6)'
+      g.shadowBlur = 12 * S
     }
-    ctx.fillText(text, anchor, py)
-    ctx.restore()
+    g.fillText(text, anchor, py)
+    g.restore()
   }
 
   // Stack the title lines and the optional subtitle block around the vertical
@@ -290,30 +356,6 @@ export function drawTitle(
   // With no subtitle the gap is zero and the layout is byte-identical to the
   // old single-block behavior. Horizontal placement rides ctx.textAlign —
   // every line shares one edge (center / left / right) pinned at cx.
-  // Swivel: the block swings rotationally around its own center axis. Runs on
-  // the decorative clock so it keeps moving while paused; exports lock it to
-  // song time (see AudioFrame.styleTime) so video stays deterministic.
-  if (title.swivel && title.swivelRange > 0.05) {
-    const swing = (title.swivelRange * Math.PI) / 180
-    const ang = swing * Math.sin(2 * Math.PI * Math.max(0.01, title.swivelSpeed) * frame.styleTime)
-    ctx.translate(cx, cy)
-    ctx.rotate(ang)
-    ctx.translate(-cx, -cy)
-  }
-  // The blur filter applies to every pass below (glow, outline, fill — all
-  // lines of both blocks); sub-quarter-pixel amounts skip the filter pass
-  // entirely. The outer restore clears it.
-  if (blurPx >= 0.25) ctx.filter = `blur(${blurPx.toFixed(2)}px)`
-  // The horizontal distortion widens around the card's own center axis —
-  // the same pivot the swivel swings on, and after the swivel so the smear
-  // rides the text's own axis. Every pass below (glow, outline, fill, the
-  // hollow-glow composite) stretches with it; sub-half-percent amounts skip
-  // the transform entirely. The outer restore clears it.
-  if (stretch >= 0.005) {
-    ctx.translate(cx, cy)
-    ctx.scale(1 + stretch, 1)
-    ctx.translate(-cx, -cy)
-  }
   const lineH = px * 1.25
   const subLineH = subPx * 1.25
   const blockH = (lines.length - 1) * lineH
@@ -321,12 +363,152 @@ export function drawTitle(
   const gap = subLines.length > 0 ? Math.max(0, title.spacing) * S * pulseScale : 0
   const totalH = blockH + gap + subBlockH
   const top = cy - totalH / 2
-  for (let i = 0; i < lines.length; i++) {
-    paint(lines[i], cx, top + i * lineH, px, title.color)
-  }
   const subTop = top + blockH + gap
-  for (let j = 0; j < subLines.length; j++) {
-    paint(subLines[j], cx, subTop + j * subLineH, subPx, title.subtitleColor)
+
+  // One lockup pass — swivel, kick blur and kick stroke ride the target ctx
+  // exactly as they always have; the caller picks the destination (the main
+  // canvas, or the perspective swing's offscreen layer).
+  // Swivel: the block swings rotationally around its own center axis. Runs on
+  // the decorative clock so it keeps moving while paused; exports lock it to
+  // song time (see AudioFrame.styleTime) so video stays deterministic.
+  const renderLockup = (g: CanvasRenderingContext2D) => {
+    g.save()
+    if (title.swivel && title.swivelRange > 0.05) {
+      const swingAng = (title.swivelRange * Math.PI) / 180
+      const ang =
+        swingAng * Math.sin(2 * Math.PI * Math.max(0.01, title.swivelSpeed) * frame.styleTime)
+      g.translate(cx, cy)
+      g.rotate(ang)
+      g.translate(-cx, -cy)
+    }
+    // The blur filter applies to every pass below (glow, outline, fill — all
+    // lines of both blocks); sub-quarter-pixel amounts skip the filter pass
+    // entirely. The save/restore clears it.
+    if (blurPx >= 0.25) g.filter = `blur(${blurPx.toFixed(2)}px)`
+    // The horizontal distortion widens around the card's own center axis —
+    // the same pivot the swivel swings on, and after the swivel so the smear
+    // rides the text's own axis. Every pass below (glow, outline, fill, the
+    // hollow-glow composite) stretches with it; sub-half-percent amounts skip
+    // the transform entirely.
+    if (stretch >= 0.005) {
+      g.translate(cx, cy)
+      g.scale(1 + stretch, 1)
+      g.translate(-cx, -cy)
+    }
+    for (let i = 0; i < lines.length; i++) {
+      paint(g, lines[i], cx, top + i * lineH, px, title.color)
+    }
+    for (let j = 0; j < subLines.length; j++) {
+      paint(g, subLines[j], cx, subTop + j * subLineH, subPx, title.subtitleColor)
+    }
+    g.restore()
+  }
+
+  // Flat path — no swing this frame: draw straight to the canvas, byte for
+  // byte the render the card has always made.
+  if (!useSwing) {
+    ctx.save()
+    renderLockup(ctx)
+    ctx.restore()
+    return
+  }
+
+  // Perspective path. The finished card is rendered to a scratch layer once,
+  // then blitted back in vertical strips, each strip scaled by the
+  // perspective factor at its own x: s(u) = 1 / (1 + u·tilt·k) with u ∈
+  // [−1, 1] across the card — the near edge swells past 1, the far edge
+  // shrinks toward it, and BOTH axes scale together around the card's own
+  // center, exactly like a plane pivoting on a vertical axis in depth.
+  // First the slice window: the painted extent of the finished card plus
+  // spill for the glow halo / base shadow / outline / the blur filter's
+  // reach, grown by the stretch transform and the perspective's near-side
+  // swell, then clamped to the canvas (content outside it is clipped either
+  // way — the flat render clips identically).
+  ctx.save()
+  ctx.font = fontFor(px)
+  const titleAdv = Math.max(...lines.map((l) => ctx.measureText(l).width), 1)
+  let subAdv = 1
+  if (subLines.length > 0) {
+    ctx.font = fontFor(subPx)
+    subAdv = Math.max(...subLines.map((l) => ctx.measureText(l).width), 1)
   }
   ctx.restore()
+  const maxAdv = Math.max(titleAdv, subAdv)
+  const glowPx = title.glow ? (6 + 34 * clamp01(title.glowStrength)) * S * pulseScale : 0
+  const spill =
+    glowPx * 1.6 +
+    (title.glow ? 0 : 12 * S) +
+    (title.outline && title.outlineWidth > 0 ? title.outlineWidth * S * pulseScale * 0.5 : 0) +
+    blurPx * 3 +
+    8 * S
+  const advL =
+    title.align === 'left' ? cx : title.align === 'right' ? cx - maxAdv : cx - maxAdv / 2
+  const advR =
+    title.align === 'left' ? cx + maxAdv : title.align === 'right' ? cx : cx + maxAdv / 2
+  const xL1 = cx + (advL - cx) * (1 + stretch) - spill
+  const xR1 = cx + (advR - cx) * (1 + stretch) + spill
+  const pvx = (xL1 + xR1) / 2
+  const halfW = Math.max((xR1 - xL1) / 2, 1)
+  const sNear = 1 / (1 - Math.abs(tilt) * TILT_K)
+  const lastCenter =
+    subLines.length > 0 ? subTop + (subLines.length - 1) * subLineH : top + blockH
+  const yT1 = top - px * 1.35 - spill
+  const yB1 = lastCenter + (subLines.length > 0 ? subPx : px) * 1.35 + spill
+  const yT2 = cy + (yT1 - cy) * sNear
+  const yB2 = cy + (yB1 - cy) * sNear
+  const bx0 = Math.max(0, Math.floor(pvx - halfW * sNear))
+  const by0 = Math.max(0, Math.floor(yT2))
+  const bx1 = Math.min(width, Math.ceil(pvx + halfW * sNear))
+  const by1 = Math.min(height, Math.ceil(yB2))
+  const bw = bx1 - bx0
+  const bh = by1 - by0
+  if (bw < 4 || bh < 4) return // the card sits entirely off-canvas
+
+  if (!swingLayer) {
+    swingLayer = document.createElement('canvas')
+    swingCtx = swingLayer.getContext('2d')
+  }
+  const bctx = swingCtx
+  if (!bctx || !swingLayer) {
+    // No layer available — degrade to the flat render rather than skip the card.
+    ctx.save()
+    renderLockup(ctx)
+    ctx.restore()
+    return
+  }
+  if (swingLayer.width < bw || swingLayer.height < bh) {
+    swingLayer.width = bw // realloc clears — every frame redraws from scratch anyway
+    swingLayer.height = bh
+  }
+  bctx.setTransform(1, 0, 0, 1, 0, 0)
+  bctx.globalAlpha = 1
+  bctx.globalCompositeOperation = 'source-over'
+  bctx.shadowColor = 'transparent'
+  bctx.shadowBlur = 0
+  bctx.filter = 'none'
+  bctx.clearRect(0, 0, swingLayer.width, swingLayer.height)
+  bctx.save()
+  bctx.translate(-bx0, -by0)
+  renderLockup(bctx)
+  bctx.restore()
+
+  // Slice-compose: 48 strips across the window, each drawn at the
+  // perspective scale of its own center (a ~0.75px destination overlap
+  // hides the seams the differing scales would otherwise open). The strip's
+  // vertical span scales around the card's center (cy) and its horizontal
+  // center converges toward the pivot on the far side — both the same s(u)
+  // a real perspective divide gives. The fade alpha is already baked into
+  // the layer, so transparent strips composite as no-ops.
+  const STRIPS = 48
+  const stripW = bw / STRIPS
+  for (let i = 0; i < STRIPS; i++) {
+    const sx = i * stripW
+    const uC = (bx0 + sx + stripW / 2 - pvx) / halfW
+    const s = 1 / (1 + uC * tilt * TILT_K)
+    const dw = stripW * s + 0.75
+    const dx = pvx + (bx0 + sx + stripW / 2 - pvx) * s - dw / 2
+    const dy = cy + (by0 - cy) * s
+    const dh = bh * s
+    ctx.drawImage(swingLayer, sx, 0, stripW, bh, dx, dy, dw, dh)
+  }
 }

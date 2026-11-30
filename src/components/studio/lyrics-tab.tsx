@@ -1017,8 +1017,9 @@ export function LyricsTab() {
           under it in its own smaller size — Spacing sets the distance between them, and
           Align lines everything up on one edge. Uppercase caps the title and Subtitle
           uppercase caps the subtitle, independently. Pulse swells the size with the music;
-          Blur smears it with the music; Stretch X smears it wide on the same drive; Swivel
-          swings it around its center axis.
+          Blur smears it with the music; Stretch X smears it wide on the same drive; 3D
+          perspective throws it side-to-side in fake 3D on kicks; Swivel swings it around
+          its center axis.
         </p>
 
         <Textarea
@@ -1199,6 +1200,23 @@ export function LyricsTab() {
             blur (with blur dialed up it reads as the blur being dragged sideways). React to
             beat punches it on kicks and relaxes between; without it, it breathes with the
             loudness.
+          </p>
+        ) : null}
+        <SliderRow
+          label="3D perspective"
+          value={title.perspective}
+          min={0}
+          max={1}
+          step={0.05}
+          onChange={(perspective) => patchTitle({ perspective })}
+          format={(v) => (v <= 0 ? 'Off' : `${Math.round(v * 100)}%`)}
+        />
+        {title.perspective > 0 ? (
+          <p className="text-[11px] leading-snug text-zinc-600">
+            A fake-3D swing — on every detected kick the card stamps tilted with one side
+            toward the viewer (bigger) and the other pushed back (smaller), ALTERNATING sides
+            kick to kick: left big, then right big, back and forth, resting flat between
+            hits. Depth rides the same drive as the pulse and blur.
           </p>
         ) : null}
         <SliderRow

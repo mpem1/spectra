@@ -531,6 +531,17 @@ export interface TitleConfig {
    *  the blur itself being dragged sideways. 0 = off, 1 = up to 2× the
    *  width on a full hit. */
   stretchX: number
+  /** Kick perspective — a fake-3D swing driven by the DETECTED kick train
+   *  (the shared flipGate onset detector on the clean sub-band channel, its
+   *  own key): on every detected kick the lockup stamps tilted in
+   *  perspective — one side toward the viewer (swells bigger), the other
+   *  pushed back (shrinks) — and the side ALTERNATES kick to kick (left
+   *  big, then right big, back and forth), resting flat between hits. The
+   *  depth rides the SAME drive as the pulse/blur/stretch (level), so React
+   *  to beat swaps the loudness drive for the beat mix. 0 = off, 1 = the
+   *  near side swells to ~1.7× on a full-hit kick. Seeks restart the
+   *  alternation; exports replay the detector frame-exactly. */
+  perspective: number
   /** Swivel — the block swings rotationally around its own center axis */
   swivel: boolean
   /** Swing amplitude in degrees (0..180) */
@@ -2815,6 +2826,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     beatReactive: false,
     blur: 0,
     stretchX: 0,
+    perspective: 0,
     swivel: false,
     swivelRange: 12,
     swivelSpeed: 0.4,
