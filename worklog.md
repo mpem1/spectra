@@ -2727,3 +2727,60 @@ Work Log:
   close; mobile strip renders chips + dup buttons with no horizontal
   overflow. Console clean, page errors none, dev log clean, lint 0 errors
   (27 pre-existing vendored-ffmpeg warnings).
+
+## 2026-XX-XX — Timeline expanded mode: you can see what you're working on
+### Ask
+"i need a visual in the expanded mode how do i know what im working on?" — after the
+drag/duplicate/trim landed, the expanded editor still gave no spatial picture of WHICH
+section a cue holds (chips only mark the START moment; the base-look zone was the only
+territory block), and nothing tied the bottom editor to a specific chip on the strip.
+### What changed (all in src/components/studio/timeline-tab.tsx)
+- SECTION SPANS: every cue now renders its hold territory as an amber block behind its
+  chip (top-6 -> bottom-2, left = cue.time*pxPerSec, width = next-cue-time minus start,
+  2px gutters, zIndex 1 under the chips, pointer-events-none so background scrubbing
+  still works everywhere). A 3px hard-stop gradient stripe across the block's top edge
+  repeats the cue's OWNED-section colors (SECTION_HEX: emerald/pink/cyan/amber matching
+  the legend dots) — sectionStripe() builds `linear-gradient(90deg, c1 0% 25%, c2 25%
+  50%, ...)` from TIMELINE_SECTION_ORDER.filter(sections). Expanded variant adds a
+  fine-time label "start -> end" (formatTimeFine) at the block's top-left that updates
+  LIVE while an edge handle drags (the store patch re-renders the span every move).
+- SELECTION FOCUS: the selected cue's span switches to bg-amber-500/[0.16] +
+  border-amber-400/80 + an inset amber glow shadow, while every OTHER span dims to
+  opacity-50 (expanded only — compact chips are small enough without losing the rest).
+  The selected chip gains an outer amber halo (shadow ring 2px 45%) on top of its
+  existing amber border/fill.
+- EDITING BADGE: a small amber "Editing" tag (PencilLine icon) pins above the selected
+  chip (absolute -top-5, expanded only) so the working chip is identifiable even when
+  zoomed far in.
+- NOW-EDITING PILL: the dialog toolbar gains an always-present readout on the right —
+  selected: pulsing dot + "Now editing: <name>" + live "start -> end" range (click =
+  jump the playhead to the cue's start); nothing selected: dim "Nothing selected — tap
+  a chip or a cue row" so the state itself is explicit. Legend adds an "editing span"
+  swatch; the dialog description now explains "Every cue owns the amber block behind
+  its chip; the glowing one is the section you are editing."
+- AUTO-SCROLL ON SELECT: picking a cue from the cue list (or any off-strip selection)
+  scrolls its chip into view when it is off-screen (px < scrollLeft+40 or >
+  scrollLeft+clientW-40 -> scrollLeft = px - clientW/2); on-screen selections never
+  move the scroll, so manual panning is not fought.
+- FIT-ZOOM ANCHOR FIX (found during verification): centerOnPlayhead at zoom<=1 now pins
+  scrollLeft to 0 instead of centering — at Fit the whole song is visible, and the old
+  clamp centered the playhead by maxing out the tiny scroll range, clipping the strip's
+  left edge ("Cue 1" lost its head, the 0:00.0 label lost "0:0").
+### Verified in the browser (1600x900 desktop + 390x844 mobile)
+Three cues captured at 0:00.0/0:20.3/0:40.7 (transport-slider seeks; toasts overlay the
+capture button area at this viewport so captures go through JS clicks — UI itself fine).
+Expanded dialog: 3 spans with correct "start -> end" labels; selected span glows +
+others dim + stripe = 4-color hard-stop gradient (computed style read back as
+rgb(52,211,153) 0-25% -> rgb(244,114,182) 25%+...); Editing badge above the selected
+chip; pill "Now editing: Cue 3 0:40.7 -> 1:00.0". Cue-list click on Cue 1: pill updates
+to "Cue 1 0:00.0 -> 0:20.3", glow moves to span 1, dimming flips to [false,true,true].
+Zoom 4x: content 1211 -> 4766px, re-anchors; selecting off-screen Cue 3 auto-scrolls to
+2630 (expected center 2640, within the off-screen gate). Left-edge trim drag -40px:
+Cue 3 40.7 -> 40.5 (0.5s snap, clamp fine), span label AND pill update live to
+"0:40.5 -> 1:00.0". Corner duplicate: chips/spans/list rows all go 3 -> 4, "Cue 3 copy"
+lands 0:45.5 with its own "0:45.5 -> 1:00.0" span. Fit-zoom clip: scrollLeft now 0,
+"Cue 1" fully legible (was "e 1"). Close dialog: compact strip mirrors 4 spans + 4
+chips (labels hidden in compact by design). Mobile 390x844: toolbar wraps, pill takes
+its own row, spans + stripes + Editing badge + playhead render in the 38vh strip, cue
+list below. Console clean, page errors none, dev log clean, lint 0 errors (27
+pre-existing vendored-ffmpeg warnings).

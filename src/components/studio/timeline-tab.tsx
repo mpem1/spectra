@@ -7,6 +7,7 @@ import {
   Crosshair,
   Maximize2,
   Pause,
+  PencilLine,
   Play,
   RefreshCw,
   Scan,
@@ -46,6 +47,23 @@ const SECTION_DOT: Record<TimelineSection, string> = {
   color: 'bg-pink-400',
   filters: 'bg-cyan-400',
   lyrics: 'bg-amber-400',
+}
+
+/** The same colors as raw hex — the span stripes are inline gradients. */
+const SECTION_HEX: Record<TimelineSection, string> = {
+  style: '#34d399',
+  color: '#f472b6',
+  filters: '#22d3ee',
+  lyrics: '#fbbf24',
+}
+
+/** Hard-stop gradient through a cue's owned section colors (span stripes). */
+function sectionStripe(owned: TimelineSection[]): string | undefined {
+  if (owned.length === 0) return undefined
+  const n = owned.length
+  return `linear-gradient(90deg, ${owned
+    .map((s, i) => `${SECTION_HEX[s]} ${((i / n) * 100).toFixed(1)}% ${(((i + 1) / n) * 100).toFixed(1)}%`)
+    .join(', ')})`
 }
 
 /** Ruler step that keeps tick labels ~76px apart at any zoom level. */
@@ -207,9 +225,16 @@ function TimelineStrip({
   const centerOnPlayhead = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
+    // At Fit zoom the whole song is on screen — centering would only clamp
+    // a few pixels of scroll and clip the start edge ("Cue 1" losing its
+    // head), so the origin is the only anchor that makes sense there.
+    if (!expanded || zoom <= 1) {
+      el.scrollLeft = 0
+      return
+    }
     const t = getPreviewControls()?.getTime() ?? 0
     el.scrollLeft = Math.max(0, t * pxPerSecRef.current - el.clientWidth / 2)
-  }, [])
+  }, [expanded, zoom])
 
   useEffect(() => {
     if (!expanded) return
@@ -221,6 +246,23 @@ function TimelineStrip({
     if (!expanded || seekSignal === 0) return
     centerOnPlayhead()
   }, [seekSignal, expanded, centerOnPlayhead])
+
+  // Selecting a cue from the cue list (or anywhere off-strip) scrolls its
+  // chip into view — only when it is actually off-screen, so manual
+  // scrolling is never fought.
+  const selectedIdRef = useRef(selectedId)
+  useEffect(() => {
+    if (!expanded || selectedId === selectedIdRef.current) return
+    selectedIdRef.current = selectedId
+    if (!selectedId) return
+    const el = scrollRef.current
+    const cue = cuesRef.current.find((c) => c.id === selectedId)
+    if (!el || !cue) return
+    const px = cue.time * pxPerSecRef.current
+    if (px < el.scrollLeft + 40 || px > el.scrollLeft + el.clientWidth - 40) {
+      el.scrollLeft = Math.max(0, px - el.clientWidth / 2)
+    }
+  }, [selectedId, expanded])
 
   // Vertical wheel scrolls the strip sideways (the NLE convention).
   useEffect(() => {
@@ -424,6 +466,48 @@ function TimelineStrip({
           </div>
         ) : null}
 
+        {/* Section spans — each cue's hold territory rendered as the amber
+            block behind its chip, the exact span the edge handles trim.
+            The selected one glows (and the rest dim, expanded only) so you
+            always know which section you are working on; the top stripe
+            repeats that cue's owned-section colors. */}
+        {cues.map((cue, i) => {
+          const nextTime = i + 1 < cues.length ? cues[i + 1].time : duration
+          const spanLeft = cue.time * pxPerSec
+          const spanW = Math.max(0, nextTime * pxPerSec - spanLeft - 2)
+          const spanSelected = cue.id === selectedId
+          const owned = TIMELINE_SECTION_ORDER.filter((s) => cue.sections[s])
+          const stripe = sectionStripe(owned)
+          return (
+            <div
+              key={`span-${cue.id}`}
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute bottom-2 top-6 rounded-md border transition-[background-color,border-color,opacity] duration-150',
+                spanSelected
+                  ? 'border-amber-400/80 bg-amber-500/[0.16] shadow-[inset_0_0_18px_rgba(251,191,36,0.14)]'
+                  : 'border-amber-500/25 bg-amber-500/[0.05]',
+                expanded && selectedId && !spanSelected && 'opacity-50',
+              )}
+              style={{ left: `${spanLeft}px`, width: `${spanW}px`, zIndex: 1 }}
+            >
+              {stripe ? (
+                <span className="absolute inset-x-0 top-0 h-[3px] rounded-t-md" style={{ background: stripe }} />
+              ) : null}
+              {expanded ? (
+                <span
+                  className={cn(
+                    'absolute left-1.5 top-1 max-w-[calc(100%-12px)] truncate text-[9px] font-medium tabular-nums',
+                    spanSelected ? 'text-amber-200' : 'text-amber-200/50',
+                  )}
+                >
+                  {formatTimeFine(cue.time)} → {formatTimeFine(nextTime)}
+                </span>
+              ) : null}
+            </div>
+          )
+        })}
+
         {/* Cue chips — drag the body to move (Alt drags a copy), drag an
             edge to trim the section, corner button to duplicate. */}
         {cues.map((cue, i) => {
@@ -465,9 +549,16 @@ function TimelineStrip({
                   selected
                     ? 'border-amber-400 bg-amber-500/25 text-amber-100'
                     : 'border-amber-500/30 bg-amber-500/10 text-amber-200/90 hover:border-amber-400/60',
+                  selected && expanded && 'shadow-[0_0_0_2px_rgba(251,191,36,0.45)]',
                   live && !selected && 'ring-2 ring-red-400/60',
                 )}
               >
+                {expanded && selected ? (
+                  <span className="absolute -top-5 left-0 flex items-center gap-1 rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-zinc-950 shadow-sm">
+                    <PencilLine className="size-2.5" aria-hidden />
+                    Editing
+                  </span>
+                ) : null}
                 {/* Edge trim handles — the left edge retimes this cue, the
                     right edge retimes the NEXT one (the boundary between
                     the two sections); the last cue holds to the song's
@@ -994,9 +1085,11 @@ export function TimelineTab() {
             <DialogDescription className="text-xs text-zinc-500">
               Capture the current look as a cue, drop it anywhere, and the
               video switches effects from that moment — one timeline, many
-              looks. Drag a chip&apos;s edges to trim its section from either
-              side; Alt-drag a chip (or hit its corner button) to duplicate.
-              Exports switch on the exact same frames.
+              looks. Every cue owns the amber block behind its chip; the
+              glowing one is the section you are editing. Drag a chip&apos;s
+              edges to trim that block from either side; Alt-drag a chip (or
+              hit its corner button) to duplicate. Exports switch on the
+              exact same frames.
             </DialogDescription>
           </DialogHeader>
 
@@ -1071,14 +1164,33 @@ export function TimelineTab() {
               />
             </label>
 
-            <span className="ml-auto flex items-center gap-1.5 text-[11px] text-zinc-400">
-              Timeline
-              <Switch
-                checked={timeline.enabled}
-                onCheckedChange={(enabled) => patchTimeline({ enabled })}
-                aria-label="Enable look timeline"
-              />
-            </span>
+            <div className="ml-auto flex items-center gap-2">
+              {selected ? (
+                <button
+                  type="button"
+                  aria-label={`You are editing ${selected.name} — jump the playhead to its start`}
+                  title="The cue you are editing — click to jump the playhead to its start"
+                  onClick={() => seekTo(selected.time)}
+                  className="flex h-8 max-w-[300px] items-center gap-1.5 rounded-md border border-amber-400/60 bg-amber-500/15 px-2 text-[11px] text-amber-200 transition-colors hover:border-amber-300 hover:bg-amber-500/25"
+                >
+                  <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" aria-hidden />
+                  <span className="truncate font-semibold">Now editing: {selected.name}</span>
+                  <span className="shrink-0 tabular-nums text-amber-200/70">
+                    {formatTimeFine(selected.time)} → {formatTimeFine(selectedEnd)}
+                  </span>
+                </button>
+              ) : (
+                <span className="text-[11px] text-zinc-600">Nothing selected — tap a chip or a cue row</span>
+              )}
+              <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                Timeline
+                <Switch
+                  checked={timeline.enabled}
+                  onCheckedChange={(enabled) => patchTimeline({ enabled })}
+                  aria-label="Enable look timeline"
+                />
+              </span>
+            </div>
           </div>
 
           {/* The big strip */}
@@ -1104,6 +1216,10 @@ export function TimelineTab() {
             <span className="flex items-center gap-1">
               <span className="size-2 rounded-full bg-red-400" aria-hidden />
               playhead
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-3.5 rounded-sm border border-amber-400/70 bg-amber-500/25" aria-hidden />
+              editing span
             </span>
             {TIMELINE_SECTION_ORDER.map((s) => (
               <span key={s} className="flex items-center gap-1">
