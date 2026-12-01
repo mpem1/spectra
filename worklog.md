@@ -2653,3 +2653,77 @@ same grade tint, same colored streaks and head-switch band. Exports are
 code-path-identical to before (ladder bypassed). 390×844 mobile: no
 horizontal overflow. Zero page errors; tsc zero new errors in the touched
 file; lint 0 errors (27 pre-existing vendored-ffmpeg warnings).
+
+---
+
+Task ID: 2
+Agent: main orchestrator (Z.ai Code)
+Task: Timeline chip gestures — drag to move, duplicate on the strip, and trim
+handles that expand/contract a section from either side.
+
+User request: "can you make it so i can drag a cue section on the time line
+duplicate a section and expand a section from either side of the section"
+
+Work Log:
+- ENGINE UNTOUCHED: applyLookTimeline stays a pure function of song time (the
+  active cue is the last one at or before the playhead; a cue HOLDS until the
+  next cue's start), so preview and exports still switch looks frame-exactly.
+  All three new gestures manipulate the same two quantities a cue already had:
+  its own start (left edge) and the next cue's start (right edge = the
+  boundary between two sections).
+- freeCueTime(cues, desired, duration, ignoreId) in look-timeline.ts: landing
+  spot for duplicates — `desired` when free, else the first free half-second
+  snap slot walking forward. Rationale: cues sharing an EXACT time tie-break
+  by array order (the later entry silently wins and the earlier goes inert),
+  so duplicates dodge whenever another cue sits within 0.4s. `ignoreId` lets
+  an Alt-drag be born at its original's own time and lets an unmoved drop
+  walk to the slot just past the original.
+- timeline-tab.tsx strip: chips are now a positioned wrapper (group) around a
+  role="button" chip div + a corner duplicate <button> as a SIBLING (no
+  interactive-nested-in-interactive markup). New DragState carries
+  min/max/lastT/altCopy; one shared beginDrag() window-listener loop runs
+  every gesture (snap -> clamp -> patch), so all gestures share the verified
+  drag plumbing.
+- Body drag (existing): moves the cue across the whole strip; crossing a
+  neighbor re-sorts — this remains the reorder gesture. Alt+drag now starts a
+  drag of a fresh copy instead (created at the original's own time — an
+  identical look, so nothing visibly jumps — rides the pointer, original pops
+  back underneath; on drop the copy's final time passes through freeCueTime,
+  so it can never REST on another cue's exact time; an unmoved alt-click
+  lands just past the original).
+- Edge trim handles (new): a 12px cursor-ew-resize hotzone with a subtle bar
+  (25% -> 70% on chip hover) sits at each chip's left and right edge. LEFT
+  edge retimes THAT cue (clamped [prev+0.1, next-0.1] — the first cue's left
+  edge trims the base-look boundary at min 0); RIGHT edge retimes the NEXT
+  cue (the section boundary; clamped [cue+0.1, afterNext-0.1]); the LAST cue
+  carries no right handle (it holds to the song's end). Trimming never
+  reorders — that's the difference from a body drag.
+- Corner duplicate button (new): size-5 amber button at each chip's top-right
+  (opacity 50% at rest, 90% when selected, full on hover — visible on touch,
+  no invisible-but-tappable trap). Parent duplicateCue(cue, at?) returns the
+  copy's id (so Alt-drag can ride it), places the copy at +5s dodged through
+  freeCueTime, selects it, and toasts only for the button path.
+- Keyboard (expanded editor): Ctrl/Cmd+D duplicates the selected cue (also
+  stops the browser bookmark dialog), Delete/Backspace removes it — both
+  behind the existing input guard. Arrows nudge unchanged. Chip divs are
+  focusable: Enter selects AND jumps (matching cue-list rows).
+- Editors: both the compact and dialog cue editors now print the concrete
+  section span ("holds until 0:51.5 · 18.9s" / "Takes over at ... holds until
+  ... (18.9s)") — the exact quantity the edges trim. Hints updated
+  everywhere (compact hint, dialog description, shortcuts line, strip
+  aria-label).
+- Verified in the browser (1600x900 + 390x844): three cues captured at
+  13.7/29.6/43.6s via ruler-zone scrubs; body drag +25px snapped 43.6->48.5;
+  left-edge trim moved Cue 2 29.6->26.5 (own start); right-edge trim moved
+  the boundary Cue 2 26.5->31.5 while Cue 1 held; dragging a right edge
+  -300px clamped Cue 2 at 0:00.1 (cue+0.1) with order preserved; corner
+  button created "Cue 2 copy at 0:36.5" with toast; Ctrl+D duplicated,
+  Delete removed; arrows +0.1 then Shift +1 = 31.6->32.6 with the playhead
+  frozen (global seek still suppressed); dialog right-trim at ~19.8px/s
+  snapped Cue 3 48.5->51.5; Alt-drag synthesized via PointerEvents (the CLI's
+  keydown Alt does not reach pointer events — probed) copied Cue 1 to 6.0
+  with the original back at 0:00.0, and an unmoved alt-click dodged to 0:00.5
+  instead of tying; dialog mutations mirrored on the compact strip after
+  close; mobile strip renders chips + dup buttons with no horizontal
+  overflow. Console clean, page errors none, dev log clean, lint 0 errors
+  (27 pre-existing vendored-ffmpeg warnings).

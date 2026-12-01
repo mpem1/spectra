@@ -19,6 +19,7 @@ import type { LookCue } from '@/lib/visualizer/types'
 import {
   captureLookCue,
   captureSectionSlices,
+  freeCueTime,
   newCueId,
   refreshLookCue,
   TIMELINE_SECTION_LABELS,
@@ -88,14 +89,32 @@ interface StripProps {
   onSelect: (id: string) => void
   onCueTime: (id: string, time: number) => void
   onActiveChange: (id: string | null) => void
+  /** Duplicate a cue (optional `at` pins the copy's start) — returns the copy's id. */
+  onDuplicate: (cue: LookCue, at?: number) => string | null
+}
+
+/** One chip gesture in flight. */
+interface DragState {
+  /** The cue being retimed (the NEXT cue for a right-edge trim). */
+  id: string
+  startTime: number
+  startX: number
+  /** The time window the gesture cannot leave. */
+  min: number
+  max: number
+  lastT: number
+  /** An Alt-drag copy: on drop it dodges to the first free slot. */
+  altCopy: boolean
 }
 
 /**
  * The arrangement strip. One component at two sizes: compact lives in the
  * sidebar card; expanded fills a large dialog with zoom, scroll and
- * auto-follow. Click/drag the background to scrub, drag chips to retime.
- * The playhead rides the preview clock via direct DOM writes so the rAF
- * loop never re-renders the panel.
+ * auto-follow. Click/drag the background to scrub. Chips drag by their
+ * BODY to move (Alt starts a copy), by their EDGES to trim the section in
+ * place, and carry a corner button that duplicates them. The playhead
+ * rides the preview clock via direct DOM writes so the rAF loop never
+ * re-renders the panel.
  */
 function TimelineStrip({
   duration,
@@ -111,12 +130,13 @@ function TimelineStrip({
   onSelect,
   onCueTime,
   onActiveChange,
+  onDuplicate,
 }: StripProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
   const playheadRef = useRef<HTMLDivElement | null>(null)
   const bubbleRef = useRef<HTMLSpanElement | null>(null)
-  const dragRef = useRef<{ id: string; startTime: number; startX: number } | null>(null)
+  const dragRef = useRef<DragState | null>(null)
   const [viewW, setViewW] = useState(320)
 
   const expanded = variant === 'expanded'
@@ -243,22 +263,32 @@ function TimelineStrip({
     window.addEventListener('pointercancel', onUp)
   }
 
-  // Dragging listens on the WINDOW (not the chip + pointer capture): the
-  // pointer keeps reporting while it roams anywhere over the page, touch
-  // included, and no capture step can fail — a chip drag always drags.
-  const onChipPointerDown = (e: React.PointerEvent, cue: LookCue) => {
-    e.stopPropagation()
-    onSelect(cue.id)
-    dragRef.current = { id: cue.id, startTime: cue.time, startX: e.clientX }
+  // One window-listener drag loop shared by every chip gesture. Listens on
+  // the WINDOW (not the chip + pointer capture): the pointer keeps
+  // reporting while it roams anywhere over the page, touch included, and
+  // no capture step can fail — a chip drag always drags.
+  const beginDrag = (state: DragState) => {
+    dragRef.current = state
     const onMove = (ev: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
-      const dt = (ev.clientX - drag.startX) / pxPerSecRef.current
-      let t = drag.startTime + dt
+      const dx = ev.clientX - drag.startX
+      let t = drag.startTime + dx / pxPerSecRef.current
       if (snap) t = Math.round(t / SNAP_STEP) * SNAP_STEP
-      onCueTime(drag.id, clampTime(t, duration))
+      t = Math.max(drag.min, Math.min(drag.max, t))
+      drag.lastT = t
+      onCueTime(drag.id, t)
     }
     const onUp = () => {
+      const drag = dragRef.current
+      // An Alt-drag copy must never REST on another cue's exact time — a
+      // tie silently makes the earlier cue inert — so the final time is
+      // nudged to the first free slot from wherever it landed (free spots
+      // pass through untouched; an unmoved drop walks just past its own
+      // original).
+      if (drag?.altCopy) {
+        onCueTime(drag.id, freeCueTime(cuesRef.current, drag.lastT, duration, drag.id))
+      }
       dragRef.current = null
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
@@ -267,6 +297,78 @@ function TimelineStrip({
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onUp)
+  }
+
+  // Dragging the chip's BODY moves the cue along the whole strip — crossing
+  // a neighbor re-sorts, so this is the reorder gesture too. Alt starts a
+  // drag of a fresh copy instead: the copy is created at the original's own
+  // time (an identical look, so nothing visibly jumps), rides the pointer,
+  // and the original pops back underneath. The classic option-drag duplicate.
+  const onChipPointerDown = (e: React.PointerEvent, cue: LookCue) => {
+    e.stopPropagation()
+    onSelect(cue.id)
+    if (e.altKey) {
+      const copyId = onDuplicate(cue, cue.time)
+      if (copyId) {
+        beginDrag({
+          id: copyId,
+          startTime: cue.time,
+          startX: e.clientX,
+          min: 0,
+          max: Math.max(0.1, duration - 0.01),
+          lastT: cue.time,
+          altCopy: true,
+        })
+      }
+      return
+    }
+    beginDrag({
+      id: cue.id,
+      startTime: cue.time,
+      startX: e.clientX,
+      min: 0,
+      max: Math.max(0.1, duration - 0.01),
+      lastT: cue.time,
+      altCopy: false,
+    })
+  }
+
+  // The chip's EDGE handles trim the section IN PLACE: the left edge moves
+  // this cue's own start (the base-look zone or the previous section hands
+  // over territory), the right edge moves the NEXT cue's start (the last
+  // cue holds to the song's end, so it has no right handle). Both clamp
+  // between the neighbors — trimming never reorders.
+  const onTrimPointerDown = (e: React.PointerEvent, cue: LookCue, index: number, side: 'left' | 'right') => {
+    e.stopPropagation()
+    e.preventDefault()
+    onSelect(cue.id)
+    const dur = Math.max(0.1, duration)
+    const next = cues[index + 1]
+    const prevTime = index > 0 ? cues[index - 1].time : 0
+    const nextTime = next ? next.time : dur
+    if (side === 'left') {
+      beginDrag({
+        id: cue.id,
+        startTime: cue.time,
+        startX: e.clientX,
+        min: index === 0 ? 0 : prevTime + 0.1,
+        max: Math.max(0.1, Math.min(nextTime - 0.1, dur - 0.01)),
+        lastT: cue.time,
+        altCopy: false,
+      })
+      return
+    }
+    if (!next) return
+    const afterNext = index + 2 < cues.length ? cues[index + 2].time : dur
+    beginDrag({
+      id: next.id,
+      startTime: next.time,
+      startX: e.clientX,
+      min: cue.time + 0.1,
+      max: Math.max(cue.time + 0.2, Math.min(afterNext - 0.1, dur - 0.01)),
+      lastT: next.time,
+      altCopy: false,
+    })
   }
 
   /* --------------------------------- view ---------------------------------- */
@@ -281,7 +383,7 @@ function TimelineStrip({
     <div
       ref={scrollRef}
       role="group"
-      aria-label="Look timeline strip — click or drag to scrub, drag chips to retime cues"
+      aria-label="Look timeline strip — click or drag to scrub, drag a chip to move it, drag a chip's edge to trim its section, Alt-drag or the corner button to duplicate"
       onPointerDown={onStripPointerDown}
       className={cn(
         'cursor-crosshair select-none rounded-lg border border-zinc-800 bg-zinc-950/70',
@@ -322,29 +424,21 @@ function TimelineStrip({
           </div>
         ) : null}
 
-        {/* Cue chips */}
+        {/* Cue chips — drag the body to move (Alt drags a copy), drag an
+            edge to trim the section, corner button to duplicate. */}
         {cues.map((cue, i) => {
           const nextTime = i + 1 < cues.length ? cues[i + 1].time : duration
           const span = Math.max(duration * 0.02, nextTime - cue.time)
           const selected = cue.id === selectedId
           const live = liveRing && cue.id === activeId
+          const owns =
+            TIMELINE_SECTION_ORDER.filter((s) => cue.sections[s])
+              .map((s) => TIMELINE_SECTION_LABELS[s])
+              .join(', ') || 'nothing yet'
           return (
-            <button
+            <div
               key={cue.id}
-              data-cue-chip
-              type="button"
-              aria-label={`${cue.name} at ${formatTimeFine(cue.time)} — owns ${TIMELINE_SECTION_ORDER.filter((s) => cue.sections[s])
-                .map((s) => TIMELINE_SECTION_LABELS[s])
-                .join(', ') || 'nothing yet'}`}
-              onPointerDown={(e) => onChipPointerDown(e, cue)}
-              className={cn(
-                'absolute bottom-2 flex cursor-grab flex-col justify-between rounded-md border px-2 py-1.5 text-left transition-colors touch-none active:cursor-grabbing',
-                expanded ? 'h-16' : 'h-14',
-                selected
-                  ? 'border-amber-400 bg-amber-500/25 text-amber-100'
-                  : 'border-amber-500/30 bg-amber-500/10 text-amber-200/90 hover:border-amber-400/60',
-                live && !selected && 'ring-2 ring-red-400/60',
-              )}
+              className="group absolute bottom-2"
               style={{
                 left: `${cue.time * pxPerSec}px`,
                 width: `calc(${span * pxPerSec}px - 4px)`,
@@ -352,22 +446,87 @@ function TimelineStrip({
                 zIndex: selected ? 20 : live ? 15 : 10 + i,
               }}
             >
-              <span className={cn('truncate font-medium leading-tight', expanded ? 'text-xs' : 'text-[11px]')}>
-                {cue.name}
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span
-                  className={cn('tabular-nums leading-none text-amber-200/70', expanded ? 'text-[11px]' : 'text-[10px]')}
+              <div
+                data-cue-chip
+                role="button"
+                tabIndex={0}
+                aria-label={`${cue.name} at ${formatTimeFine(cue.time)} — owns ${owns}. Drag to move, drag an edge to trim, Enter selects and jumps.`}
+                onPointerDown={(e) => onChipPointerDown(e, cue)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onSelect(cue.id)
+                  onSeek(cue.time)
+                }}
+                className={cn(
+                  'relative flex cursor-grab flex-col justify-between rounded-md border px-2 py-1.5 text-left transition-colors touch-none active:cursor-grabbing',
+                  expanded ? 'h-16' : 'h-14',
+                  selected
+                    ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-200/90 hover:border-amber-400/60',
+                  live && !selected && 'ring-2 ring-red-400/60',
+                )}
+              >
+                {/* Edge trim handles — the left edge retimes this cue, the
+                    right edge retimes the NEXT one (the boundary between
+                    the two sections); the last cue holds to the song's
+                    end, so it carries no right handle. */}
+                <div
+                  aria-hidden
+                  onPointerDown={(e) => onTrimPointerDown(e, cue, i, 'left')}
+                  className={cn(
+                    'absolute inset-y-0 left-0 flex cursor-ew-resize items-center justify-start',
+                    expanded ? 'w-3' : 'w-2.5',
+                  )}
                 >
-                  {formatTimeFine(cue.time)}
+                  <span className="h-[55%] w-1 rounded-full bg-amber-200/25 transition-colors group-hover:bg-amber-200/70" />
+                </div>
+                {i + 1 < cues.length ? (
+                  <div
+                    aria-hidden
+                    onPointerDown={(e) => onTrimPointerDown(e, cue, i, 'right')}
+                    className={cn(
+                      'absolute inset-y-0 right-0 flex cursor-ew-resize items-center justify-end',
+                      expanded ? 'w-3' : 'w-2.5',
+                    )}
+                  >
+                    <span className="h-[55%] w-1 rounded-full bg-amber-200/25 transition-colors group-hover:bg-amber-200/70" />
+                  </div>
+                ) : null}
+                <span className={cn('truncate pr-4 font-medium leading-tight', expanded ? 'text-xs' : 'text-[11px]')}>
+                  {cue.name}
                 </span>
-                <span className="flex gap-1" aria-hidden>
-                  {TIMELINE_SECTION_ORDER.filter((s) => cue.sections[s]).map((s) => (
-                    <span key={s} className={cn('rounded-full', SECTION_DOT[s], expanded ? 'size-2' : 'size-1.5')} />
-                  ))}
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={cn('tabular-nums leading-none text-amber-200/70', expanded ? 'text-[11px]' : 'text-[10px]')}
+                  >
+                    {formatTimeFine(cue.time)}
+                  </span>
+                  <span className="flex gap-1" aria-hidden>
+                    {TIMELINE_SECTION_ORDER.filter((s) => cue.sections[s]).map((s) => (
+                      <span key={s} className={cn('rounded-full', SECTION_DOT[s], expanded ? 'size-2' : 'size-1.5')} />
+                    ))}
+                  </span>
                 </span>
-              </span>
-            </button>
+              </div>
+              <button
+                type="button"
+                aria-label={`Duplicate ${cue.name} — Alt-dragging the chip copies it too`}
+                title="Duplicate this cue (Alt-drag also copies)"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onDuplicate(cue)
+                }}
+                className={cn(
+                  'absolute right-1 top-1 flex size-5 items-center justify-center rounded border border-amber-400/40 bg-zinc-950/85 text-amber-200 transition-colors hover:border-amber-300 hover:bg-amber-400 hover:text-zinc-950',
+                  selected ? 'opacity-90' : 'opacity-50 group-hover:opacity-100',
+                )}
+              >
+                <Copy className="size-3" aria-hidden />
+              </button>
+            </div>
           )
         })}
 
@@ -462,6 +621,11 @@ export function TimelineTab() {
   const duration = audioMeta?.duration && audioMeta.duration > 0.5 ? audioMeta.duration : FALLBACK_DURATION
   const cues = timeline.cues
   const selected = cues.find((c) => c.id === selectedId) ?? null
+  // The selected cue's section: it holds from its start until the next
+  // cue's start (or the song's end) — the exact span the edge handles trim.
+  const selIndex = selected ? cues.findIndex((c) => c.id === selected.id) : -1
+  const selectedEnd = selected ? (selIndex + 1 < cues.length ? cues[selIndex + 1].time : duration) : 0
+  const selectedSpan = selected ? Math.max(0, selectedEnd - selected.time) : 0
 
   /* ------------------------------- transport ------------------------------- */
 
@@ -532,15 +696,26 @@ export function TimelineTab() {
     })
   }
 
-  const duplicateCue = (cue: LookCue) => {
+  // Duplicate a cue: the copy lands 5s later (or at `at` for Alt-drags,
+  // which start from the original's own time), dodging to the first free
+  // half-second slot so it never ties with an existing cue — a tie would
+  // silently make the earlier cue inert. Returns the copy's id so an
+  // Alt-drag can ride the pointer from the moment it's born.
+  const duplicateCue = (cue: LookCue, at?: number): string | null => {
     const copy: LookCue = {
       ...structuredClone(cue),
       id: newCueId(),
-      time: Math.min(duration - 0.01, cue.time + 5),
+      time: freeCueTime(cues, at ?? cue.time + 5, duration, cue.id),
       name: `${cue.name} copy`,
     }
     addLookCue(copy)
     setSelectedId(copy.id)
+    if (at === undefined) {
+      toast.success(`${copy.name} created`, {
+        description: `Landed at ${formatTimeFine(copy.time)} — drag it wherever it belongs.`,
+      })
+    }
+    return copy.id
   }
 
   const setToPlayhead = (cue: LookCue) => {
@@ -551,7 +726,6 @@ export function TimelineTab() {
   /* -------------------------- dialog keyboard shelf ------------------------ */
 
   const onDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     const tgt = e.target as HTMLElement
     if (
       tgt.tagName === 'INPUT' ||
@@ -563,13 +737,28 @@ export function TimelineTab() {
       return
     }
     if (!selected) return
-    // stopPropagation keeps the preview's window-level ±5s seek handler out
-    // (it listens on window, which fires AFTER React's root listener —
-    // preventDefault alone would still let it run) — while the editor is
-    // open, the arrows belong to the cue nudge. Space is deliberately NOT
-    // handled here: the window handler already toggles transport everywhere
-    // (and ignores typing targets), and handling it here too would
-    // double-toggle (play then pause — a net no-op).
+    // stopPropagation keeps the preview's window-level handlers out (they
+    // listen on window, which fires AFTER React's root listener —
+    // preventDefault alone would still let them run) — while the editor is
+    // open these keys belong to the cue. Ctrl/Cmd+D also stops the
+    // browser's bookmark dialog. Space is deliberately NOT handled here:
+    // the window handler already toggles transport everywhere (and ignores
+    // typing targets), and handling it here too would double-toggle (play
+    // then pause — a net no-op).
+    if ((e.key === 'd' || e.key === 'D') && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault()
+      e.stopPropagation()
+      duplicateCue(selected)
+      return
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault()
+      e.stopPropagation()
+      removeLookCue(selected.id)
+      setSelectedId(null)
+      return
+    }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     e.preventDefault()
     e.stopPropagation()
     const dt = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1)
@@ -658,11 +847,13 @@ export function TimelineTab() {
           onSelect={setSelectedId}
           onCueTime={onCueTime}
           onActiveChange={setActiveId}
+          onDuplicate={duplicateCue}
         />
 
         <p className="text-[10px] leading-snug text-zinc-600">
-          Drag a chip to retime it (snaps to {SNAP_STEP}s), scrub the strip to
-          move the playhead, tap a chip to edit it.
+          Drag a chip to retime it (snaps to {SNAP_STEP}s), drag its left or
+          right edge to trim the section, Alt-drag — or hit the corner copy
+          button — to duplicate it. Scrub the strip to move the playhead.
         </p>
 
         {cues.length === 0 ? (
@@ -763,7 +954,9 @@ export function TimelineTab() {
                 <Crosshair className="size-3" aria-hidden />
                 Use playhead
               </button>
-              <span className="text-[10px] text-zinc-600">holds until the next cue</span>
+              <span className="whitespace-nowrap text-[10px] tabular-nums text-zinc-500">
+                holds until {formatTimeFine(selectedEnd)} · {selectedSpan.toFixed(1)}s
+              </span>
             </div>
           </div>
 
@@ -781,8 +974,8 @@ export function TimelineTab() {
 
       {cues.length > 0 && !selected ? (
         <p className="text-[10px] leading-snug text-zinc-600">
-          Tap a chip to edit it — drag to retime, the editor handles the
-          rest.
+          Tap a chip to edit it — drag the middle to move, drag an edge to
+          trim the section, Alt-drag to copy.
         </p>
       ) : null}
 
@@ -801,7 +994,9 @@ export function TimelineTab() {
             <DialogDescription className="text-xs text-zinc-500">
               Capture the current look as a cue, drop it anywhere, and the
               video switches effects from that moment — one timeline, many
-              looks. Exports switch on the exact same frames.
+              looks. Drag a chip&apos;s edges to trim its section from either
+              side; Alt-drag a chip (or hit its corner button) to duplicate.
+              Exports switch on the exact same frames.
             </DialogDescription>
           </DialogHeader>
 
@@ -901,6 +1096,7 @@ export function TimelineTab() {
             onSelect={setSelectedId}
             onCueTime={onCueTime}
             onActiveChange={setActiveId}
+            onDuplicate={duplicateCue}
           />
 
           {/* Legend + shortcuts */}
@@ -916,7 +1112,9 @@ export function TimelineTab() {
               </span>
             ))}
             <span className="ml-auto hidden md:inline">
-              Arrows nudge the selected cue ±0.1s (Shift ±1s) · Space plays / pauses
+              Drag chip edges to trim · Alt-drag copies · Arrows nudge ±0.1s
+              (Shift ±1s) · Ctrl/Cmd+D duplicate · Delete remove · Space
+              play/pause
             </span>
           </div>
 
@@ -1065,8 +1263,10 @@ export function TimelineTab() {
                 </div>
 
                 <p className="text-[10px] leading-snug text-zinc-600">
-                  The cue takes over at its start time and holds until the
-                  next cue (or the song's end).
+                  Takes over at {formatTimeFine(selected.time)} and holds
+                  until {formatTimeFine(selectedEnd)} ({selectedSpan.toFixed(1)}s)
+                  — drag the chip&apos;s edges on the strip to trim the
+                  section from either side.
                 </p>
               </div>
             ) : (

@@ -166,6 +166,33 @@ export function newCueId(): string {
     : `cue_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
 }
 
+/* ------------------------------ duplicate siting ----------------------------- */
+
+/**
+ * The landing time for a duplicated cue: `desired` itself when it is free,
+ * otherwise the first free moment walking forward in half-second snap
+ * slots before the song ends. Cues that share an EXACT time tie-break by
+ * array order — the later entry silently wins and the earlier one goes
+ * inert — so duplicates dodge whenever another cue sits within 0.4s of the
+ * target spot (the copy itself is excluded via `ignoreId`, which lets an
+ * Alt-drag start from its original's exact time and an unmoved drop walk
+ * to the first slot just after it).
+ */
+export function freeCueTime(
+  cues: LookCue[],
+  desired: number,
+  duration: number,
+  ignoreId?: string,
+): number {
+  const max = Math.max(0, duration - 0.1)
+  let t = Math.min(max, Math.max(0, desired))
+  for (let i = 0; i < 600 && t < max; i++) {
+    if (!cues.some((c) => c.id !== ignoreId && Math.abs(c.time - t) < 0.4)) return t
+    t = Math.min(max, t + 0.5)
+  }
+  return t
+}
+
 /* ---------------------------------- apply ------------------------------------ */
 
 /**
