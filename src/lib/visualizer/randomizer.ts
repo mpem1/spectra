@@ -2095,6 +2095,12 @@ export function randomizeLook(): RandomizeSummary {
   for (const effect of COLOR_EFFECTS) effect.reset()
   for (const effect of FILTER_EFFECTS) effect.reset()
 
+  // The look timeline: switched off on the clean slate so the rolled look
+  // actually plays — a stale cue owning a section would hide the roll
+  // behind it. The captured cues survive; flipping the strip back on
+  // brings the arrangement right back.
+  useStudioStore.getState().patchTimeline({ enabled: false })
+
   /* -------------------------- fresh roll -------------------------- */
 
   // The style card itself: always switch to a different visualizer, so the

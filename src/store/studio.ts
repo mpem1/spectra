@@ -36,6 +36,8 @@ import {
   type PolaroidFilterConfig,
   type DitherFilterConfig,
   type PixelateFilterConfig,
+  type LookCue,
+  type LookTimelineConfig,
   type PhosphorFilterConfig,
   type ContourFilterConfig,
   type CubifyFilterConfig,
@@ -54,11 +56,12 @@ import {
   type ExportMediaResult,
 } from '@/lib/export/exporter'
 import { transcodeMp4AudioToAac, muxWavIntoMp4 } from '@/lib/ffmpeg-wasm'
+import { sanitizeTimeline } from '@/lib/visualizer/look-timeline'
 import { getEngine, getPreviewControls } from '@/components/studio/engine-registry'
 import { getPreviewCanvas } from '@/components/studio/canvas-registry'
 import { toast } from 'sonner'
 
-export type StudioTab = 'style' | 'color' | 'filters' | 'lyrics' | 'export' | 'presets'
+export type StudioTab = 'style' | 'color' | 'filters' | 'lyrics' | 'timeline' | 'export' | 'presets'
 
 export interface AudioMeta {
   name: string
@@ -167,6 +170,14 @@ type StudioState = {
   patchStrobeFilter: (partial: Partial<StrobeFilterConfig>) => void
   /** Patches config.thermalFilter (the sensor-simulation filter) */
   patchThermalFilter: (partial: Partial<ThermalFilterConfig>) => void
+  /** Patches config.timeline (the look timeline's switch + wholesale cue list) */
+  patchTimeline: (partial: Partial<LookTimelineConfig>) => void
+  /** Adds a look cue (the strip re-sorts by time) */
+  addLookCue: (cue: LookCue) => void
+  /** Patches one look cue by id (a moved cue re-sorts the strip) */
+  patchLookCue: (id: string, partial: Partial<Omit<LookCue, 'id'>>) => void
+  /** Removes one look cue by id */
+  removeLookCue: (id: string) => void
   /** Patches config.layers (the layers-vs-filters options) */
   patchLayers: (partial: Partial<LayersConfig>) => void
   /** Adds an imported font file to the shared lyrics/title library */
@@ -290,6 +301,12 @@ function captureLook(config: StudioConfig): LookSnapshot {
   const snap = {} as Record<(typeof LOOK_KEYS)[number], unknown>
   for (const key of LOOK_KEYS) snap[key] = config[key]
   return structuredClone(snap) as LookSnapshot
+}
+
+/** The timeline strip is a time-ordered arrangement — cues are kept sorted
+ *  ascending on every mutation (a dragged cue re-sorts in place). */
+function sortCues(cues: LookCue[]): LookCue[] {
+  return [...cues].sort((a, b) => a.time - b.time)
 }
 
 export const useStudioStore = create<StudioState>()((set, get) => ({
@@ -470,6 +487,50 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
   patchThermalFilter: (partial) =>
     set((s) => ({
       config: { ...s.config, thermalFilter: { ...s.config.thermalFilter, ...partial } },
+    })),
+
+  patchTimeline: (partial) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: {
+          ...s.config.timeline,
+          ...partial,
+          ...(partial.cues ? { cues: sortCues(partial.cues) } : {}),
+        },
+      },
+    })),
+
+  addLookCue: (cue) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: { ...s.config.timeline, cues: sortCues([...s.config.timeline.cues, cue]) },
+      },
+    })),
+
+  patchLookCue: (id, partial) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: {
+          ...s.config.timeline,
+          cues: sortCues(
+            s.config.timeline.cues.map((c) => (c.id === id ? { ...c, ...partial } : c)),
+          ),
+        },
+      },
+    })),
+
+  removeLookCue: (id) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: {
+          ...s.config.timeline,
+          cues: s.config.timeline.cues.filter((c) => c.id !== id),
+        },
+      },
     })),
 
   patchLayers: (partial) =>
@@ -680,6 +741,9 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         shakeFilter: { ...DEFAULT_STUDIO_CONFIG.shakeFilter, ...config.shakeFilter },
         strobeFilter: { ...DEFAULT_STUDIO_CONFIG.strobeFilter, ...config.strobeFilter },
         thermalFilter: { ...DEFAULT_STUDIO_CONFIG.thermalFilter, ...config.thermalFilter },
+        // The look timeline: every cue field coerced to type + sorted (old
+        // saves, share links and IndexedDB projects may carry anything).
+        timeline: sanitizeTimeline(config.timeline),
         // Layers-vs-filters options: new saves carry their own section; old
         // saves graduate the halftone's flip-gated "Layers stay colored".
         layers: resolveLayersConfig(config),

@@ -40,6 +40,7 @@ import { drawExposureFilter } from './exposure-filter'
 import { drawThermalFilter } from './thermal-filter'
 import { drawTextureFilter } from './texture-filter'
 import { drawDitherFilter } from './dither-filter'
+import { applyLookTimeline } from './look-timeline'
 import { drawPolaroidFilter } from './polaroid-filter'
 import { drawPhosphorFilter } from './phosphor-filter'
 import { drawContourFilter } from './contour-filter'
@@ -116,7 +117,13 @@ function fillRoundRect(
 
 /* --------------------------------- renderFrame ------------------------------- */
 
-export function renderFrame(rc: RenderContext, frame: AudioFrame, config: StudioConfig): void {
+export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: StudioConfig): void {
+  // Look timeline — cue-owned sections override the panels' look from the
+  // cue's start time on. A pure function of song time (frame.time), so the
+  // live preview and every offline export switch looks frame-exactly; the
+  // no-timeline path hands back the same object untouched.
+  const frame = rawFrame
+  const config = applyLookTimeline(rawConfig, frame.time)
   const S = rc.height / 720
   rc.ctx.save()
   // Per-frame anchor state: the Image-visualizer artwork re-records its

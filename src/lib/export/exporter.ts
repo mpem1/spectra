@@ -38,6 +38,24 @@ import type {
 } from '../visualizer/types'
 import { RESOLUTION_DIMS as RESOLUTIONS } from '../visualizer/types'
 
+/**
+ * True when the export's frames will touch the Serato strip: the base
+ * style is Serato, or a look-timeline cue switches the style to it
+ * mid-song — the whole-song envelope + sync binding must exist before
+ * frame 0 either way.
+ */
+function timelineTouchesSerato(config: StudioConfig): boolean {
+  if (config.visualizer.style === 'serato') return true
+  const tl = config.timeline
+  if (!tl?.enabled) return false
+  return tl.cues.some(
+    (cue) =>
+      cue.sections?.style === true &&
+      (cue.look as { visualizer?: { style?: string } } | undefined)?.visualizer?.style ===
+        'serato',
+  )
+}
+
 export interface ExportMP4Options {
   /** Studio configuration to render (visualizer/background/lyrics). */
   config: StudioConfig
@@ -404,7 +422,7 @@ export async function exportMP4(opts: ExportMP4Options): Promise<ExportMediaResu
   // Serato strip: the whole-song envelope must exist before frame 0 so the
   // scroll is identical to the preview (see serato.ts). Binding also points
   // the renderer's sync getter at THIS buffer during export.
-  if (config.visualizer.style === 'serato') {
+  if (timelineTouchesSerato(config)) {
     bindSeratoSource(audioBuffer)
     await prepareSeratoEnvelope(audioBuffer)
   }
@@ -697,7 +715,7 @@ export async function exportWEBM(opts: ExportMP4Options): Promise<ExportMediaRes
 
   // Serato strip: identical whole-song envelope + sync binding as the MP4
   // path so the scroll matches the preview frame for frame.
-  if (config.visualizer.style === 'serato') {
+  if (timelineTouchesSerato(config)) {
     bindSeratoSource(audioBuffer)
     await prepareSeratoEnvelope(audioBuffer)
   }

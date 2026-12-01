@@ -10,17 +10,18 @@ import { StyleTab } from '@/components/studio/style-tab'
 import { ColorTab } from '@/components/studio/color-tab'
 import { FiltersTab } from '@/components/studio/filters-tab'
 import { LyricsTab } from '@/components/studio/lyrics-tab'
+import { TimelineTab } from '@/components/studio/timeline-tab'
 import { ExportTab } from '@/components/studio/export-tab'
 import { PresetsTab } from '@/components/studio/presets-tab'
 
-// Text-only triggers: six labels in a 3×2 grid — each cell gets ~110px, so
-// even the widest label ("Filters") fits comfortably; a single 6-column row
-// would squeeze every cell to ~55px.
+// Text-only triggers: seven labels in a 3-column grid — each cell gets
+// ~110px, so even the widest label ("Filters") fits comfortably.
 const TABS: { id: StudioTab; label: string }[] = [
   { id: 'style', label: 'Style' },
   { id: 'color', label: 'Color' },
   { id: 'filters', label: 'Filters' },
   { id: 'lyrics', label: 'Lyrics' },
+  { id: 'timeline', label: 'Timeline' },
   { id: 'export', label: 'Export' },
   { id: 'presets', label: 'Presets' },
 ]
@@ -181,6 +182,9 @@ export function ControlPanel() {
             </TabsContent>
             <TabsContent value="lyrics">
               <LyricsTab />
+            </TabsContent>
+            <TabsContent value="timeline">
+              <TimelineTab />
             </TabsContent>
             <TabsContent value="export">
               <ExportTab />

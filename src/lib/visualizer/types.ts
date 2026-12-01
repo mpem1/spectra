@@ -2437,6 +2437,56 @@ export interface StudioConfig {
   layers: LayersConfig
   /** Imported font library — shared by the lyrics and the title card */
   fonts: CustomFontConfig[]
+  /** The look timeline — cues that switch sections of the look by song
+   *  time (disabled or empty = the base look plays all the way through) */
+  timeline: LookTimelineConfig
+}
+
+/* ------------------------------- Look timeline ------------------------------- */
+
+/**
+ * Which section groups a look cue owns. A cue overrides EXACTLY the slices
+ * its owned sections cover, from its start time until the next cue (the
+ * panels' base look plays before the first cue and under every gap).
+ */
+export interface CueSections {
+  /** Style tab — the visualizer card's style / shape / motion dials
+   *  (analysis settings and uploaded artwork are pinned to the base) */
+  style: boolean
+  /** Color tab — the five color tools (Neon Split, color grade, gradient
+   *  map, Exposure film stock, Halation) */
+  color: boolean
+  /** Filters tab — every full-frame filter plus the Layers switches */
+  filters: boolean
+  /** Lyrics tab — the lyrics + title card LOOK (fonts, fills, effects) —
+   *  never the lyric text/timing or the title's own schedule */
+  lyrics: boolean
+}
+
+/** One cue on the look timeline: a named snapshot of (a subset of) the
+ *  current studio look that takes over the render at `time` seconds. */
+export interface LookCue {
+  id: string
+  /** Song time the cue takes over, seconds (cues are kept sorted ascending) */
+  time: number
+  /** Chip label on the timeline strip */
+  name: string
+  /** Which section groups this cue owns (and therefore overrides) */
+  sections: CueSections
+  /** The captured config slices — present only for the owned sections.
+   *  Content fields inside a captured slice (lyric lines, title text, the
+   *  title's own start/duration, analysis barCount/smoothing, uploaded
+   *  artwork) are pinned back to the base config at apply time, so a cue
+   *  is a LOOK, never a content or analysis change. */
+  look: Partial<StudioConfig>
+}
+
+/** The look timeline — an ordered list of cues the render walks by song
+ *  time. Disabled (or empty) = the panels' base look plays all the way
+ *  through, exactly as before. */
+export interface LookTimelineConfig {
+  enabled: boolean
+  cues: LookCue[]
 }
 
 /* ------------------------------ Layers vs filters ----------------------------- */
@@ -3359,4 +3409,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     watermarkBlur: 0.5,
     layer: 'front',
   },
+  // The look timeline starts off with no cues — the base look plays all
+  // the way through until a cue is captured and the strip is switched on.
+  timeline: { enabled: false, cues: [] },
 }
