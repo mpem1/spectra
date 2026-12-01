@@ -1128,6 +1128,37 @@ export interface DitherFilterConfig {
   macPaperColor: string
 }
 
+/**
+ * Pixelate filter — the retro game-console post-pass: the finished picture
+ * is resampled onto a chunky block grid (the classic big-pixel look) and
+ * every block's color snaps to a reduced bit-depth palette — the 8-bit /
+ * 16-bit console read, with an optional Bayer ordered dither riding the
+ * grid the way the old hardware faked in-between shades.
+ */
+export interface PixelateFilterConfig {
+  enabled: boolean
+  /** Block size in px on the 720p reference canvas (1..32) — 1 keeps the
+   *  full resolution (only the palette limits colors then) */
+  pixelSize: number
+  /** Color depth in bits per channel (1..8): each R/G/B channel snaps to
+   *  2^bits levels. 3–4 ≈ the 8-bit console palettes, 5–6 ≈ the 16-bit
+   *  era (RGB555/565 territory), 8 = full untouched color */
+  colorDepth: number
+  /** Bayer dithering 0..1 — how hard the ordered checkerboard spreads the
+   *  quantization thresholds across the block grid (0 = plain rounding,
+   *  the flat posterized look; higher = the classic retro ramp texture) */
+  dither: number
+  /** Mix 0..1 — how much of the frame the pixel print takes over (below 1
+   *  the untouched frame fades back through) */
+  strength: number
+  /** React to beat — the blocks grow chunkier on the song's low end
+   *  (driven by frame.bass, multiplicative on the block size, resting
+   *  exactly at the dialed size between kicks) */
+  beatReactive: boolean
+  /** How hard the beat chunk hits, 0..1 (only matters when beatReactive) */
+  beatStrength: number
+}
+
 /** The tile geometries the Cubify grid can cut its cells into, in canonical
  *  order (the order shapes are stored and mixed in). The cube is the
  *  original effect.app look; the rest warp the same depth dial radially,
@@ -2376,6 +2407,9 @@ export interface StudioConfig {
   polaroidFilter: PolaroidFilterConfig
   /** Full-frame retro-dither post-pass (Bayer dot patterns + glow bloom) */
   ditherFilter: DitherFilterConfig
+  /** Full-frame pixelate post-pass (block grid + reduced bit-depth palette —
+   *  the 8-bit / 16-bit console look) */
+  pixelateFilter: PixelateFilterConfig
   /** Full-frame phosphor-monitor post-pass (vertical dash columns + bloom) */
   phosphorFilter: PhosphorFilterConfig
   /** Full-frame contour post-pass (glowing woven-thread waveform lines) */
@@ -3243,6 +3277,17 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     softness: 0.6,
     edgeBlur: false,
     tintColor: '#000000',
+    beatReactive: false,
+    beatStrength: 0.5,
+  },
+  pixelateFilter: {
+    enabled: false,
+    // A visible-but-usable chunk with the palette halfway between the
+    // console generations: 4 bits/ch ≈ 4096 colors, a soft Bayer ride.
+    pixelSize: 6,
+    colorDepth: 4,
+    dither: 0.3,
+    strength: 1,
     beatReactive: false,
     beatStrength: 0.5,
   },

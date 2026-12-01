@@ -123,6 +123,7 @@ import {
   type KaleidoscopeFilterConfig,
   type NeonSplitFilterConfig,
   type PhosphorFilterConfig,
+  type PixelateFilterConfig,
   type ScreenFilterConfig,
   type ShakeFilterConfig,
   type StudioConfig,
@@ -1573,6 +1574,20 @@ const FILTER_EFFECTS: RandomEffect[] = [
         // The pickers only show while the glass is actually splitting.
         when: (f) => f.dispersion > 0.001,
       },
+    ],
+  }),
+  makeEffect<PixelateFilterConfig>({
+    label: 'Pixelate',
+    get: (c) => c.pixelateFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.pixelateFilter,
+    patch: (p) => useStudioStore.getState().patchPixelateFilter(p),
+    switches: [{ label: 'beat chunk', key: 'beatReactive' }],
+    params: [
+      { ...param<PixelateFilterConfig>('pixelSize', 1, 32, 1), label: 'Pixel size' },
+      { ...param<PixelateFilterConfig>('colorDepth', 1, 8, 1), label: 'Color depth' },
+      { ...param<PixelateFilterConfig>('dither', 0, 1, 0.05), label: 'Dither' },
+      { ...param<PixelateFilterConfig>('strength', 0, 1, 0.05), label: 'Mix' },
+      { ...param<PixelateFilterConfig>('beatStrength', 0, 1, 0.05), label: 'Beat chunk', when: (f) => f.beatReactive },
     ],
   }),
   makeEffect<DitherFilterConfig>({

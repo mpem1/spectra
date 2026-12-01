@@ -35,6 +35,7 @@ import {
   type TextureFilterConfig,
   type PolaroidFilterConfig,
   type DitherFilterConfig,
+  type PixelateFilterConfig,
   type PhosphorFilterConfig,
   type ContourFilterConfig,
   type CubifyFilterConfig,
@@ -146,6 +147,8 @@ type StudioState = {
   /** Patches config.polaroidFilter (the polaroid-print wall) */
   patchPolaroidFilter: (partial: Partial<PolaroidFilterConfig>) => void
   patchDitherFilter: (partial: Partial<DitherFilterConfig>) => void
+  /** Patches config.pixelateFilter (the 8-bit / 16-bit console look) */
+  patchPixelateFilter: (partial: Partial<PixelateFilterConfig>) => void
   /** Patches config.phosphorFilter */
   patchPhosphorFilter: (partial: Partial<PhosphorFilterConfig>) => void
   /** Patches config.contourFilter */
@@ -268,6 +271,7 @@ const LOOK_KEYS = [
   'glitchFilter',
   'anaglyphFilter',
   'ditherFilter',
+  'pixelateFilter',
   'phosphorFilter',
   'contourFilter',
   'cubifyFilter',
@@ -416,6 +420,11 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
   patchDitherFilter: (partial) =>
     set((s) => ({
       config: { ...s.config, ditherFilter: { ...s.config.ditherFilter, ...partial } },
+    })),
+
+  patchPixelateFilter: (partial) =>
+    set((s) => ({
+      config: { ...s.config, pixelateFilter: { ...s.config.pixelateFilter, ...partial } },
     })),
 
   patchPhosphorFilter: (partial) =>
@@ -661,6 +670,7 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         textureFilter: { ...DEFAULT_STUDIO_CONFIG.textureFilter, ...config.textureFilter },
         polaroidFilter: { ...DEFAULT_STUDIO_CONFIG.polaroidFilter, ...config.polaroidFilter },
         ditherFilter: { ...DEFAULT_STUDIO_CONFIG.ditherFilter, ...config.ditherFilter },
+        pixelateFilter: { ...DEFAULT_STUDIO_CONFIG.pixelateFilter, ...config.pixelateFilter },
         phosphorFilter: { ...DEFAULT_STUDIO_CONFIG.phosphorFilter, ...config.phosphorFilter },
         contourFilter: { ...DEFAULT_STUDIO_CONFIG.contourFilter, ...config.contourFilter },
         cubifyFilter: { ...DEFAULT_STUDIO_CONFIG.cubifyFilter, ...config.cubifyFilter },

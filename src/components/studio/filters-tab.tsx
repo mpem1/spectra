@@ -14,6 +14,7 @@ import { PhosphorFilterSection } from '@/components/studio/phosphor-section'
 import { ContourFilterSection } from '@/components/studio/contour-filter-section'
 import { CubifyFilterSection } from '@/components/studio/cubify-filter-section'
 import { DitherFilterSection } from '@/components/studio/dither-filter-section'
+import { PixelateFilterSection } from '@/components/studio/pixelate-filter-section'
 import { VignetteFilterSection } from '@/components/studio/vignette-filter-section'
 import { ShakeFilterSection } from '@/components/studio/shake-filter-section'
 import { StrobeFilterSection } from '@/components/studio/strobe-filter-section'
@@ -82,6 +83,11 @@ export function FiltersTab() {
       {/* Cubify — the picture rebuilt as big glossy 3D cubes (averaged
           colors with a beveled face under one light) */}
       <CubifyFilterSection />
+
+      {/* Pixelate — the retro game-console screen: chunky blocks + reduced
+          bit-depth palette (the 8-bit / 16-bit look) with an optional
+          Bayer dither riding the grid */}
+      <PixelateFilterSection />
 
       {/* Retro dither — chunky Bayer dot patterns (glowing blue poster,
           1-bit B&W, retro color, or custom duotone) with a bright-dot bloom */}

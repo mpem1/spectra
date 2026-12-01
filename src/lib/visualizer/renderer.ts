@@ -44,6 +44,7 @@ import { drawPolaroidFilter } from './polaroid-filter'
 import { drawPhosphorFilter } from './phosphor-filter'
 import { drawContourFilter } from './contour-filter'
 import { drawCubifyFilter } from './cubify-filter'
+import { drawPixelateFilter } from './pixelate-filter'
 import { drawKaleidoscopeFilter } from './kaleidoscope-filter'
 import { drawWaveWarpFilter } from './wave-warp-filter'
 import { drawVignetteFilter } from './vignette-filter'
@@ -327,6 +328,11 @@ export function renderFrame(rc: RenderContext, frame: AudioFrame, config: Studio
   // Cubify): one global light direction bevels every averaged-color cell.
   // Before the dither, which stays the outermost poster layer.
   drawCubifyFilter(rc, config.cubifyFilter, frame, transparent)
+  // Pixelate — the picture resampled onto a chunky block grid and snapped
+  // to a reduced bit-depth palette (the 8-bit / 16-bit console look, an
+  // optional Bayer dither riding the grid). Before the dither, which
+  // stays the outermost poster layer.
+  drawPixelateFilter(rc, config.pixelateFilter, frame, transparent)
   // Retro dither last — it re-quantizes the finished picture (glitches
   // included) into chunky Bayer dot patterns, so it always reads as the
   // outermost poster layer.
