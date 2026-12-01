@@ -2784,3 +2784,71 @@ chips (labels hidden in compact by design). Mobile 390x844: toolbar wraps, pill 
 its own row, spans + stripes + Editing badge + playhead render in the 38vh strip, cue
 list below. Console clean, page errors none, dev log clean, lint 0 errors (27
 pre-existing vendored-ffmpeg warnings).
+
+## 2026-XX-XX — Four independent element tracks: one element at a time
+### Ask
+"i was thinking style color filter lyrics were on their own timeline so we can transition
+one element at a time if needed" — the cue model captured all four groups into ONE cue
+and applyLookTimeline resolved only the LAST cue's owned sections, so a color-only cue
+at 0:20 silently killed a style-only cue's override from 0:10 (non-owned groups reverted
+to base). Per-element transitions were impossible to arrange cleanly.
+### The new model (src/lib/visualizer/types.ts + look-timeline.ts + store)
+- LookTimelineConfig.cues: LookCue[] -> tracks: Record<TimelineSection, LookSection[]>
+  with TimelineSection = 'style'|'color'|'filters'|'lyrics' and LookSection =
+  {id, time, name, look} — one element's slices only. Each track IS its own timeline:
+  the last section at/before the playhead on a track drives THAT element and nothing
+  else; a section holds until the next section on the SAME track (or the song's end).
+- applyLookTimeline rewritten: one independent scan per track, out built lazily
+  (out ??= {...config}) and allocation-free when nothing is active. Content pinning
+  (lyric lines, title text + schedule, barCount/smoothing, artwork) unchanged.
+- captureLookSection(config, track, name, time) captures ONE track's slices;
+  refreshLookSection(config, track, section) re-captures; freeSectionTime = the old
+  freeCueTime dodge logic per lane; newSectionId replaces newCueId. captureLookCue /
+  refreshLookCue / CueSections / LookCue are gone.
+- LEGACY MIGRATION in sanitizeTimeline: old {enabled, cues:[{sections flags, look}]}
+  expands into one per-track section per owned group (same times, slices split by
+  TIMELINE_SECTION_KEYS) — old saves / share links / IndexedDB projects keep switching
+  exactly the elements they used to. New shape passes through; garbage -> factory.
+- Store: addLookCue/patchLookCue/removeLookCue -> addLookSection(track, section) /
+  patchLookSection(track, id, partial) / removeLookSection(track, id), each sorting its
+  own lane; patchTimeline sorts any wholesale tracks. exporter.ts timelineTouchesSerato
+  reads tracks.style directly.
+### UI (timeline-tab.tsx rewritten)
+- FOUR-LANE STRIP (one component, two sizes): ruler on top, then one lane per track
+  (compact 22px lanes in a 112px strip; expanded 48px lanes, min block 72px). Blocks
+  are lane-colored (emerald/pink/cyan/amber palettes — SECTION_BLOCK static classes),
+  show name + fine start→end (expanded) or name + start (compact, tooltip has the
+  range), with per-lane BASE dashed zones before a lane's first section, lane labels
+  overlaying the left edge, and the playhead spanning all four lanes.
+- ALL GESTURES NOW PER-LANE: body drag moves a section within its lane (crossing a
+  neighbor re-sorts that lane), Alt-drag copies within the lane, left edge retimes the
+  section (clamped to prev+0.1), right edge retimes the NEXT SECTION ON THE SAME TRACK
+  (the shared boundary; last block has no right handle), corner button duplicates.
+  Trimming a color boundary can never move a style block again — different lanes.
+- CAPTURE ONE ELEMENT: per-track capture buttons in the compact card (4-dot row) AND
+  the expanded toolbar AND a 44px "Capture one track" grid replacing the old Owns
+  toggles in the dialog — capture at the playhead of just that element; "Capture all
+  tracks" creates one section per lane (the old full-look capture). The Owns toggle
+  system is GONE — a section IS one element now.
+- Selected-section editors (compact + dialog): lane badge, name, time + nudges +
+  At-playhead, holds-until-readout (within its lane), Jump/Refresh/Duplicate/Delete;
+  dialog keeps zoom/snap/transport/Now-editing pill (lane-colored dot)/section list
+  (all lanes flattened, time-ordered, lane dots)/keyboard (arrows ±0.1/±1s, Ctrl+D,
+  Delete). Live ring per lane — at any playhead each lane independently rings its
+  active section.
+### Verified (bun unit + browser 1600x900 + 390x844)
+- bun: applyLookTimeline forces serato at t=40 with a style section @0 (base untouched
+  in the source config); disabled -> base. sanitizeTimeline migrates a legacy cue pair
+  (Look A style+color @5, Look B filters @20) into three track sections and at t=25
+  resolves ALL THREE independently (serato + neonSplit + dither simultaneously — the
+  exact case the old engine got wrong); modern passthrough + garbage safe.
+- Browser: Style@0 + Color@20.3 + Filters@30.6 captured via per-track buttons; with
+  the panel style switched to Wave and the timeline ON the preview renders BARS (the
+  captured section wins) and OFF renders Wave (panel look) — toggle-proven per-track
+  override; live rings show Style + Color + Filters simultaneously at 0:40.7.
+- Strip: expanded renders 4 lanes with base zones (Color 0→20.3, Filters 0→30.6) and
+  lane labels; left-edge trim moved Color 20.3->18.5 (0.5s snap) with Style/Filters
+  untouched; body drag moved Filters 30.6->33.5; corner duplicate created "Color 1
+  copy"@23.5 inside the color lane; Escape mirrors all four blocks on the compact
+  strip; mobile renders lanes + editor. Console clean, page errors none, dev log
+  clean, lint 0 errors (27 pre-existing vendored-ffmpeg warnings).

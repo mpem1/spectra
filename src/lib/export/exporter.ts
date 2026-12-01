@@ -48,11 +48,12 @@ function timelineTouchesSerato(config: StudioConfig): boolean {
   if (config.visualizer.style === 'serato') return true
   const tl = config.timeline
   if (!tl?.enabled) return false
-  return tl.cues.some(
-    (cue) =>
-      cue.sections?.style === true &&
-      (cue.look as { visualizer?: { style?: string } } | undefined)?.visualizer?.style ===
-        'serato',
+  const styleTrack = tl.tracks?.style
+  if (!styleTrack) return false
+  return styleTrack.some(
+    (sec) =>
+      (sec.look as { visualizer?: { style?: string } } | undefined)?.visualizer?.style ===
+      'serato',
   )
 }
 

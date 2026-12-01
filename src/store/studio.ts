@@ -36,8 +36,6 @@ import {
   type PolaroidFilterConfig,
   type DitherFilterConfig,
   type PixelateFilterConfig,
-  type LookCue,
-  type LookTimelineConfig,
   type PhosphorFilterConfig,
   type ContourFilterConfig,
   type CubifyFilterConfig,
@@ -47,6 +45,9 @@ import {
   type ShakeFilterConfig,
   type StrobeFilterConfig,
   type ThermalFilterConfig,
+  type LookSection,
+  type LookTimelineConfig,
+  type TimelineSection,
 } from '@/lib/visualizer/types'
 import {
   exportMP4,
@@ -170,14 +171,18 @@ type StudioState = {
   patchStrobeFilter: (partial: Partial<StrobeFilterConfig>) => void
   /** Patches config.thermalFilter (the sensor-simulation filter) */
   patchThermalFilter: (partial: Partial<ThermalFilterConfig>) => void
-  /** Patches config.timeline (the look timeline's switch + wholesale cue list) */
+  /** Patches config.timeline (the look timeline's switch + wholesale tracks) */
   patchTimeline: (partial: Partial<LookTimelineConfig>) => void
-  /** Adds a look cue (the strip re-sorts by time) */
-  addLookCue: (cue: LookCue) => void
-  /** Patches one look cue by id (a moved cue re-sorts the strip) */
-  patchLookCue: (id: string, partial: Partial<Omit<LookCue, 'id'>>) => void
-  /** Removes one look cue by id */
-  removeLookCue: (id: string) => void
+  /** Adds a section to one element track (the lane re-sorts by time) */
+  addLookSection: (track: TimelineSection, section: LookSection) => void
+  /** Patches one section by track + id (a moved section re-sorts its lane) */
+  patchLookSection: (
+    track: TimelineSection,
+    id: string,
+    partial: Partial<Omit<LookSection, 'id'>>,
+  ) => void
+  /** Removes one section by track + id */
+  removeLookSection: (track: TimelineSection, id: string) => void
   /** Patches config.layers (the layers-vs-filters options) */
   patchLayers: (partial: Partial<LayersConfig>) => void
   /** Adds an imported font file to the shared lyrics/title library */
@@ -303,10 +308,10 @@ function captureLook(config: StudioConfig): LookSnapshot {
   return structuredClone(snap) as LookSnapshot
 }
 
-/** The timeline strip is a time-ordered arrangement — cues are kept sorted
- *  ascending on every mutation (a dragged cue re-sorts in place). */
-function sortCues(cues: LookCue[]): LookCue[] {
-  return [...cues].sort((a, b) => a.time - b.time)
+/** Each track is a time-ordered arrangement — sections are kept sorted
+ *  ascending on every mutation (a dragged section re-sorts in place). */
+function sortSections(sections: LookSection[]): LookSection[] {
+  return [...sections].sort((a, b) => a.time - b.time)
 }
 
 export const useStudioStore = create<StudioState>()((set, get) => ({
@@ -496,39 +501,59 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         timeline: {
           ...s.config.timeline,
           ...partial,
-          ...(partial.cues ? { cues: sortCues(partial.cues) } : {}),
+          ...(partial.tracks
+            ? {
+                tracks: Object.fromEntries(
+                  Object.entries(partial.tracks).map(([k, v]) => [k, sortSections(v)]),
+                ) as LookTimelineConfig['tracks'],
+              }
+            : {}),
         },
       },
     })),
 
-  addLookCue: (cue) =>
-    set((s) => ({
-      config: {
-        ...s.config,
-        timeline: { ...s.config.timeline, cues: sortCues([...s.config.timeline.cues, cue]) },
-      },
-    })),
-
-  patchLookCue: (id, partial) =>
+  addLookSection: (track, section) =>
     set((s) => ({
       config: {
         ...s.config,
         timeline: {
           ...s.config.timeline,
-          cues: sortCues(
-            s.config.timeline.cues.map((c) => (c.id === id ? { ...c, ...partial } : c)),
-          ),
+          tracks: {
+            ...s.config.timeline.tracks,
+            [track]: sortSections([...s.config.timeline.tracks[track], section]),
+          },
         },
       },
     })),
 
-  removeLookCue: (id) =>
+  patchLookSection: (track, id, partial) =>
     set((s) => ({
       config: {
         ...s.config,
         timeline: {
           ...s.config.timeline,
-          cues: s.config.timeline.cues.filter((c) => c.id !== id),
+          tracks: {
+            ...s.config.timeline.tracks,
+            [track]: sortSections(
+              s.config.timeline.tracks[track].map((c) =>
+                c.id === id ? { ...c, ...partial } : c,
+              ),
+            ),
+          },
+        },
+      },
+    })),
+
+  removeLookSection: (track, id) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: {
+          ...s.config.timeline,
+          tracks: {
+            ...s.config.timeline.tracks,
+            [track]: s.config.timeline.tracks[track].filter((c) => c.id !== id),
+          },
         },
       },
     })),

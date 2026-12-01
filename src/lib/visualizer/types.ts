@@ -2444,49 +2444,38 @@ export interface StudioConfig {
 
 /* ------------------------------- Look timeline ------------------------------- */
 
-/**
- * Which section groups a look cue owns. A cue overrides EXACTLY the slices
- * its owned sections cover, from its start time until the next cue (the
- * panels' base look plays before the first cue and under every gap).
- */
-export interface CueSections {
-  /** Style tab — the visualizer card's style / shape / motion dials
-   *  (analysis settings and uploaded artwork are pinned to the base) */
-  style: boolean
-  /** Color tab — the five color tools (Neon Split, color grade, gradient
-   *  map, Exposure film stock, Halation) */
-  color: boolean
-  /** Filters tab — every full-frame filter plus the Layers switches */
-  filters: boolean
-  /** Lyrics tab — the lyrics + title card LOOK (fonts, fills, effects) —
-   *  never the lyric text/timing or the title's own schedule */
-  lyrics: boolean
-}
+/** The four independent element tracks the look timeline arranges. Each
+ *  track is its own timeline: a section on one track holds that element's
+ *  look until the NEXT section on the SAME track (or the song's end), so
+ *  one element can transition alone while the others keep playing. */
+export type TimelineSection = 'style' | 'color' | 'filters' | 'lyrics'
 
-/** One cue on the look timeline: a named snapshot of (a subset of) the
- *  current studio look that takes over the render at `time` seconds. */
-export interface LookCue {
+/** One section on one element's track: a named snapshot of that element's
+ *  look that takes over the render at `time` seconds and holds until the
+ *  next section on the same track. */
+export interface LookSection {
   id: string
-  /** Song time the cue takes over, seconds (cues are kept sorted ascending) */
+  /** Song time the section takes over, seconds (kept sorted ascending
+   *  within its track) */
   time: number
-  /** Chip label on the timeline strip */
+  /** Block label on the timeline lane */
   name: string
-  /** Which section groups this cue owns (and therefore overrides) */
-  sections: CueSections
-  /** The captured config slices — present only for the owned sections.
-   *  Content fields inside a captured slice (lyric lines, title text, the
-   *  title's own start/duration, analysis barCount/smoothing, uploaded
-   *  artwork) are pinned back to the base config at apply time, so a cue
-   *  is a LOOK, never a content or analysis change. */
+  /** The captured config slices for THIS element only. Content fields
+   *  inside a captured slice (lyric lines, title text, the title's own
+   *  start/duration, analysis barCount/smoothing, uploaded artwork) are
+   *  pinned back to the base config at apply time, so a section is a
+   *  LOOK, never a content or analysis change. */
   look: Partial<StudioConfig>
 }
 
-/** The look timeline — an ordered list of cues the render walks by song
- *  time. Disabled (or empty) = the panels' base look plays all the way
- *  through, exactly as before. */
+/** The look timeline — four ordered tracks (Style / Color / Filters /
+ *  Lyrics) the render walks by song time. Each track resolves
+ *  independently: the last section at or before the playhead on a track
+ *  drives that element, and nothing else. Disabled (or all-empty) = the
+ *  panels' base look plays all the way through, exactly as before. */
 export interface LookTimelineConfig {
   enabled: boolean
-  cues: LookCue[]
+  tracks: Record<TimelineSection, LookSection[]>
 }
 
 /* ------------------------------ Layers vs filters ----------------------------- */
@@ -3409,7 +3398,10 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     watermarkBlur: 0.5,
     layer: 'front',
   },
-  // The look timeline starts off with no cues — the base look plays all
-  // the way through until a cue is captured and the strip is switched on.
-  timeline: { enabled: false, cues: [] },
+  // The look timeline starts off with four empty tracks — the base look
+  // plays all the way through until a section is captured onto a track.
+  timeline: {
+    enabled: false,
+    tracks: { style: [], color: [], filters: [], lyrics: [] },
+  },
 }
