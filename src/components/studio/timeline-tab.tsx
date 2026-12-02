@@ -5,6 +5,8 @@ import {
   CalendarClock,
   Copy,
   Crosshair,
+  Link2,
+  Link2Off,
   Maximize2,
   Pause,
   PencilLine,
@@ -146,7 +148,14 @@ interface StripProps {
   seekSignal: number
   onSeek: (t: number) => void
   onSelect: (ref: SectionRef | null) => void
-  onSectionTime: (track: TimelineSection, id: string, time: number) => void
+  /** Patches one section (start time, hold end, both at once, …) — the
+   *  strip's single write channel to the store. */
+  onSectionPatch: (track: TimelineSection, id: string, partial: Partial<Omit<LookSection, 'id'>>) => void
+  /** LINKED MOVE: slide one section — and with it every section on all
+   *  four tracks — to a new time; the whole arrangement moves together. */
+  onShiftAll: (track: TimelineSection, id: string, targetTime: number) => void
+  /** True while the lanes are linked — blocks move together. */
+  linked: boolean
   onActiveChange: (map: Record<TimelineSection, string | null>) => void
   /** Duplicate a section (optional `at` pins the copy's start) — returns the copy's id. */
   onDuplicate: (track: TimelineSection, section: LookSection, at?: number) => string | null
@@ -164,6 +173,38 @@ interface DragState {
   lastT: number
   /** An Alt-drag copy: on drop it dodges to the first free slot. */
   altCopy: boolean
+  /** What the gesture writes: the section's start ('time'), the LAST
+   *  section's early end ('end'), or the whole linked arrangement
+   *  ('shift'). */
+  mode: 'time' | 'end' | 'shift'
+  /** The section's hold end at gesture start — set for a last-with-end
+   *  block so a body drag moves the WHOLE block (the end rides the same
+   *  delta). Null = the end does not move with this gesture. */
+  endAtStart: number | null
+}
+
+/** How far the WHOLE arrangement may slide before something leaves the
+ *  song: the earliest start on any lane (nothing below 0) and the
+ *  furthest hold (a last section's explicit `end` binds; everything else
+ *  binds at its own start). Snapshot values — under a uniform shift the
+ *  geometry is preserved, so they hold for the whole gesture. */
+function arrangementBounds(tracks: Record<TimelineSection, LookSection[]>): {
+  minStart: number
+  maxEnd: number
+} {
+  let minStart = Infinity
+  let maxEnd = -Infinity
+  for (const key of TIMELINE_SECTION_ORDER) {
+    const list = tracks[key]
+    for (let i = 0; i < list.length; i++) {
+      const sec = list[i]
+      if (sec.time < minStart) minStart = sec.time
+      const effEnd = i === list.length - 1 && sec.end != null ? sec.end : sec.time
+      if (effEnd > maxEnd) maxEnd = effEnd
+    }
+  }
+  if (minStart === Infinity) return { minStart: 0, maxEnd: 0 }
+  return { minStart, maxEnd: Math.max(maxEnd, minStart) }
 }
 
 /**
@@ -187,7 +228,9 @@ function TimelineStrip({
   seekSignal,
   onSeek,
   onSelect,
-  onSectionTime,
+  onSectionPatch,
+  onShiftAll,
+  linked,
   onActiveChange,
   onDuplicate,
 }: StripProps) {
@@ -239,12 +282,20 @@ function TimelineStrip({
       if (playheadRef.current) playheadRef.current.style.left = `${px}px`
       if (bubbleRef.current) bubbleRef.current.textContent = formatTimeFine(t)
       // Track which section is live per lane: the last one at or before the
-      // playhead. State only changes on section boundaries — a few times per
-      // song across all four lanes.
+      // playhead — unless that last section ends early, in which case the
+      // base look takes over past its end (the engine applies the same
+      // rule frame-exactly). State only changes on section boundaries — a
+      // few times per song across all four lanes.
       const act: Record<TimelineSection, string | null> = { ...EMPTY_ACTIVE }
       for (const section of TIMELINE_SECTION_ORDER) {
-        for (const sec of tracksRef.current[section]) {
-          if (sec.time <= t + 1e-6) act[section] = sec.id
+        const list = tracksRef.current[section]
+        for (let i = 0; i < list.length; i++) {
+          const sec = list[i]
+          if (sec.time > t + 1e-6) break
+          act[section] = sec.id
+          if (i === list.length - 1 && sec.end != null && t > sec.end + 1e-6) {
+            act[section] = null
+          }
         }
       }
       if (!sameActive(act, activeRef.current)) {
@@ -372,7 +423,23 @@ function TimelineStrip({
       if (snap) t = Math.round(t / SNAP_STEP) * SNAP_STEP
       t = Math.max(drag.min, Math.min(drag.max, t))
       drag.lastT = t
-      onSectionTime(drag.track, drag.id, t)
+      if (drag.mode === 'end') {
+        // Trimming the LAST section's early end — the moment the base
+        // look takes the element back.
+        onSectionPatch(drag.track, drag.id, { end: t })
+      } else if (drag.mode === 'shift') {
+        // Linked lanes: this section — and every other block on all four
+        // lanes — slides to t. The store shifts the whole arrangement by
+        // the same delta, geometry preserved.
+        onShiftAll(drag.track, drag.id, t)
+      } else if (drag.endAtStart != null) {
+        // Body drag of a last-with-end block: the block keeps its length,
+        // the end rides the same delta (clamped inside the song).
+        const end = Math.min(duration, Math.max(t + 0.1, drag.endAtStart + (t - drag.startTime)))
+        onSectionPatch(drag.track, drag.id, { time: t, end })
+      } else {
+        onSectionPatch(drag.track, drag.id, { time: t })
+      }
     }
     const onUp = () => {
       const drag = dragRef.current
@@ -380,12 +447,19 @@ function TimelineStrip({
       // a tie silently makes the earlier section inert — so the final time
       // is nudged to the first free slot from wherever it landed (free
       // spots pass through untouched; an unmoved drop walks just past its
-      // own original).
+      // own original). A copied last-with-end block keeps its length: the
+      // end rides the dodge delta too.
       if (drag?.altCopy) {
-        onSectionTime(
+        const freeT = freeSectionTime(tracksRef.current[drag.track], drag.lastT, duration, drag.id)
+        onSectionPatch(
           drag.track,
           drag.id,
-          freeSectionTime(tracksRef.current[drag.track], drag.lastT, duration, drag.id),
+          drag.endAtStart != null
+            ? {
+                time: freeT,
+                end: Math.min(duration, Math.max(freeT + 0.1, drag.endAtStart + (freeT - drag.startTime))),
+              }
+            : { time: freeT },
         )
       }
       dragRef.current = null
@@ -400,18 +474,29 @@ function TimelineStrip({
 
   // Dragging the block's BODY moves the section along its whole lane —
   // crossing a neighbor re-sorts, so this is the reorder gesture too.
-  // Alt starts a drag of a fresh copy instead: the copy is created at the
-  // original's own time (an identical look, so nothing visibly jumps),
-  // rides the pointer, and the original pops back underneath. The classic
-  // option-drag duplicate.
+  // With the lanes LINKED, dragging any block slides the whole four-lane
+  // arrangement instead (Alt is a plain move while linked — unlink to
+  // copy a single element). Alt starts a drag of a fresh copy otherwise:
+  // the copy is created at the original's own time (an identical look, so
+  // nothing visibly jumps), rides the pointer, and the original pops back
+  // underneath. The classic option-drag duplicate.
   const onBlockPointerDown = (
     e: React.PointerEvent,
     track: TimelineSection,
-    section: LookSection,
+    sections: LookSection[],
+    index: number,
   ) => {
     e.stopPropagation()
+    const section = sections[index]
+    if (!section) return
     onSelect({ track, id: section.id })
-    if (e.altKey) {
+    const isLast = index === sections.length - 1
+    const endAtStart = isLast ? section.end : null
+    // A last-with-end block keeps its length while dragged (the end rides
+    // along), so its start can only travel as far as the end stays inside
+    // the song.
+    const blockLen = endAtStart != null ? endAtStart - section.time : 0
+    if (e.altKey && !linked) {
       const copyId = onDuplicate(track, section, section.time)
       if (copyId) {
         beginDrag({
@@ -420,11 +505,34 @@ function TimelineStrip({
           startTime: section.time,
           startX: e.clientX,
           min: 0,
-          max: Math.max(0.1, duration - 0.01),
+          max: Math.max(section.time, duration - 0.01 - blockLen),
           lastT: section.time,
           altCopy: true,
+          mode: 'time',
+          endAtStart,
         })
       }
+      return
+    }
+    if (linked) {
+      // LINKED LANES: the bounds freeze at gesture start — uniform shifts
+      // preserve geometry, so the earliest start / furthest hold travel
+      // with the group and nothing can leave the song.
+      const { minStart, maxEnd } = arrangementBounds(tracksRef.current)
+      const min = section.time - minStart
+      const max = Math.max(min, Math.min(section.time + duration - maxEnd, duration - 0.01))
+      beginDrag({
+        track,
+        id: section.id,
+        startTime: section.time,
+        startX: e.clientX,
+        min,
+        max,
+        lastT: section.time,
+        altCopy: false,
+        mode: 'shift',
+        endAtStart: null,
+      })
       return
     }
     beginDrag({
@@ -433,19 +541,23 @@ function TimelineStrip({
       startTime: section.time,
       startX: e.clientX,
       min: 0,
-      max: Math.max(0.1, duration - 0.01),
+      max: Math.max(section.time, duration - 0.01 - blockLen),
       lastT: section.time,
       altCopy: false,
+      mode: 'time',
+      endAtStart,
     })
   }
 
   // The block's EDGE handles trim the section IN PLACE within its lane:
   // the left edge moves this section's own start (the lane's base zone or
   // the previous section hands over territory), the right edge moves the
-  // NEXT section on the SAME track (the last section holds to the song's
-  // end, so it has no right handle). Both clamp between the lane's
-  // neighbors — trimming never reorders, and it never touches another
-  // track's timing.
+  // NEXT section on the SAME track (the boundary between the two holds).
+  // The LAST section's right edge is different: it sets the section's
+  // EARLY END — drag it in and the base look takes the element back from
+  // that moment, so a hold never has to ride to the song's end. Trims
+  // clamp between the lane's neighbors — they never reorder, and they
+  // never touch another track's timing.
   const onTrimPointerDown = (
     e: React.PointerEvent,
     track: TimelineSection,
@@ -459,23 +571,54 @@ function TimelineStrip({
     if (!section) return
     onSelect({ track, id: section.id })
     const dur = Math.max(0.1, duration)
+    const isLast = index === sections.length - 1
     const prevTime = index > 0 ? sections[index - 1].time : 0
     const next = sections[index + 1]
     if (side === 'left') {
+      // A last-with-end section cannot drag its start across its own
+      // early end — that boundary is the lane's hand-back to base.
+      const rightBound = next
+        ? next.time - 0.1
+        : isLast && section.end != null
+          ? section.end
+          : dur - 0.01
+      const min = index === 0 ? 0 : prevTime + 0.1
       beginDrag({
         track,
         id: section.id,
         startTime: section.time,
         startX: e.clientX,
-        min: index === 0 ? 0 : prevTime + 0.1,
-        max: Math.max(0.1, Math.min(next ? next.time - 0.1 : dur - 0.01, dur - 0.01)),
+        min,
+        max: Math.max(min, Math.min(rightBound, dur - 0.01)),
         lastT: section.time,
         altCopy: false,
+        mode: 'time',
+        endAtStart: null,
       })
       return
     }
-    if (!next) return
-    const afterNext = index + 2 < sections.length ? sections[index + 2].time : dur
+    if (!next) {
+      // LAST SECTION, right edge: set the early end. The boundary starts
+      // wherever the hold ends today (the song's end for a full-length
+      // hold) and follows the pointer; the base look returns from there.
+      const endStart = section.end ?? dur
+      beginDrag({
+        track,
+        id: section.id,
+        startTime: endStart,
+        startX: e.clientX,
+        min: Math.min(section.time + 0.1, endStart),
+        max: dur,
+        lastT: endStart,
+        altCopy: false,
+        mode: 'end',
+        endAtStart: null,
+      })
+      return
+    }
+    // Right edge with a successor: retimes the NEXT section — and a
+    // last-with-end successor cannot cross its own early end.
+    const afterNext = index + 2 < sections.length ? sections[index + 2].time : next.end ?? dur
     beginDrag({
       track,
       id: next.id,
@@ -485,6 +628,8 @@ function TimelineStrip({
       max: Math.max(section.time + 0.2, Math.min(afterNext - 0.1, dur - 0.01)),
       lastT: next.time,
       altCopy: false,
+      mode: 'time',
+      endAtStart: null,
     })
   }
 
@@ -499,7 +644,7 @@ function TimelineStrip({
     <div
       ref={scrollRef}
       role="group"
-      aria-label="Look timeline lanes — one lane per element track. Click or drag to scrub, drag a block to move it, drag a block's edge to trim its hold, Alt-drag or the corner button to duplicate"
+      aria-label="Look timeline lanes — one lane per element track. Click or drag to scrub, drag a block to move it (all lanes together while linked), drag a block's edge to trim its hold — the last block's right edge sets where the base look returns. Alt-drag or the corner button to duplicate"
       onPointerDown={onStripPointerDown}
       className={cn(
         'cursor-crosshair select-none rounded-lg border border-zinc-800 bg-zinc-950/70',
@@ -532,6 +677,11 @@ function TimelineStrip({
         {/* One lane per element track */}
         {TIMELINE_SECTION_ORDER.map((section, laneIdx) => {
           const list = tracks[section]
+          const lastSec = list.length > 0 ? list[list.length - 1] : null
+          // The last block's early end — past it the lane's base look
+          // returns, so the leftover territory gets a base zone too.
+          const tailStarts =
+            lastSec && lastSec.end != null && lastSec.end < duration - 0.01 ? lastSec.end : null
           const laneLabel = (
             <span
               aria-hidden
@@ -562,11 +712,29 @@ function TimelineStrip({
                 </div>
               ) : null}
 
+              {/* Base zone again after an early-ended last block — the
+                  element hands back to the base look from here on */}
+              {expanded && tailStarts != null ? (
+                <div
+                  className="absolute bottom-0 top-0 rounded-md border border-dashed border-zinc-700/80 bg-zinc-900/50"
+                  style={{
+                    left: `${tailStarts * pxPerSec + 2}px`,
+                    width: `${Math.max(0, (duration - tailStarts) * pxPerSec - 4)}px`,
+                  }}
+                >
+                  <span className="absolute bottom-0.5 right-1.5 text-[9px] uppercase tracking-wide text-zinc-500">
+                    Base
+                  </span>
+                </div>
+              ) : null}
+
               {/* Blocks — drag the body to move (Alt drags a copy), drag an
                   edge to trim the hold within this lane, corner button to
                   duplicate. */}
               {list.map((sec, i) => {
-                const nextTime = i + 1 < list.length ? list[i + 1].time : duration
+                const isLast = i === list.length - 1
+                const endedEarly = isLast && sec.end != null && sec.end < duration - 0.01
+                const nextTime = isLast ? (sec.end ?? duration) : list[i + 1].time
                 const span = Math.max(duration * 0.015, nextTime - sec.time)
                 const isSelected = selected?.track === section && selected.id === sec.id
                 const live = liveRing && active[section] === sec.id
@@ -586,9 +754,10 @@ function TimelineStrip({
                       data-cue-chip
                       role="button"
                       tabIndex={0}
-                      aria-label={`${TIMELINE_SECTION_LABELS[section]} section "${sec.name}" at ${formatTimeFine(sec.time)} — holds until ${formatTimeFine(nextTime)}. Drag to move, drag an edge to trim, Enter selects and jumps.`}
-                      title={`${sec.name} — ${formatTimeFine(sec.time)} → ${formatTimeFine(nextTime)}`}
-                      onPointerDown={(e) => onBlockPointerDown(e, section, sec)}
+                      aria-label={`${TIMELINE_SECTION_LABELS[section]} section "${sec.name}" at ${formatTimeFine(sec.time)} — ${endedEarly ? `holds until ${formatTimeFine(sec.end ?? 0)}, the base look returns after` : `holds until ${formatTimeFine(nextTime)}`}. Drag to move, drag an edge to trim, Enter selects and jumps.`}
+                      title={`${sec.name} — ${formatTimeFine(sec.time)} → ${formatTimeFine(nextTime)}${endedEarly ? ' · base look returns after' : ''}`}
+                      onPointerDown={(e) => onBlockPointerDown(e, section, list, i)}
+                      style={endedEarly ? { borderRightStyle: 'dashed' } : undefined}
                       onKeyDown={(e) => {
                         if (e.key !== 'Enter') return
                         e.preventDefault()
@@ -611,9 +780,10 @@ function TimelineStrip({
                       ) : null}
                       {/* Edge trim handles — the left edge retimes this
                           section, the right edge retimes the NEXT one on
-                          this track (the boundary between the two holds);
-                          the last section holds to the song's end, so it
-                          carries no right handle. */}
+                          this track (the boundary between the two holds).
+                          The LAST section's right edge sets its early end:
+                          drag it in and the base look takes the element
+                          back from that moment. */}
                       <div
                         aria-hidden
                         onPointerDown={(e) => onTrimPointerDown(e, section, list, i, 'left')}
@@ -625,19 +795,20 @@ function TimelineStrip({
                           style={{ background: SECTION_HEX[section] }}
                         />
                       </div>
-                      {i + 1 < list.length ? (
-                        <div
-                          aria-hidden
-                          onPointerDown={(e) => onTrimPointerDown(e, section, list, i, 'right')}
-                          className="absolute inset-y-0 right-0 flex cursor-ew-resize items-center justify-end"
-                          style={{ width: expanded ? '12px' : '10px' }}
-                        >
-                          <span
-                            className="h-[55%] w-1 rounded-full opacity-30 transition-opacity group-hover:opacity-90"
-                            style={{ background: SECTION_HEX[section] }}
-                          />
-                        </div>
-                      ) : null}
+                      <div
+                        aria-hidden
+                        onPointerDown={(e) => onTrimPointerDown(e, section, list, i, 'right')}
+                        className="absolute inset-y-0 right-0 flex cursor-ew-resize items-center justify-end"
+                        style={{ width: expanded ? '12px' : '10px' }}
+                      >
+                        <span
+                          className={cn(
+                            'h-[55%] w-1 rounded-full transition-opacity group-hover:opacity-90',
+                            endedEarly ? 'opacity-90' : 'opacity-30',
+                          )}
+                          style={{ background: SECTION_HEX[section] }}
+                        />
+                      </div>
                       <span
                         className={cn(
                           'truncate font-medium leading-tight',
@@ -723,6 +894,7 @@ export function TimelineTab() {
   const addLookSection = useStudioStore((s) => s.addLookSection)
   const patchLookSection = useStudioStore((s) => s.patchLookSection)
   const removeLookSection = useStudioStore((s) => s.removeLookSection)
+  const shiftLookTimeline = useStudioStore((s) => s.shiftLookTimeline)
 
   const [selected, setSelected] = useState<SectionRef | null>(null)
   const [active, setActive] = useState<Record<TimelineSection, string | null>>(EMPTY_ACTIVE)
@@ -734,15 +906,21 @@ export function TimelineTab() {
 
   const duration = audioMeta?.duration && audioMeta.duration > 0.5 ? audioMeta.duration : FALLBACK_DURATION
   const tracks = timeline.tracks
+  const linked = timeline.linkTracks
   const totalCount = TIMELINE_SECTION_ORDER.reduce((n, s) => n + tracks[s].length, 0)
   const selTrack = selected?.track ?? null
   const selSection = selected ? tracks[selected.track].find((c) => c.id === selected.id) ?? null : null
-  // The selected section's hold: it runs from its start until the next
-  // section on the SAME track (or the song's end) — the exact span the
-  // edge handles trim, and nothing else changes with it.
+  // The selected section's hold: from its start until the next section on
+  // the SAME track — or, for the lane's last block, until its early end
+  // (null = holds to the song's end).
   const selList = selTrack ? tracks[selTrack] : []
   const selIndex = selSection ? selList.findIndex((c) => c.id === selSection.id) : -1
-  const selectedEnd = selSection ? (selIndex + 1 < selList.length ? selList[selIndex + 1].time : duration) : 0
+  const selIsLast = selSection ? selIndex === selList.length - 1 : false
+  const selectedEnd = selSection
+    ? selIsLast
+      ? selSection.end ?? duration
+      : selList[selIndex + 1].time
+    : 0
   const selectedSpan = selSection ? Math.max(0, selectedEnd - selSection.time) : 0
 
   /* ------------------------------- transport ------------------------------- */
@@ -771,12 +949,42 @@ export function TimelineTab() {
     [duration],
   )
 
-  const onSectionTime = useCallback(
-    (track: TimelineSection, id: string, time: number) => {
-      patchLookSection(track, id, { time })
+  const onSectionPatch = useCallback(
+    (track: TimelineSection, id: string, partial: Partial<Omit<LookSection, 'id'>>) => {
+      patchLookSection(track, id, partial)
     },
     [patchLookSection],
   )
+
+  const onShiftAll = useCallback(
+    (track: TimelineSection, id: string, targetTime: number) => {
+      shiftLookTimeline(track, id, targetTime)
+    },
+    [shiftLookTimeline],
+  )
+
+  /** Link / unlink the four lanes: linked, dragging or nudging any block
+   *  slides all four tracks together; unlinked, each lane moves alone. */
+  const toggleLinked = (next: boolean) => {
+    patchTimeline({ linkTracks: next })
+    toast.success(next ? 'Tracks linked — all four lanes move together' : 'Tracks unlinked — each lane moves alone', {
+      description: next
+        ? 'Drag any block and every block on all four lanes slides by the same amount — the arrangement moves as one. Unlink to copy a single element with Alt-drag.'
+        : 'Blocks move within their own lane again — drag, trim and copy one element at a time.',
+    })
+  }
+
+  /** Sets the selected section's early end (null = hold to the song's
+   *  end). The end never crosses the section's own start. */
+  const patchSectionEnd = (track: TimelineSection, section: LookSection, v: number | null) => {
+    if (v == null) {
+      patchLookSection(track, section.id, { end: null })
+      return
+    }
+    patchLookSection(track, section.id, {
+      end: Math.max(Math.min(v, duration), section.time + 0.1),
+    })
+  }
 
   /* -------------------------------- actions -------------------------------- */
 
@@ -801,7 +1009,7 @@ export function TimelineTab() {
     if (firstId) setSelected(firstId)
     setSeekSignal((s) => s + 1)
     toast.success(`${name} captured on all four tracks`, {
-      description: `Style, Color, Filters and Lyrics all switch at ${formatTimeFine(t)} — capture a single track below to move one element alone.`,
+      description: `Style, Color, Filters and Title card all switch at ${formatTimeFine(t)} — capture a single track below to move one element alone.`,
     })
   }
 
@@ -831,10 +1039,17 @@ export function TimelineTab() {
   // inert. Returns the copy's id so an Alt-drag can ride the pointer from
   // the moment it's born.
   const duplicateSection = (track: TimelineSection, section: LookSection, at?: number): string | null => {
+    const copyTime = freeSectionTime(tracks[track], at ?? section.time + 5, duration, section.id)
     const copy: LookSection = {
       ...structuredClone(section),
       id: newSectionId(),
-      time: freeSectionTime(tracks[track], at ?? section.time + 5, duration, section.id),
+      time: copyTime,
+      // A copied block keeps its length: an early-ended section's end
+      // rides the same delta (and stays inside the song).
+      end:
+        section.end != null
+          ? Math.min(duration, Math.max(copyTime + 0.1, section.end + (copyTime - section.time)))
+          : null,
       name: `${section.name} copy`,
     }
     addLookSection(track, copy)
@@ -899,6 +1114,11 @@ export function TimelineTab() {
     e.preventDefault()
     e.stopPropagation()
     const dt = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1)
+    if (linked) {
+      // Linked lanes: the nudge slides the whole arrangement.
+      shiftLookTimeline(selTrack, selSection.id, clampTime(selSection.time + dt, duration))
+      return
+    }
     patchLookSection(selTrack, selSection.id, { time: clampTime(selSection.time + dt, duration) })
   }
 
@@ -930,8 +1150,8 @@ export function TimelineTab() {
           </div>
         </div>
         <p className="text-[11px] leading-snug text-zinc-600">
-          Four tracks — Style, Color, Filters, Lyrics — each with its own
-          timeline. Capture one track at the playhead to move just that
+          Four tracks — Style, Color, Filters, Title card — each with its
+          own timeline. Capture one track at the playhead to move just that
           element, or all four at once. Hit Expand for the full editor.
         </p>
 
@@ -978,6 +1198,23 @@ export function TimelineTab() {
           ))}
         </div>
 
+        {/* Link the lanes — move all four together or each on its own */}
+        <label className="flex min-h-9 items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5">
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            {timeline.linkTracks ? (
+              <Link2 className="size-3.5 text-amber-400" aria-hidden />
+            ) : (
+              <Link2Off className="size-3.5" aria-hidden />
+            )}
+            Move all four together
+          </span>
+          <Switch
+            checked={timeline.linkTracks}
+            onCheckedChange={toggleLinked}
+            aria-label="Link the four tracks — dragging or nudging any block moves all four lanes together"
+          />
+        </label>
+
         {totalCount > 0 && !timeline.enabled ? (
           <p className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-2.5 py-2 text-[10px] leading-snug text-amber-200/80">
             The strip is arranged but switched off — the base look plays all
@@ -998,7 +1235,9 @@ export function TimelineTab() {
           seekSignal={seekSignal}
           onSeek={seekTo}
           onSelect={setSelected}
-          onSectionTime={onSectionTime}
+          onSectionPatch={onSectionPatch}
+          onShiftAll={onShiftAll}
+          linked={timeline.linkTracks}
           onActiveChange={setActive}
           onDuplicate={duplicateSection}
         />
@@ -1006,7 +1245,9 @@ export function TimelineTab() {
         <p className="text-[10px] leading-snug text-zinc-600">
           Each lane is its own timeline: drag a block to retime it (snaps to{' '}
           {SNAP_STEP}s), drag its edges to trim the hold, Alt-drag to copy.
-          A section holds until the next one on its own lane.
+          A section holds until the next one on its lane — and the last
+          block on a lane can end early: its right edge sets where the base
+          look returns.
         </p>
 
         {totalCount === 0 ? (
@@ -1113,6 +1354,40 @@ export function TimelineTab() {
             </div>
           </div>
 
+          {selIsLast ? (
+            <div className="space-y-1">
+              <MicroLabel>Ends at{selSection.end == null ? ' (song end)' : ''}</MicroLabel>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={selSection.time + 0.1}
+                  max={duration}
+                  step={0.5}
+                  value={Number((selSection.end ?? duration).toFixed(2))}
+                  aria-label="Section end time in seconds — the moment the base look returns"
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    if (Number.isFinite(v)) patchSectionEnd(selTrack, selSection, v)
+                  }}
+                  className="h-9 w-24 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-sm tabular-nums text-zinc-200 outline-none focus:border-amber-500/60"
+                />
+                <button
+                  type="button"
+                  aria-label="Hold this section to the song's end — remove the early ending"
+                  onClick={() => patchSectionEnd(selTrack, selSection, null)}
+                  className="flex h-9 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-zinc-400 transition-colors hover:border-amber-500/60 hover:text-amber-300"
+                >
+                  Hold to song end
+                </button>
+                <span className="whitespace-nowrap text-[10px] leading-snug text-zinc-500">
+                  {selSection.end == null
+                    ? 'rides to the end of the song'
+                    : 'the base look returns after'}
+                </span>
+              </div>
+            </div>
+          ) : null}
+
           <p className="text-[10px] leading-snug text-zinc-600">
             Only the {TIMELINE_SECTION_LABELS[selTrack]} look changes at this
             moment — the other tracks keep playing their own timelines.
@@ -1141,12 +1416,13 @@ export function TimelineTab() {
             </DialogTitle>
             <DialogDescription className="text-xs text-zinc-500">
               Four lanes, four independent timelines: each block switches ONLY
-              its own element (Style / Color / Filters / Lyrics) from its
-              start until the next block on the same lane — so one element
-              can transition alone. Capture a single track at the playhead,
-              or all four at once. Drag a block&apos;s edges to trim its hold;
-              Alt-drag (or the corner button) duplicates. Exports switch on
-              the exact same frames.
+              its own element (Style / Color / Filters / the title card) from
+              its start until the next block on the same lane — so one
+              element can transition alone. The last block on a lane may end
+              early: drag its right edge in and the base look returns from
+              that moment. Link the lanes to move all four together, unlink
+              to move one; Alt-drag (or the corner button) duplicates.
+              Exports switch on the exact same frames.
             </DialogDescription>
           </DialogHeader>
 
@@ -1238,6 +1514,20 @@ export function TimelineTab() {
               />
             </label>
 
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+              {timeline.linkTracks ? (
+                <Link2 className="size-3.5 text-amber-400" aria-hidden />
+              ) : (
+                <Link2Off className="size-3.5" aria-hidden />
+              )}
+              Link lanes
+              <Switch
+                checked={timeline.linkTracks}
+                onCheckedChange={toggleLinked}
+                aria-label="Link the four lanes — dragging or nudging any block moves all four together"
+              />
+            </label>
+
             <div className="ml-auto flex items-center gap-2">
               {selSection && selTrack ? (
                 <button
@@ -1283,7 +1573,9 @@ export function TimelineTab() {
             seekSignal={seekSignal}
             onSeek={seekTo}
             onSelect={setSelected}
-            onSectionTime={onSectionTime}
+            onSectionPatch={onSectionPatch}
+            onShiftAll={onShiftAll}
+            linked={timeline.linkTracks}
             onActiveChange={setActive}
             onDuplicate={duplicateSection}
           />
@@ -1301,9 +1593,10 @@ export function TimelineTab() {
               </span>
             ))}
             <span className="ml-auto hidden md:inline">
-              Drag block edges to trim · Alt-drag copies · Arrows nudge ±0.1s
-              (Shift ±1s) · Ctrl/Cmd+D duplicate · Delete remove · Space
-              play/pause
+              Drag block edges to trim · the last block&apos;s right edge ends
+              it early · Alt-drag copies (unlink first) · Arrows nudge ±0.1s
+              (Shift ±1s — all lanes while linked) · Ctrl/Cmd+D duplicate ·
+              Delete remove · Space play/pause
             </span>
           </div>
 
@@ -1453,12 +1746,75 @@ export function TimelineTab() {
                   </button>
                 </div>
 
+                {selIsLast ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] uppercase tracking-wide text-zinc-500">Ends at</span>
+                    <input
+                      type="number"
+                      min={selSection.time + 0.1}
+                      max={duration}
+                      step={0.1}
+                      value={Number((selSection.end ?? duration).toFixed(2))}
+                      aria-label="Section end time in seconds — the moment the base look returns"
+                      onChange={(e) => {
+                        const v = Number(e.target.value)
+                        if (Number.isFinite(v)) patchSectionEnd(selTrack, selSection, v)
+                      }}
+                      className="h-9 w-24 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-sm tabular-nums text-zinc-200 outline-none focus:border-amber-500/60"
+                    />
+                    {[-1, -0.1, 0.1, 1].map((dt) => (
+                      <button
+                        key={dt}
+                        type="button"
+                        aria-label={`Move the section's end ${Math.abs(dt)} seconds ${dt < 0 ? 'earlier' : 'later'}`}
+                        onClick={() =>
+                          patchSectionEnd(selTrack, selSection, (selSection.end ?? duration) + dt)
+                        }
+                        className="h-8 rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 text-[10px] tabular-nums text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                      >
+                        {dt < 0 ? '−' : '+'}
+                        {Math.abs(dt) < 1 ? '0.1' : '1'}s
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      aria-label="Set this section's end to the current playhead"
+                      onClick={() =>
+                        patchSectionEnd(selTrack, selSection, getPreviewControls()?.getTime() ?? 0)
+                      }
+                      className="flex h-8 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-zinc-400 transition-colors hover:border-amber-500/60 hover:text-amber-300"
+                    >
+                      <Crosshair className="size-3" aria-hidden />
+                      At playhead
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Hold this section to the song's end — remove the early ending"
+                      onClick={() => patchSectionEnd(selTrack, selSection, null)}
+                      className={cn(
+                        'flex h-8 items-center gap-1 rounded-md border px-2 text-[10px] transition-colors',
+                        selSection.end == null
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                          : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-amber-500/60 hover:text-amber-300',
+                      )}
+                    >
+                      Hold to song end
+                    </button>
+                  </div>
+                ) : null}
+
                 <p className="text-[10px] leading-snug text-zinc-600">
                   The {TIMELINE_SECTION_LABELS[selTrack]} look takes over at{' '}
                   {formatTimeFine(selSection.time)} and holds until{' '}
                   {formatTimeFine(selectedEnd)} ({selectedSpan.toFixed(1)}s)
                   — drag the block&apos;s edges on its lane to trim the hold.
-                  The other three tracks keep playing untouched.
+                  {selIsLast
+                    ? ' This is the last block on its lane: its right edge (or the Ends-at field) decides where the base look returns — Hold to song end restores a full-length hold.'
+                    : ''}
+                  {timeline.linkTracks
+                    ? ' The lanes are linked: dragging or nudging this block slides all four together.'
+                    : ''}
+                  {' '}The other three tracks keep playing untouched.
                 </p>
               </div>
             ) : (

@@ -1,6 +1,6 @@
 /**
  * Look timeline — four independent element tracks (Style / Color /
- * Filters / Lyrics) whose sections switch the studio look by song time,
+ * Filters / Title card) whose sections switch the studio look by song time,
  * so one video changes its effects throughout the timeline and any ONE
  * element can transition alone while the others keep playing.
  *
@@ -20,6 +20,9 @@
  *     look. Each track resolves INDEPENDENTLY — the last section at or
  *     before the playhead on a track drives that element and nothing
  *     else, so a color change never disturbs the style and vice versa;
+ *   · a track's LAST section may end early (`end` set): past that moment
+ *     the base look takes the element back until the song finishes, so a
+ *     section never has to ride to the very end of the song;
  *   · content is never overridden: lyric lines/text, the title's own text
  *     and schedule, the analyser's bar count/smoothing and uploaded
  *     artwork always come from the base config, so a section is a LOOK,
@@ -35,8 +38,8 @@ import type { LookSection, LookTimelineConfig, StudioConfig, TimelineSection } f
 /**
  * The config keys each track owns, in capture order. The Filters track
  * carries the whole filter chain INCLUDING the Layers switches (the
- * Layers card lives on the Filters tab). The Lyrics track owns the lyrics
- * + title styling; the content fields are pinned at apply time.
+ * Layers card lives on the Filters tab). The Title card track owns the
+ * lyrics + title styling; the content fields are pinned at apply time.
  */
 export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof StudioConfig)[]> = {
   style: ['visualizer'],
@@ -73,11 +76,18 @@ export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof Stud
 
 export const TIMELINE_SECTION_ORDER: TimelineSection[] = ['style', 'color', 'filters', 'lyrics']
 
+/**
+ * Display names for the four lanes. The 'lyrics' key keeps its config
+ * key for saved projects, but the timeline calls the track "Title card" —
+ * the lyric LINES themselves have their own timestamped editor on the
+ * Lyrics tab, while this track switches the look that wraps them (the
+ * lyric styling and the title card).
+ */
 export const TIMELINE_SECTION_LABELS: Record<TimelineSection, string> = {
   style: 'Style',
   color: 'Color',
   filters: 'Filters',
-  lyrics: 'Lyrics',
+  lyrics: 'Title card',
 }
 
 /** Fresh, empty track record — the factory timeline shape. */
@@ -131,7 +141,9 @@ export function captureSectionSlices(
 }
 
 /** Capture the current look for ONE element: clones that track's slices
- *  out of the live config (content stripped) into a new track section. */
+ *  out of the live config (content stripped) into a new track section.
+ *  A fresh capture holds to the song's end (`end: null`) — trim its right
+ *  edge or use the editor's Ends-at row to hand back to base early. */
 export function captureLookSection(
   config: StudioConfig,
   section: TimelineSection,
@@ -141,6 +153,7 @@ export function captureLookSection(
   return {
     id: newSectionId(),
     time: Math.max(0, time),
+    end: null,
     name,
     look: captureSectionSlices(config, section),
   }
@@ -195,8 +208,10 @@ export function freeSectionTime(
  * The per-frame overlay: EACH track independently resolves its active
  * section (the LAST section on that track whose time has passed — tracks
  * are kept sorted; the scan tolerates unsorted input anyway) and overlays
- * that section's slices over the base look. Pure and allocation-free when
- * nothing is active (returns the same reference).
+ * that section's slices over the base look. A track's last section with
+ * an explicit `end` hands the element back to the base look past that
+ * moment. Pure and allocation-free when nothing is active (returns the
+ * same reference).
  */
 export function applyLookTimeline(config: StudioConfig, time: number): StudioConfig {
   const tl = config.timeline
@@ -207,11 +222,19 @@ export function applyLookTimeline(config: StudioConfig, time: number): StudioCon
     const list = tl.tracks[section]
     if (!list || list.length === 0) continue
     let active: LookSection | null = null
-    for (const sec of list) {
-      if (sec.time <= time + 1e-6) active = sec
-      else break
+    let activeIdx = -1
+    for (let i = 0; i < list.length; i++) {
+      const sec = list[i]
+      if (sec.time <= time + 1e-6) {
+        active = sec
+        activeIdx = i
+      } else break
     }
     if (!active) continue
+    // The track's LAST section may end early: past its `end` the base
+    // look takes this element back. Earlier sections' `end` values are
+    // ignored — their hold already ends at the next section's start.
+    if (activeIdx === list.length - 1 && active.end != null && time > active.end + 1e-6) continue
     for (const key of TIMELINE_SECTION_KEYS[section]) {
       const slice = (active.look as Record<string, unknown> | undefined)?.[key]
       if (slice && typeof slice === 'object') {
@@ -279,11 +302,19 @@ function looksLikeCue(value: unknown): value is {
   return typeof c.id === 'string' && typeof c.time === 'number' && typeof c.look === 'object'
 }
 
-/** Coerce one raw section entry to type. */
+/** Coerce one raw section entry to type. A garbage / missing `end`
+ *  collapses to null (hold to the song's end); a numeric one is clamped
+ *  to at least 0.1s of hold past the section's own start. */
 function toSection(item: Record<string, unknown>): LookSection {
+  const time = Number.isFinite(item.time) ? Math.max(0, item.time as number) : 0
+  const rawEnd = item.end
   return {
     id: item.id as string,
-    time: Number.isFinite(item.time) ? Math.max(0, item.time as number) : 0,
+    time,
+    end:
+      typeof rawEnd === 'number' && Number.isFinite(rawEnd)
+        ? Math.max(time + 0.1, rawEnd)
+        : null,
     name: typeof item.name === 'string' ? item.name : 'Section',
     look: (typeof item.look === 'object' && item.look !== null
       ? item.look
@@ -302,7 +333,11 @@ function toSection(item: Record<string, unknown>): LookSection {
  */
 export function sanitizeTimeline(input: unknown): LookTimelineConfig {
   const enabled = typeof input === 'object' && input !== null && (input as Record<string, unknown>).enabled === true
-  if (typeof input !== 'object' || input === null) return { enabled: false, tracks: emptyTracks() }
+  const linkTracks =
+    typeof input === 'object' && input !== null && (input as Record<string, unknown>).linkTracks === true
+  if (typeof input !== 'object' || input === null) {
+    return { enabled: false, linkTracks: false, tracks: emptyTracks() }
+  }
   const raw = input as Record<string, unknown>
 
   // Current shape: four track arrays.
@@ -317,7 +352,7 @@ export function sanitizeTimeline(input: unknown): LookTimelineConfig {
       }
       tracks[section].sort((a, b) => a.time - b.time)
     }
-    return { enabled, tracks }
+    return { enabled, linkTracks, tracks }
   }
 
   // Legacy shape: one flat cue list with per-group ownership flags —
@@ -339,14 +374,15 @@ export function sanitizeTimeline(input: unknown): LookTimelineConfig {
         tracks[section].push({
           id: newSectionId(),
           time,
+          end: null,
           name,
           look: look as Partial<StudioConfig>,
         })
       }
     }
     for (const section of TIMELINE_SECTION_ORDER) tracks[section].sort((a, b) => a.time - b.time)
-    return { enabled, tracks }
+    return { enabled, linkTracks, tracks }
   }
 
-  return { enabled, tracks: emptyTracks() }
+  return { enabled, linkTracks: false, tracks: emptyTracks() }
 }

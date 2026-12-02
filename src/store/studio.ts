@@ -57,7 +57,7 @@ import {
   type ExportMediaResult,
 } from '@/lib/export/exporter'
 import { transcodeMp4AudioToAac, muxWavIntoMp4 } from '@/lib/ffmpeg-wasm'
-import { sanitizeTimeline } from '@/lib/visualizer/look-timeline'
+import { sanitizeTimeline, TIMELINE_SECTION_ORDER } from '@/lib/visualizer/look-timeline'
 import { getEngine, getPreviewControls } from '@/components/studio/engine-registry'
 import { getPreviewCanvas } from '@/components/studio/canvas-registry'
 import { toast } from 'sonner'
@@ -183,6 +183,13 @@ type StudioState = {
   ) => void
   /** Removes one section by track + id */
   removeLookSection: (track: TimelineSection, id: string) => void
+  /** LINKED MOVE — slides one section to `targetTime` and shifts EVERY
+   *  section on ALL four tracks by the same delta: the whole arrangement
+   *  moves together with the block-by-block geometry preserved. Clamped
+   *  so nothing leaves the song: no start below 0, no hold past the
+   *  end (a last section's `end` rides along and stops at the boundary
+   *  with everything else). */
+  shiftLookTimeline: (track: TimelineSection, id: string, targetTime: number) => void
   /** Patches config.layers (the layers-vs-filters options) */
   patchLayers: (partial: Partial<LayersConfig>) => void
   /** Adds an imported font file to the shared lyrics/title library */
@@ -557,6 +564,53 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         },
       },
     })),
+
+  shiftLookTimeline: (track, id, targetTime) =>
+    set((s) => {
+      const tracks = s.config.timeline.tracks
+      const anchor = tracks[track].find((c) => c.id === id)
+      if (!anchor) return {}
+      // The delta the whole arrangement may take: bounded by the earliest
+      // start (nothing below 0) and the furthest hold (nothing past the
+      // song's end — a last section's explicit `end` binds, everything
+      // else binds at its own start).
+      const dur =
+        s.audioMeta?.duration && s.audioMeta.duration > 0.5 ? s.audioMeta.duration : Number.POSITIVE_INFINITY
+      let minStart = Infinity
+      let maxEnd = -Infinity
+      for (const key of TIMELINE_SECTION_ORDER) {
+        const list = tracks[key]
+        for (let i = 0; i < list.length; i++) {
+          const sec = list[i]
+          if (sec.time < minStart) minStart = sec.time
+          const effEnd = i === list.length - 1 && sec.end != null ? sec.end : sec.time
+          if (effEnd > maxEnd) maxEnd = effEnd
+        }
+      }
+      if (minStart === Infinity) return {}
+      const requested = targetTime - anchor.time
+      const delta = Math.max(-minStart, Math.min(dur - maxEnd, requested))
+      if (delta === 0) return {}
+      // Uniform shift — order is preserved, so no re-sort needed. Ends
+      // ride along and stay at least 0.1s past their own start.
+      const nextTracks = Object.fromEntries(
+        TIMELINE_SECTION_ORDER.map((key) => [
+          key,
+          tracks[key].map((sec) => {
+            const time = Math.max(0, sec.time + delta)
+            const end =
+              sec.end == null ? null : Math.max(time + 0.1, Math.min(dur, sec.end + delta))
+            return { ...sec, time, end }
+          }),
+        ]),
+      ) as LookTimelineConfig['tracks']
+      return {
+        config: {
+          ...s.config,
+          timeline: { ...s.config.timeline, tracks: nextTracks },
+        },
+      }
+    }),
 
   patchLayers: (partial) =>
     set((s) => ({

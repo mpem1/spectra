@@ -2852,3 +2852,81 @@ to base). Per-element transitions were impossible to arrange cleanly.
   copy"@23.5 inside the color lane; Escape mirrors all four blocks on the compact
   strip; mobile renders lanes + editor. Console clean, page errors none, dev log
   clean, lint 0 errors (27 pre-existing vendored-ffmpeg warnings).
+
+---
+
+Task ID: 8
+Agent: main orchestrator (Z.ai Code)
+Task: Look timeline — link the four lanes to move together or separately, rename the Lyrics
+  track to "Title card", and let the last block on a lane END EARLY instead of riding to the
+  song's end. User ask: "i want the ability to lock the 4 and move them together or separate
+  style color filters and lyrics in timeline also the lyrics should say title card rather
+  than just lyrics since lyrics has its own time line with timestamps and i dont like how i
+  can't move the track off the end of the track cause its locked on that end cause what if i
+  dont want to it last the entire duration ?"
+
+Root cause / gaps:
+- No way to move the four lanes as one arrangement — retiming everything meant dragging each
+  block lane by lane.
+- The track that switches the lyric/title LOOK was labeled "Lyrics", colliding with the
+  Lyrics tab's timestamped lyric-line editor (content), which is a different thing.
+- The last section on every lane was hard-wired to hold until the song's end: no right trim
+  handle, no way to hand the element back to the base look before the song finished.
+
+What changed:
+- SCHEMA (types.ts): LookSection gains `end: number | null` — the moment a section hands the
+  element BACK to the base look; only meaningful while it is the LAST section on its track
+  (a non-last section's hold already ends at the next start); null = holds to the song's end.
+  LookTimelineConfig gains `linkTracks: boolean` (default false); DEFAULT config updated.
+- ENGINE (look-timeline.ts): applyLookTimeline tracks the active section's index — if it is
+  the last on its track with `end` set and time > end, that track resolves to BASE (frame
+  exact, +1e-6 tolerance, allocation-free no-op path unchanged). captureLookSection seeds
+  end: null. sanitizeTimeline coerces `end` (garbage → null, clamped ≥ start+0.1) and
+  preserves `linkTracks`; the legacy cue migration seeds end: null so old saves / share
+  links / IndexedDB projects keep playing exactly as before. TIMELINE_SECTION_LABELS.lyrics
+  → "Title card" (config key 'lyrics' kept — one rename covers lane labels, capture
+  buttons, toasts, list rows, aria labels everywhere).
+- STORE (studio.ts): new shiftLookTimeline(track, id, targetTime) — the LINKED MOVE: slides
+  the anchor section to targetTime and shifts EVERY section on ALL four tracks by the same
+  delta (geometry preserved; order kept, no re-sort needed). Clamped globally: nothing below
+  0, nothing past the song (a last section's explicit end binds as the furthest hold); ends
+  ride the same delta and stay ≥ start+0.1, ≤ duration. Absolute-target semantics (recomputed
+  from the current anchor each pointermove) make it drift-free while clamped at a bound.
+- STRIP (timeline-tab.tsx): DragState grows mode ('time' | 'end' | 'shift') + endAtStart;
+  the write channel is now onSectionPatch(track, id, partial) so one pointermove can patch
+  time AND end together. LINKED body drag uses arrangementBounds() snapshot bounds + mode
+  'shift' → onShiftAll → store (Alt-drag is a plain move while linked — unlink to copy).
+  Unlinked body drag of a last-with-end block keeps its length (end rides the delta, start
+  clamped so the end stays inside the song). TRIMS: the LAST section now has a right edge —
+  mode 'end' sets the early end from wherever the hold ends today (the song's end for a
+  full-length hold), clamped to [start+0.1, duration]; a last-with-end successor bounds the
+  boundary trim before it; left trim of a last-with-end block can't cross its own end. The
+  ended-early block renders a dashed right border, a lit right handle, "holds until X · base
+  look returns after" in aria/title, and — expanded — a second BASE zone on the lane from
+  the early end to the song's end. The rAF live-ring tracker mirrors the engine: past a last
+  section's end the lane's live ring switches off.
+- EDITORS: selectedEnd/selIsLast now respect the early end (compact "holds until" line, the
+  Now-editing pill, the expanded span paragraph). Both editors gain an ENDS AT row for the
+  lane's last block (number field, −1/−0.1/+0.1/+1 nudges, At-playhead setter, "Hold to
+  song end" to clear; amber-highlighted while end == null). Keyboard nudge is linked-aware
+  (arrows slide the whole arrangement while linked). duplicateSection keeps a copied block's
+  length (end rides the dodge delta). Compact card + expanded toolbar both carry a
+  "Move all four together" / "Link lanes" switch (Link2/Link2Off icon flips with state,
+  toast explains the mode). Copy, hints, descriptions and the shortcut line rewritten for
+  Title card / early end / linked moves.
+- VERIFIED — bun engine check (16/16, temp script, deleted): disabled path returns the same
+  reference; serato@0 + waves@20-end@40 resolves serato@10, waves@30/39.99/40, BASE@40.01
+  and @55 (the exact ask); stale end on a non-last section ignored; sanitize keeps numeric
+  end, nulls garbage, clamps ≥ start+0.1, keeps linkTracks; legacy cues migrate with end
+  null + linkTracks false. Browser (1600×900 + 390×844): "Title card" on lane labels, all
+  capture buttons, lane legend and mobile; LINKED drag of Style moved ALL three lanes by the
+  same delta (4.9→21.0 / 19.8→35.8 / 31.5→47.5, snap on the anchor, geometry exact); linked
+  ArrowRight nudged all three +0.1 at once; unlink → drag/nudge moved ONLY Style; linked
+  drag-left clamped the whole group with Style at exactly 0:00.0 (Color 4.7, Filters 16.4 —
+  nothing left the song); the last-block right edge trimmed the early end (clamped at
+  start+0.1 when over-dragged), Ends-at input set 55 → dashed border + "base look returns
+  after" + tail BASE zone at 55/60 of the lane; Hold to song end restored 1:00.0 + solid
+  border; ends ride linked shifts (55 → 55.1); compact strip mirrored every mutation after
+  Escape; mobile renders lanes + link row + Ends-at row. Console clean, page errors none,
+  dev log clean, lint 0 errors (27 pre-existing vendored-ffmpeg warnings), tsc shows no new
+  errors in touched files (4 pre-existing casts verified identical at HEAD).

@@ -2458,6 +2458,11 @@ export interface LookSection {
   /** Song time the section takes over, seconds (kept sorted ascending
    *  within its track) */
   time: number
+  /** Song time the section hands the element BACK to the base look,
+   *  seconds. Only meaningful while this is the LAST section on its track
+   *  (a non-last section's hold already ends at the next section's start);
+   *  null = the section holds to the song's end, as it always has. */
+  end: number | null
   /** Block label on the timeline lane */
   name: string
   /** The captured config slices for THIS element only. Content fields
@@ -2469,12 +2474,16 @@ export interface LookSection {
 }
 
 /** The look timeline — four ordered tracks (Style / Color / Filters /
- *  Lyrics) the render walks by song time. Each track resolves
+ *  Title card) the render walks by song time. Each track resolves
  *  independently: the last section at or before the playhead on a track
  *  drives that element, and nothing else. Disabled (or all-empty) = the
  *  panels' base look plays all the way through, exactly as before. */
 export interface LookTimelineConfig {
   enabled: boolean
+  /** Link the four lanes: dragging / nudging any block slides ALL four
+   *  tracks by the same delta (the whole arrangement moves together,
+   *  block-by-block geometry preserved). False = every lane moves alone. */
+  linkTracks: boolean
   tracks: Record<TimelineSection, LookSection[]>
 }
 
@@ -3400,8 +3409,10 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   },
   // The look timeline starts off with four empty tracks — the base look
   // plays all the way through until a section is captured onto a track.
+  // Lanes start unlinked (each moves alone).
   timeline: {
     enabled: false,
+    linkTracks: false,
     tracks: { style: [], color: [], filters: [], lyrics: [] },
   },
 }
