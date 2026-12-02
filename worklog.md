@@ -2977,3 +2977,30 @@ What changed:
   Mobile 390×844: compact strip + editor render the gap (chips at correct geometry); the
   preview/transport sticky group overlapping scrolled content is pre-existing max-lg:sticky
   behavior, untouched. Console clean, page errors none.
+
+---
+
+Task ID: 2
+Agent: main orchestrator (Z.ai Code)
+Task: Timeline — the Clear button next to Capture says what it does. User: "the clear
+button next to catpure should say clear all its so much larger than the delete button
+i over looked again".
+
+Work Log:
+- Context recovery first: git log + code read confirmed the whole prior backlog was
+  already implemented and committed (1481ba3 = Title card rename + last-block early
+  end + linked lanes; 98cc406 = per-block early end/gaps + size-7 trash buttons);
+  working tree was clean. Only the new ask remained.
+- THE FIX — the compact card's wipe button (grid row with 'Capture all tracks') read
+  just 'Clear' while it actually removes EVERY section from ALL FOUR tracks; its
+  h-11 size made it read as a capture-adjacent action, so its scope was overlooked
+  twice. Text is now 'Clear all' (matching the Lyrics tab's existing 'Clear all'
+  button casing) and the aria-label spells the scope out: 'Clear all — remove every
+  section from every track'. Geometry unchanged (h-11, px-3, Trash2 size-3.5), the
+  row is grid-cols-[1fr_auto] so the longer label just widens the auto column.
+- VERIFIED — lint 0 errors (27 pre-existing vendored-ffmpeg warnings). Browser
+  1600×900: button reads 'Clear all' + full-scope aria, disabled at 0 sections;
+  captured Cue 1 on all four tracks + a Color-only section (5 sections live), one
+  click wiped every lane (blocks gone, 'No sections yet' restored, button disabled
+  again). Mobile 390×844: 95×44px button beside the 201px Capture button, no
+  horizontal overflow. Console clean, page errors none, dev log clean.

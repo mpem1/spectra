@@ -1237,7 +1237,7 @@ export function TimelineTab() {
           </button>
           <button
             type="button"
-            aria-label="Remove every section from every track"
+            aria-label="Clear all — remove every section from every track"
             disabled={totalCount === 0}
             onClick={() => {
               patchTimeline({ tracks: { style: [], color: [], filters: [], lyrics: [] } })
@@ -1246,7 +1246,7 @@ export function TimelineTab() {
             className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200 disabled:pointer-events-none disabled:opacity-40"
           >
             <Trash2 className="size-3.5" aria-hidden />
-            Clear
+            Clear all
           </button>
         </div>
 
