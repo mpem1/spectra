@@ -29,6 +29,17 @@ import {
 } from '@/lib/visualizer/look-timeline'
 import { useStudioStore } from '@/store/studio'
 import { getPreviewControls } from '@/components/studio/engine-registry'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
@@ -1034,6 +1045,29 @@ export function TimelineTab() {
     })
   }
 
+  /** Wipe EVERY track after the confirm dialog said yes. The pre-wipe
+   *  arrangement is snapshotted first and handed to the toast's Undo
+   *  action — one tap puts every block back exactly where it was. */
+  const clearAllSections = () => {
+    const snapshot = structuredClone(useStudioStore.getState().config.timeline.tracks)
+    const count = totalCount
+    patchTimeline({ tracks: { style: [], color: [], filters: [], lyrics: [] } })
+    setSelected(null)
+    toast.success(`Timeline cleared — ${count} section${count === 1 ? '' : 's'} removed`, {
+      description: 'All four tracks are empty again — the base look plays the whole way through.',
+      // The undo window gets real breathing room — a 4s toast is gone
+      // before you can reach it.
+      duration: 8000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          patchTimeline({ tracks: snapshot })
+          toast.success('Timeline restored', { description: `All ${count} section${count === 1 ? '' : 's'} are back exactly where they were.` })
+        },
+      },
+    })
+  }
+
   /** Delete a section from its lane (the corner trash button on the
    *  strip's blocks). Selection clears only when the deleted block was
    *  the one being edited. */
@@ -1235,19 +1269,40 @@ export function TimelineTab() {
             <Crosshair className="size-4" aria-hidden />
             Capture all tracks
           </button>
-          <button
-            type="button"
-            aria-label="Clear all — remove every section from every track"
-            disabled={totalCount === 0}
-            onClick={() => {
-              patchTimeline({ tracks: { style: [], color: [], filters: [], lyrics: [] } })
-              setSelected(null)
-            }}
-            className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200 disabled:pointer-events-none disabled:opacity-40"
-          >
-            <Trash2 className="size-3.5" aria-hidden />
-            Clear all
-          </button>
+          {/* Clear all — asks first, and the toast that follows carries Undo */}
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <button
+                type="button"
+                aria-label="Clear all — remove every section from every track (asks first, undoable)"
+                disabled={totalCount === 0}
+                className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200 disabled:pointer-events-none disabled:opacity-40"
+              >
+                <Trash2 className="size-3.5" aria-hidden />
+                Clear all
+              </button>
+            </AlertDialogTrigger>
+            <AlertDialogContent className="dark w-[calc(100vw-2rem)] max-w-sm rounded-xl border-zinc-800 bg-zinc-950 sm:w-full">
+              <AlertDialogHeader>
+                <AlertDialogTitle className="text-zinc-100">Clear all sections?</AlertDialogTitle>
+                <AlertDialogDescription className="text-zinc-400">
+                  This removes every section from all four tracks — {totalCount} total. The base look then plays the whole way through. You can undo right after from the toast.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel className="rounded-lg border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100">
+                  Keep them
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  className="rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/30 hover:text-rose-200"
+                  onClick={clearAllSections}
+                >
+                  <Trash2 className="size-3.5" aria-hidden />
+                  Clear all
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
 
         {/* Per-track quick capture — one element at a time */}

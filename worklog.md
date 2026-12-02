@@ -3004,3 +3004,36 @@ Work Log:
   click wiped every lane (blocks gone, 'No sections yet' restored, button disabled
   again). Mobile 390×844: 95×44px button beside the 201px Capture button, no
   horizontal overflow. Console clean, page errors none, dev log clean.
+
+---
+
+Task ID: 3
+Agent: main orchestrator (Z.ai Code)
+Task: Timeline — Clear all should ask "are you sure" before clearing and/or add an
+undo. User: "under look time if you click clear all have it ask are you surebefore
+clearing and /or add a undo button".
+
+Work Log:
+- Implemented BOTH safeguards on the compact card's Clear all button.
+  (1) CONFIRM — the button is now an AlertDialogTrigger: a dark-styled AlertDialog
+  ('Clear all sections?') spells out the scope ('every section from all four
+  tracks — N total... You can undo right after from the toast') with Keep-them
+  (cancel) vs a rose 'Clear all' confirm. Radix gives Escape/overlay-click cancel
+  for free. (2) UNDO — clearAllSections() snapshots the pre-wipe tracks
+  (structuredClone from getState, taken BEFORE the wipe) and the success toast
+  carries an Undo action that patchTimeline({ tracks: snapshot })s the whole
+  arrangement back, followed by a 'Timeline restored' toast. The wipe toast gets
+  duration 8000 (sonner's default 4s expired before a click could land — caught
+  in verification). Toast-undo sits in [data-sonner-toast] so the page's OTHER
+  'Undo' button (Randomize's) can never be confused for it.
+- VERIFIED — lint 0 errors (27 pre-existing). Browser 1600×900 full cycle ×2:
+  dialog opens with the live count (4 total), 'Keep them' + Escape both keep every
+  block, confirm wipes all lanes ('No sections yet', button disabled), toast
+  'Timeline cleared — N sections removed' with Undo, Undo restores every block
+  exactly (count 0 → 16 snapshot mentions → 0 → 16), second undo cycle identical.
+  Mobile 390×844: dialog measures 358px wide at x=16, fits the viewport. Test
+  junk wiped afterwards; console clean, page errors none, dev log clean.
+- NOTE: two test-session snags were test-side, not app bugs — (a) a grep pattern
+  mismatched the snapshot's escaped quotes ('section \"') and read as 0 blocks
+  that were actually present; (b) an unscoped JS textContent==='Undo' query hit
+  the Randomize panel's disabled Undo before the toast's.
