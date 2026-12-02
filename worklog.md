@@ -2930,3 +2930,50 @@ What changed:
   Escape; mobile renders lanes + link row + Ends-at row. Console clean, page errors none,
   dev log clean, lint 0 errors (27 pre-existing vendored-ffmpeg warnings), tsc shows no new
   errors in touched files (4 pre-existing casts verified identical at HEAD).
+
+## Session — unlink the lane (real gaps), big trash, gap-aware editors
+- GAPS BETWEEN ANY TWO BLOCKS — the user: 'i still dont like the way they stay linked what if i
+  wanted a gap between 2 filters with no filter between i cant do that with current set up'.
+  ROOT CAUSE — a section's hold ran unconditionally to the NEXT section on its lane (contiguous
+  strip): the right-edge trim RETIMED the next block (that was the 'linking'), so territory
+  between two filters always belonged to one of them and the engine only honored `end` on a
+  lane's LAST section. NOW `end` is per-section: applyLookTimeline hands the element back to
+  base past ANY active section's end (until the next section starts / the song ends; overlaps
+  degrade gracefully — a later start simply wins, exactly how the strip draws them), and the
+  right-edge trim on EVERY block sets its OWN early end (mode 'end', clamped to
+  [start+0.1, nextStart|duration], clearing back to null when dragged fully out to the natural
+  boundary — dashed border + lit handle + Base zone disappear together). Left-edge trims can't
+  start INSIDE a previous hold that ends early (prev.end is the floor), body drags carry any
+  block's end (can't push it past the next block's start — a gap stays a gap), keyboard nudges
+  clamp end-carrying blocks the same way. Blocks render their own effective span (end clamped
+  to the next start); every gap gets a Base zone (expanded; label left for mid gaps, right for
+  the tail); compact blocks narrow with the dashed edge. The rAF live-ring tracker mirrors the
+  engine per-section (a lane can be idle mid-song). Editors: the Ends-at row shows for EVERY
+  selected block (max/value clamped to selNaturalEnd = next start or song end; 'Hold to song
+  end' for lane-last, 'Hold to next block' for mid-lane), hints/aria/description/legend
+  rewritten around gaps; arrangementBounds/shift bounds stay last-section-based (middle ends
+  are ≤ next start by construction, so the global max is unchanged).
+- TRASH SIZE — the user: 'the trash is extremely small on the expanded version'. Every expanded
+  block now carries its own 28×28 corner buttons (16px icons, was 20×20/12px): rose Delete at
+  the corner (hover border-rose-400 bg-rose-500/25) and Duplicate at right-9; onDelete prop
+  threaded into the strip (deleteSection clears selection only if the deleted block was being
+  edited). The expanded editor's delete becomes a labeled rose button (h-8, px-3, 'Delete'
+  text, bg-rose-500/10); the compact editor's trash gains a 'Delete' label + size-3.5 icon.
+  The Editing badge moves to the block's top-left (selected blocks ride above the lane label
+  chip at zIndex 26 so the badge is never covered).
+- Title card rename already in place from the prior session (labels/aria/toasts verified again).
+- VERIFIED — lint 0 errors (27 pre-existing vendored-ffmpeg warnings), tsc no new errors in
+  touched files, dev log clean. Browser 1600×900: captured 3 Filters (0/10.5/35.5) + Style 1;
+  per-block Delete/Duplicate buttons measured 28×28 on every block; dragging Filters 1's right
+  edge 407→302 set end 5.5 with snap — aria flips to 'holds until 0:05.5, the base look returns
+  after and a gap opens before the next section', dashed border on, Filters 2 untouched at
+  10.5, TWO Base zones on screen (leading + the 5.5→10.5 gap at 96px wide); engine frame-exact:
+  at t=3.0 the section list rings ONLY Filters 1, at t=7.7 (inside the gap) NOTHING is ringed
+  on any lane; 'Hold to next block' cleared the end (contiguous 0→10.5, dashed off); corner
+  trash deleted Filters 3 (blocks 4→3, row gone); Ends-at row renders for mid-lane blocks with
+  max=10.5; gap re-created, Escape, compact strip mirrors the narrowed dashed block; LINKED
+  drag of Filters 1 moved all three blocks by the same +18.0 (0→18.0 / 10.5→28.5 / 35.5→53.5,
+  the 5s gap riding along, Style clamped at the song end) and unlink restores solo moves.
+  Mobile 390×844: compact strip + editor render the gap (chips at correct geometry); the
+  preview/transport sticky group overlapping scrolled content is pre-existing max-lg:sticky
+  behavior, untouched. Console clean, page errors none.

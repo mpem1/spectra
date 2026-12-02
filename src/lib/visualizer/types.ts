@@ -2459,9 +2459,10 @@ export interface LookSection {
    *  within its track) */
   time: number
   /** Song time the section hands the element BACK to the base look,
-   *  seconds. Only meaningful while this is the LAST section on its track
-   *  (a non-last section's hold already ends at the next section's start);
-   *  null = the section holds to the song's end, as it always has. */
+   *  seconds — the base look plays from here until the NEXT section on
+   *  the same track starts (or the song finishes), so a hold can carry
+   *  a gap. null = the section holds to the next section (or the song's
+   *  end) with no gap, as it always has. */
   end: number | null
   /** Block label on the timeline lane */
   name: string

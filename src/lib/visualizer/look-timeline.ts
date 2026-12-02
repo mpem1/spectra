@@ -20,8 +20,10 @@
  *     look. Each track resolves INDEPENDENTLY — the last section at or
  *     before the playhead on a track drives that element and nothing
  *     else, so a color change never disturbs the style and vice versa;
- *   · a track's LAST section may end early (`end` set): past that moment
- *     the base look takes the element back until the song finishes, so a
+ *   · ANY section may end early (`end` set): past that moment the base
+ *     look takes the element back until the NEXT section on the track
+ *     starts (or the song finishes) — so holds can carry gaps (a filter
+ *     on 0:10–0:20, base 0:20–0:30, another filter 0:30–0:40) and a
  *     section never has to ride to the very end of the song;
  *   · content is never overridden: lyric lines/text, the title's own text
  *     and schedule, the analyser's bar count/smoothing and uploaded
@@ -142,8 +144,10 @@ export function captureSectionSlices(
 
 /** Capture the current look for ONE element: clones that track's slices
  *  out of the live config (content stripped) into a new track section.
- *  A fresh capture holds to the song's end (`end: null`) — trim its right
- *  edge or use the editor's Ends-at row to hand back to base early. */
+ *  A fresh capture holds until the next section on its track (or the
+ *  song's end, `end: null`) — trim its right edge or use the editor's
+ *  Ends-at row to hand back to base early (a gap opens before whatever
+ *  comes next on the lane). */
 export function captureLookSection(
   config: StudioConfig,
   section: TimelineSection,
@@ -222,19 +226,18 @@ export function applyLookTimeline(config: StudioConfig, time: number): StudioCon
     const list = tl.tracks[section]
     if (!list || list.length === 0) continue
     let active: LookSection | null = null
-    let activeIdx = -1
     for (let i = 0; i < list.length; i++) {
       const sec = list[i]
       if (sec.time <= time + 1e-6) {
         active = sec
-        activeIdx = i
       } else break
     }
     if (!active) continue
-    // The track's LAST section may end early: past its `end` the base
-    // look takes this element back. Earlier sections' `end` values are
-    // ignored — their hold already ends at the next section's start.
-    if (activeIdx === list.length - 1 && active.end != null && time > active.end + 1e-6) continue
+    // ANY section may end early: past its `end` the base look takes this
+    // element back until the next section on the track starts (or the
+    // song finishes) — the gap plays base. Overlapping data degrades
+    // gracefully: the successor (a later start) simply wins mid-hold.
+    if (active.end != null && time > active.end + 1e-6) continue
     for (const key of TIMELINE_SECTION_KEYS[section]) {
       const slice = (active.look as Record<string, unknown> | undefined)?.[key]
       if (slice && typeof slice === 'object') {
@@ -303,8 +306,9 @@ function looksLikeCue(value: unknown): value is {
 }
 
 /** Coerce one raw section entry to type. A garbage / missing `end`
- *  collapses to null (hold to the song's end); a numeric one is clamped
- *  to at least 0.1s of hold past the section's own start. */
+ *  collapses to null (hold to the next section / the song's end); a
+ *  numeric one is clamped to at least 0.1s of hold past the section's
+ *  own start. */
 function toSection(item: Record<string, unknown>): LookSection {
   const time = Number.isFinite(item.time) ? Math.max(0, item.time as number) : 0
   const rawEnd = item.end
