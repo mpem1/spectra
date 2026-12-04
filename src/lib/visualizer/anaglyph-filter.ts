@@ -83,18 +83,6 @@
  *                (dolly-scale around the screen center) or 'foreground'
  *                (Pop-out 3D, the light-trace stage described above).
  *                Old saves without this field load as 'sides'.
- *   solidReveal — Solid-color reveal: a flat, single-color picture gives
- *                the glasses nothing to split (every copy lands on the
- *                same pixels and the additive recombine reproduces the
- *                color exactly), so the lens colors stay hidden. With it
- *                on, each lens's tints paint across the frame from their
- *                own side as a soft translucent wash — left & right edges,
- *                top & bottom, or center vs the edge ring in zoom — fading
- *                out by ~two thirds of the frame where the washes
- *                crossfade, so even a solid-color image wears the 3D
- *                colors. Painted source-over so near-black flats (the
- *                exact frames this exists for) pick the colors up — added
- *                light would vanish on dark backgrounds. Mix scales it.
  *
  * Deterministic: no Math.random / Date.now anywhere, same (frame, config)
  * → same pixels on a given machine in preview, MP4 and PNG exports.
@@ -198,88 +186,6 @@ function channelize(
   c.fillStyle = color
   c.fillRect(0, 0, w, h)
   c.globalCompositeOperation = 'source-over'
-}
-
-/* ------------------------- Solid-color reveal washes ------------------------- */
-
-/** The lens washes fade to nothing by this fraction of the frame from
- *  their own side, leaving the middle third as the crossfade where both
- *  lenses' colors mix. */
-const REVEAL_REACH = 0.68
-
-/** Peak alpha of a lens's wash at its edge (× Mix): strong enough that a
- *  flat, solid-color frame visibly wears the lens colors, translucent
- *  enough that the picture still reads through. */
-const REVEAL_ALPHA = 0.55
-
-/** #rgb / #rrggbb → the raw rgb triple (the wash builds rgba() gradient
- *  stops). Garbage parses to white so a bad hand-edited tint can't throw. */
-function hexRgb(hex: string): [number, number, number] {
-  let s = hex.slice(1)
-  if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2]
-  const n = Number.parseInt(s, 16)
-  if (Number.isNaN(n)) return [255, 255, 255]
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
-
-/** Gradient stops for one lens's wash: tint 1 at the lens's edge (opaque),
- *  extra tints stepping inward one share each, the last tint faded to
- *  nothing at the reach point. `inverted` mirrors the scheme for the zoom
- *  perspective's edge ring (tint 1 at the outer edge, fading inward). */
-function washStops(tints: string[], inverted: boolean): Array<[number, string]> {
-  const rgba = (hex: string, a: number) => {
-    const [r, g, b] = hexRgb(hex)
-    return `rgba(${r},${g},${b},${a})`
-  }
-  const stops: Array<[number, string]> = tints.map((hex, i) => [
-    inverted ? 1 - i / tints.length : i / tints.length,
-    rgba(hex, 1),
-  ])
-  stops.push([inverted ? 0 : 1, rgba(tints[tints.length - 1], 0)])
-  stops.sort((a, b) => a[0] - b[0])
-  return stops
-}
-
-/** Paint one lens's solid-reveal wash: its tints as a soft translucent
- *  gradient from the lens's own side, source-over (an additive wash would
- *  vanish on the near-black flats this exists for), at `alpha`. Geometry
- *  follows the depth perspective: a linear fade from the left/top edge
- *  (`fromEdge` false) or the right/bottom edge (`fromEdge` true), or — for
- *  the zoom perspective — a radial glow from the screen center outward
- *  (fromEdge false, the left lens sits BEHIND the screen) or an edge ring
- *  fading inward (fromEdge true, the right lens floats IN FRONT). */
-function paintRevealWash(
-  c: CanvasRenderingContext2D,
-  tints: string[],
-  w: number,
-  h: number,
-  vertical: boolean,
-  radial: boolean,
-  fromEdge: boolean,
-  alpha: number,
-): void {
-  let g: CanvasGradient
-  if (radial) {
-    const r = Math.hypot(w, h) / 2
-    g = fromEdge
-      ? c.createRadialGradient(w / 2, h / 2, r * REVEAL_REACH, w / 2, h / 2, r)
-      : c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, r * REVEAL_REACH)
-  } else if (vertical) {
-    g = fromEdge
-      ? c.createLinearGradient(0, h, 0, (1 - REVEAL_REACH) * h)
-      : c.createLinearGradient(0, 0, 0, REVEAL_REACH * h)
-  } else {
-    g = fromEdge
-      ? c.createLinearGradient(w, 0, (1 - REVEAL_REACH) * w, 0)
-      : c.createLinearGradient(0, 0, REVEAL_REACH * w, 0)
-  }
-  for (const [p, col] of washStops(tints, radial && fromEdge)) {
-    g.addColorStop(Math.min(1, Math.max(0, p)), col)
-  }
-  c.globalAlpha = alpha
-  c.fillStyle = g
-  c.fillRect(0, 0, w, h)
-  c.globalAlpha = 1
 }
 
 /* --------------------------- Pop-out light traces --------------------------- */
@@ -616,20 +522,6 @@ export function drawAnaglyphFilter(
     ctx.globalAlpha = strength
     ctx.drawImage(out, 0, 0)
     ctx.globalAlpha = 1
-
-    // Solid-color reveal — the lens tints painted across the frame from
-    // their own side so a flat, single-color picture still wears the 3D
-    // colors (on a solid frame every copy lands on the same pixels and
-    // recomposes the color exactly, so the lenses would otherwise stay
-    // hidden). Sides with the flip: the wash rides with its lens — an
-    // 'around' flip lands every copy on the opposite side, so once the
-    // swing crosses the center line the washes swap too.
-    if (cfg.solidReveal) {
-      const flipped = dir < 0
-      const wash = REVEAL_ALPHA * strength
-      paintRevealWash(ctx, leftTints, W, H, mode === 'vertical', mode === 'zoom', flipped, wash)
-      paintRevealWash(ctx, rightTints, W, H, mode === 'vertical', mode === 'zoom', !flipped, wash)
-    }
   }
 
   // The flip's picture/print directions dissolve the untouched frame (the

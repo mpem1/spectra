@@ -3276,3 +3276,17 @@ Work Log:
   clean, page errors none, dev log clean. NOT browser-driven: the
   flip-wash swap (needs a bass onset — no audio asset in the sandbox);
   one-line dir<0 ternary with the same mirror semantics as place().
+- 3D glasses: Reveal colors on solid images REMOVED — user: "remove reveal
+  colors on solid image you keep getting it wrong". Third strike on the
+  3D-glasses look experiments (softLenses -> dominant layers -> solid
+  reveal): the gradient wash over the recomposed frame is out. The three
+  source files touched by 485c002 (anaglyph-filter-section.tsx,
+  anaglyph-filter.ts, types.ts) are restored byte-identical to the parent
+  36fac2a (git checkout <parent> -- <files>; empty diff vs parent, zero
+  solidReveal/REVEAL_/washStops/paintRevealWash refs in the anaglyph
+  sources — remaining hexRgb matches are unrelated pre-existing helpers in
+  other filters). worklog history kept. VERIFIED — lint 0 errors (27
+  pre-existing); browser: the card shows no reveal switch, solid #0a0a0a
+  backdrop with glasses on reads the exact pre-feature baseline (l2 8,0,0 /
+  r2 0,8,8 classic fringes, center 10,10,10 flat, no wash); console clean,
+  page errors none, dev log compiles clean. Pushed.
