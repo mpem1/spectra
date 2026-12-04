@@ -1736,6 +1736,20 @@ export interface AnaglyphFilterConfig {
   depthMode: 'sides' | 'vertical' | 'zoom' | 'foreground'
   /** Blend 0..1 — full anaglyph (1) vs mixed back toward the original (0) */
   strength: number
+  /** Solid-color reveal — a flat, single-color picture gives the glasses
+   *  nothing to split: every lens copy lands on the same pixels and the
+   *  additive recombine reproduces the color exactly, so the lenses' colors
+   *  stay hidden and the glasses read as doing nothing. With this on, each
+   *  lens's tints paint across the frame from their own side as a soft
+   *  translucent wash — tint 1 hugging the lens's edge, extra tints stepping
+   *  inward — fading out by about two thirds of the frame where the two
+   *  washes crossfade, so even a solid-color image wears the 3D colors. The
+   *  wash follows the depth perspective (left/right edges, top/bottom, or
+   *  center vs the edge ring in Zoom) and rides with its lens through the
+   *  flip. Mix scales it like the rest of the look. Lens-stack perspectives
+   *  only (Pop-out 3D keeps its own trace look). Old saves without this
+   *  field load as off. */
+  solidReveal: boolean
   /** Left-lens tint colors (1–4), ordered base → outward: tint 1 is the
    *  base layer, extra tints trail one separation-step further out each.
    *  Absent in old saves → classic red. */
@@ -3099,6 +3113,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     popHold: 0.2,
     depthMode: 'sides',
     strength: 1,
+    solidReveal: false,
     leftColors: ['#ff0000'],
     rightColors: ['#00ffff'],
   },

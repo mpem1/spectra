@@ -165,7 +165,9 @@ export function AnaglyphFilterSection() {
         Tint 1 is the base layer; extra tints stack outward like a tracer trail
         instead of blending in. Flip on kick swaps the look on every hit;
         Depth pop flattens the 3D to zero on every hit and lets it bloom back
-        out. Baked into every export.
+        out. A flat, solid-color picture gives the glasses nothing to split —
+        Reveal colors on solid images paints the lens colors across the frame
+        so even that wears the 3D look. Baked into every export.
       </p>
 
       {filter.enabled ? (
@@ -348,6 +350,30 @@ export function AnaglyphFilterSection() {
             onChange={set('strength')}
             format={(v) => `${Math.round(v * 100)}%`}
           />
+          {mode !== 'foreground' ? (
+            <>
+              <ToggleRow
+                label="Reveal colors on solid images"
+                checked={filter.solidReveal}
+                onCheckedChange={(solidReveal) => patchAnaglyphFilter({ solidReveal })}
+              />
+              {filter.solidReveal ? (
+                <p className="text-[10px] leading-snug text-zinc-600">
+                  A flat, single-color picture gives the glasses nothing to
+                  split — every lens copy lands on the same pixels and
+                  recomposes the color exactly, so the lens colors stay
+                  hidden. This paints each lens&apos;s tints across the frame
+                  from their own side — tint 1 hugging the edge, extra tints
+                  stepping inward — fading out by about two thirds of the
+                  frame where the two washes crossfade, so even a solid-color
+                  image wears the 3D colors. Left &amp; right wash from the
+                  side edges, Up &amp; down from the top and bottom, and Zoom
+                  glows the left lens from the center out while the right lens
+                  rings the frame edge. Mix scales the wash.
+                </p>
+              ) : null}
+            </>
+          ) : null}
           <p className="text-[10px] leading-snug text-zinc-600">
             Depth sets how far apart the two base layers sit (100% is the
             classic paper-glasses amount — push it to 500% for an extreme
@@ -365,7 +391,11 @@ export function AnaglyphFilterSection() {
             so the trail extends outward step by step (tint 2 at double,
             tint 3 at triple the offset). In Pop-out 3D both lenses&apos;
             colors merge into one trace palette and the light layers cycle
-            through it as they stack outward. Skipped on transparent
+            through it as they stack outward. On a flat, solid-color picture
+            the copies recompose the color exactly and the lenses stay
+            hidden — Reveal colors on solid images paints each lens&apos;s
+            tints across the frame from its own side so even that wears the
+            3D colors. Skipped on transparent
             backgrounds so alpha recordings stay clean.
           </p>
         </>

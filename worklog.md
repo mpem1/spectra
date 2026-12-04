@@ -3241,3 +3241,38 @@ Work Log:
 - LESSON: byte-level canvas fingerprints are invalid on this scene (idle
   animation) — same-phase region metrics (patch means, signed strip sums)
   with a same-mode stability control are the trustworthy comparison.
+- 3D glasses: Reveal colors on solid images — user: "if an image is a solid
+  color it should still be able to show the 3d colors with a toggle". A flat,
+  single-color frame gives the lens stack nothing to split: every
+  channelized copy lands on the same pixels and the 'lighter' recombine
+  reproduces the color exactly, so the lenses stay hidden (measured on a
+  solid #0a0a0a backdrop: only ~3px fringes — 8,0,0 / 0,8,8 at the extreme
+  edges — everything else flat 8-10 rgb). New AnaglyphFilterConfig.solidReveal
+  (default false; old saves backfill off via the hydrate spread — same
+  pattern as beatFlip/depthPop): after the recomposition blend, each lens's
+  tints paint across the frame from their own side as a soft source-over
+  wash — tint 1 at the lens's edge, extra tints stepping inward one share
+  each (washStops), the last fading to nothing by REVEAL_REACH 0.68 of the
+  frame where the two washes crossfade; REVEAL_ALPHA 0.55 x Mix scales it.
+  Source-over, NOT additive: the near-black flats this exists for would
+  swallow added light. Geometry follows the perspective: linear from the
+  left/right edges in Left & right, top/bottom in Up & down, radial
+  center-glow vs edge-ring in Zoom (left lens sits BEHIND the screen =
+  center glow, right lens IN FRONT = edge ring). An 'around' flip swaps the
+  washes with the stack once dir crosses 0 (dir < 0 ternary, mirrors
+  place()); picture/print flips keep dir 1 so the dissolve covers the wash.
+  Pop-out 3D hides the toggle (lens-stack feature), state preserved across
+  mode switches. UI: ToggleRow + conditional explainer after Mix, card +
+  trailing paragraphs updated, renderer header doc'd.
+  VERIFIED — lint 0 errors (27 pre-existing); solid #0a0a0a backdrop,
+  glasses on: reveal off = flat + edge fringes only; reveal on = 143,0,0
+  red at the left edge fading through the crossfade center (40,45,45) to
+  0,143,143 cyan at the right edge (0.55*255 + 0.45*8 = 143.9 exact);
+  Up & down: top 141,5,5 / bottom 7,110,110; Zoom: center 144,5,5 / corner
+  4,134,134; 2-tint lens steps red to white with tint 2 landing at its
+  stop (x229 = 147,151,151); Pop-out hides the row + wash absent; back to
+  Left & right keeps checked=true; reload resets to the factory config
+  (app behavior, not a regression); mobile 390x844 no overflow; console
+  clean, page errors none, dev log clean. NOT browser-driven: the
+  flip-wash swap (needs a bass onset — no audio asset in the sandbox);
+  one-line dir<0 ternary with the same mirror semantics as place().
