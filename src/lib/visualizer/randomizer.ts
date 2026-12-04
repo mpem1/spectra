@@ -1456,7 +1456,7 @@ const FILTER_EFFECTS: RandomEffect[] = [
     patch: (p) => useStudioStore.getState().patchAnaglyphFilter(p),
     switches: [{ label: 'beat pop', key: 'beatReactive' }],
     params: [
-      { ...param<AnaglyphFilterConfig>('depth', 0, 2.5, 0.05), label: 'Depth' },
+      { ...param<AnaglyphFilterConfig>('depth', 0, 5, 0.05), label: 'Depth' },
       { ...param<AnaglyphFilterConfig>('strength', 0, 1, 0.05), label: 'Mix' },
       // The 3D glasses' punch dial is the reactivity slider (its card binds
       // the beat row to it) — gated on the beat switch like the UI.

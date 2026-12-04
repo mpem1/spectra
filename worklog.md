@@ -3174,3 +3174,70 @@ Work Log:
   elements and inverted two measurements; rule of thumb held: re-snapshot
   after ANY mutation and verify the element's aria state in the same eval as
   the measurement.
+
+Task ID: 7
+Agent: main orchestrator (Z.ai Code)
+Task: Filters > 3D glasses — remove the Layering experiment group entirely
+(Dominant layers + Layer over the original); add two new depth perspectives
+and raise the Depth ceiling to 500%.
+User: "you cant get it right its better to just get rid of that layering
+option under 3d glasses but i do want more options for depth and higher
+percent"
+
+Work Log:
+- LAYERING IS GONE. Both layering experiments answered the same question
+  ("how should the stacked lens copies composite?") and neither landed:
+  equal-fraction soften read as a black dim, the closest-wins dominant
+  restack still wasn't the layered look the user pictured. Removed end to
+  end: types.ts fields + JSDoc + defaults, the whole Layering card in the
+  UI, and ~145 lines of renderer machinery (buildDominantMasks, tintRgb,
+  WIN_MARGIN, domPixels, the dominant/overOriginal compositing branches).
+  The lens stack is back to the shipped additive recombine — one pipeline,
+  no compositing variants. Old saves' stale keys are ignored by the hydrate
+  spread; share-link had no anaglyph sanitizer to touch.
+- NEW DEPTH PERSPECTIVES. depthMode widened from 'sides' | 'foreground' to
+  'sides' | 'vertical' | 'zoom' | 'foreground' (old saves fall back to
+  'sides' as before). The three lens-stack perspectives share ONE pipeline —
+  only where each copy lands changes:
+    'vertical' (Up & down)  — the classic drift turned 90°: left lens
+                              trails off the top edge, right lens off the
+                              bottom.
+    'zoom' (Zoom depth)     — no drift at all: the left-lens copy scales a
+                              step BEHIND the screen, the right-lens copy a
+                              step IN FRONT, both pinned to the frame
+                              center (dolly-zoom 3D). Per-step scale
+                              dz = dxPop / (half-diagonal), so the
+                              frame-edge motion at depth 1 matches the
+                              drift modes — depth 1 feels the same amount
+                              of 3D everywhere.
+  Beat pop, Depth pop, Flip on kick and tracer tints keep working in every
+  perspective: pop lands every copy back on the center line (drift) or at
+  scale 1 (zoom), a flipped kick mirrors the drift or swaps near/far,
+  tracer tint k sits at step k in whichever dimension the perspective uses.
+  Pop-out 3D untouched.
+- HIGHER PERCENT. Depth cap 2.5 -> 5 everywhere: renderer clamp, UI slider
+  (max=5, format unchanged, End key lands on 500%), randomizer roll range.
+  Pop-out TRACE_SPREAD doc updated (trail blooms to 2.1x at the ceiling).
+  UI texts rewritten: intro paragraph names all four perspectives, the
+  perspective description paragraph now has four branches, the trailing
+  paragraph drops the layering sentences and says 500%.
+- VERIFIED — lint 0 errors (27 pre-existing), dev compiles clean.
+  Same-phase pixel proof (mode chip + capture inside one eval, all four
+  modes at depth 5 in ~200ms, static-scene region metrics):
+    sides   mean 45, tl 9,5,5 (red fringe), rbT 0,  rbB 96
+    vertical  mean 43, tl 9,3,3, rbT +6 (red top fringe),
+              rbB -32 (cyan bottom fringe — a 128-pt swing vs sides)
+    zoom      mean 44, tl 4,9,9 (corner FLIPS to cyan — the grown
+              right-lens copy owns the border ring), rbB 25
+    pop-out   mean 51 (trace bloom brightens), tl 8,8,8 (nothing displaced)
+  Back-to-sides round-trip reproduces sides EXACTLY (45 / 9,5,5 / 0 / 96) —
+  deterministic per mode. Stability control: three same-mode captures show
+  identical region metrics while the full-frame hash drifts (idle bars
+  animate) — region metrics are the reliable signal, hashes are not.
+  Depth End key -> aria-valuenow 5. UI: all four chips toggle (aria-pressed
+  verified), zoom description swaps in. Mobile 390x844: no overflow
+  (scrollWidth 390), chips grid 2x2, 500% Depth row fits. Desktop screenshot
+  confirms the card layout. Console clean, page errors none, dev log clean.
+- LESSON: byte-level canvas fingerprints are invalid on this scene (idle
+  animation) — same-phase region metrics (patch means, signed strip sums)
+  with a same-mode stability control are the trustworthy comparison.

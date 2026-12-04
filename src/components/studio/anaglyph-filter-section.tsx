@@ -126,14 +126,19 @@ function TintList({
  * picture is re-projected twice, once through the left tints and once through
  * the right tints, shifted apart so every edge wears color fringes. Each lens
  * can stack up to 4 tint colors; Depth goes well past the classic amount for
- * a wide-POP look. React to beat makes the fringes pop wider on every kick,
- * and Flip on kick turns the glasses around on every hit — the whole stack
- * mirrors, holds, then swings back home. Baked into every export; skipped on
- * transparent backgrounds.
+ * a wide-POP look, and the Depth perspective chooses where the 3D reads: the
+ * classic left/right spread, an up/down split, a dolly-zoom around the frame
+ * center, or Pop-out 3D's floating light traces. React to beat makes the
+ * fringes pop wider on every kick, and Flip on kick turns the glasses around
+ * on every hit — the whole stack mirrors, holds, then swings back home.
+ * Baked into every export; skipped on transparent backgrounds.
  */
 export function AnaglyphFilterSection() {
   const filter = useStudioStore((s) => s.config.anaglyphFilter)
   const patchAnaglyphFilter = useStudioStore((s) => s.patchAnaglyphFilter)
+  // Old saves can carry no depthMode — normalize so every chip has a
+  // definite active state ('sides' is the shipped default).
+  const mode = filter.depthMode ?? 'sides'
 
   const set = (key: keyof AnaglyphFilterConfig) => (value: number) =>
     patchAnaglyphFilter({ [key]: value } as Partial<AnaglyphFilterConfig>)
@@ -154,12 +159,13 @@ export function AnaglyphFilterSection() {
       <p className="text-[11px] leading-snug text-zinc-600">
         The old-school paper 3D-glasses look — the whole picture is re-projected
         twice, once through each lens&apos;s colors. Depth perspective chooses
-        where the 3D reads: the classic left/right spread, or Pop-out 3D,
-        where the character&apos;s glow smears forward as light traces floating
-        in front of the frame. Tint 1 is the base layer; extra tints stack
-        outward like a tracer trail instead of blending in. Flip on kick
-        swaps the look on every hit; Depth pop flattens the 3D to zero on
-        every hit and lets it bloom back out. Baked into every export.
+        where the 3D reads: the classic left/right spread, an up/down split, a
+        dolly-zoom into the frame, or Pop-out 3D, where the character&apos;s
+        glow smears forward as light traces floating in front of the frame.
+        Tint 1 is the base layer; extra tints stack outward like a tracer trail
+        instead of blending in. Flip on kick swaps the look on every hit;
+        Depth pop flattens the 3D to zero on every hit and lets it bloom back
+        out. Baked into every export.
       </p>
 
       {filter.enabled ? (
@@ -280,27 +286,43 @@ export function AnaglyphFilterSection() {
               <OptionChip
                 label="Left & right"
                 sub="classic spread"
-                active={filter.depthMode !== 'foreground'}
+                active={mode === 'sides'}
                 onClick={() => patchAnaglyphFilter({ depthMode: 'sides' })}
+              />
+              <OptionChip
+                label="Up & down"
+                sub="vertical split"
+                active={mode === 'vertical'}
+                onClick={() => patchAnaglyphFilter({ depthMode: 'vertical' })}
+              />
+              <OptionChip
+                label="Zoom depth"
+                sub="dolly in & out"
+                active={mode === 'zoom'}
+                onClick={() => patchAnaglyphFilter({ depthMode: 'zoom' })}
               />
               <OptionChip
                 label="Pop-out 3D"
                 sub="light-trace foreground"
-                active={filter.depthMode === 'foreground'}
+                active={mode === 'foreground'}
                 onClick={() => patchAnaglyphFilter({ depthMode: 'foreground' })}
               />
             </div>
             <p className="text-[10px] leading-snug text-zinc-600">
-              {filter.depthMode === 'foreground'
+              {mode === 'foreground'
                 ? 'No horizontal split at all: the subject\'s light peels off the picture as stacked, glowing trace layers that bloom outward from the center — each one a step bigger and a step fainter, like a light trail floating in front of the frame. The picture itself stays sharp and unmoved; the traces tint through the lens colors (red, cyan, red…) and die out before the frame edge.'
-                : 'The classic paper-glasses spread: every copy drifts sideways by the same amount, so the whole frame sits at one uniform depth — like looking through a window into the scene.'}
+                : mode === 'vertical'
+                  ? 'The classic spread turned 90°: every copy drifts UP and DOWN by the same amount instead of sideways — the left lens trails off the top edge, the right lens off the bottom. One uniform depth for the whole frame, like a window shifted vertically.'
+                  : mode === 'zoom'
+                    ? 'No sideways drift at all: the left-lens copy shrinks a step behind the screen and the right-lens copy grows a step in front of it, both pinned to the frame center — a dolly-zoom 3D that pushes into the picture instead of sideways. The border wears a fringe ring that grows with the depth.'
+                    : 'The classic paper-glasses spread: every copy drifts sideways by the same amount, so the whole frame sits at one uniform depth — like looking through a window into the scene.'}
             </p>
           </div>
           <SliderRow
             label="Depth"
             value={filter.depth}
             min={0}
-            max={2.5}
+            max={5}
             step={0.05}
             onChange={set('depth')}
             format={(v) => `${Math.round(v * 100)}%`}
@@ -317,46 +339,6 @@ export function AnaglyphFilterSection() {
             fallback={DEFAULT_RIGHT}
             onChange={(rightColors) => patchAnaglyphFilter({ rightColors })}
           />
-          {filter.depthMode !== 'foreground' ? (
-            <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950/40 p-2">
-              <MicroLabel>Layering</MicroLabel>
-              <ToggleRow
-                label="Dominant layers"
-                checked={filter.dominantLayers}
-                onCheckedChange={(dominantLayers) => patchAnaglyphFilter({ dominantLayers })}
-              />
-              {filter.dominantLayers ? (
-                <p className="text-[10px] leading-snug text-zinc-600">
-                  The extra tints stop stacking light and start competing:
-                  at every pixel the layer whose color is closest to the
-                  original picture shows, so the trail reads as distinct
-                  color layers that reconstruct the image — never blown
-                  white, never dimmed to black. With only the classic pair
-                  the recomposition already matches the original, so add
-                  tracer tints (tint 2+) to see the layers.
-                </p>
-              ) : null}
-              {!filter.dominantLayers ? (
-                <>
-                  <ToggleRow
-                    label="Layer over the original"
-                    checked={filter.overOriginal}
-                    onCheckedChange={(overOriginal) => patchAnaglyphFilter({ overOriginal })}
-                  />
-                  {filter.overOriginal ? (
-                    <p className="text-[10px] leading-snug text-zinc-600">
-                      The untouched picture stays fully intact underneath and
-                      the tinted copies are drawn over it as pure added light
-                      — the 3D reads as color fringes and trails glowing on
-                      top of the real image instead of the picture being
-                      rebuilt from the lenses alone. Mix now scales just the
-                      added layers, so 0% is the clean original.
-                    </p>
-                  ) : null}
-                </>
-              ) : null}
-            </div>
-          ) : null}
           <SliderRow
             label="Mix"
             value={filter.strength}
@@ -368,11 +350,13 @@ export function AnaglyphFilterSection() {
           />
           <p className="text-[10px] leading-snug text-zinc-600">
             Depth sets how far apart the two base layers sit (100% is the
-            classic paper-glasses amount, push it to 250% for a wide stereo
-            pop) — in Pop-out 3D the same dial drives the light traces:
-            100% lifts a clear glow off the subject, 250% smears it halfway
-            across the frame. Beat pop pushes them wider on the song&apos;s
-            low end
+            classic paper-glasses amount — push it to 500% for an extreme
+            stereo pop) and the perspective chooses which way they split:
+            sideways (Left &amp; right), up and down, dolly-scale into the
+            frame (Zoom), or Pop-out 3D where the same dial drives the light
+            traces — 100% lifts a clear glow off the subject, 500% smears it
+            clear across the frame. Beat pop pushes them wider on the
+            song&apos;s low end
             when React to beat is on, Depth pop snaps them together to 0% on
             each detected kick before blooming back out, and Mix blends the
             glasses look back toward the untouched picture. Tint 1 on each
@@ -381,14 +365,8 @@ export function AnaglyphFilterSection() {
             so the trail extends outward step by step (tint 2 at double,
             tint 3 at triple the offset). In Pop-out 3D both lenses&apos;
             colors merge into one trace palette and the light layers cycle
-            through it as they stack outward. Dominant layers turns the
-            extra tints into per-pixel competitors — the layer closest to
-            the original picture shows at each spot, so the trail reads as
-            distinct color layers instead of a white-hot stack — and Layer
-            over the original keeps the untouched picture underneath while
-            the tinted copies glow on top of it (both in Left &amp; right).
-            Skipped on transparent backgrounds so alpha recordings stay
-            clean.
+            through it as they stack outward. Skipped on transparent
+            backgrounds so alpha recordings stay clean.
           </p>
         </>
       ) : null}

@@ -1637,8 +1637,9 @@ export interface GlitchFilterConfig {
 
 /**
  * Anaglyph filter — the old-school paper 3D-glasses look: the finished
- * picture is re-projected once per tint, the base copies shifted
- * horizontally so the whole frame wears classic color fringes.
+ * picture is re-projected once per tint, the base copies shifted apart
+ * in the depth perspective `depthMode` chooses so the whole frame wears
+ * classic color fringes.
  * `reactivity` lets the song's low end push the copies apart on beats
  * (frame.bass is part of the deterministic AudioFrame both pipelines
  * produce, so exports pop identically). Each side carries 1–4 tint
@@ -1656,8 +1657,10 @@ export interface GlitchFilterConfig {
  */
 export interface AnaglyphFilterConfig {
   enabled: boolean
-  /** Parallax separation 0..2.5 — how far the left/right copies drift
-   *  apart (1 = the classic paper-glasses amount, >1 = wider pop) */
+  /** Parallax separation 0..5 — how far the copies drift apart (1 = the
+   *  classic paper-glasses amount, up to 5 = an extreme wide-POP stereo
+   *  look; in Pop-out 3D the same dial drives how far the light traces
+   *  bloom toward the camera) */
   depth: number
   /** Beat reactivity 0..1 — how much the low end pushes the copies wider
    *  (only active when beatReactive is on) */
@@ -1709,42 +1712,28 @@ export interface AnaglyphFilterConfig {
    *  0.2 (0.4 s on the dial) matches the flip hold. Old saves without
    *  this field load as 0.2. */
   popHold: number
-  /** Dominant layers — replaces light-stacking with a per-pixel "closest
-   *  wins" competition: the base pair (tint 1 of each lens) still recomposes
-   *  the picture additively, but every extra tint (tracer) is masked down to
-   *  the pixels where ITS copy of the frame is closer to the original picture
-   *  than the recomposed base — and paints there at full alpha, REPLACING the
-   *  base instead of adding to it. The stack can never saturate to white or
-   *  dim to black: each spot shows the layer that best reconstructs the
-   *  original, so the trail reads as distinct color layers. Shines with
-   *  tracer tints (tint 2+); with only the classic pair the recomposition
-   *  already matches the original everywhere, so nothing competes. Left &
-   *  right only. Old saves without this field load as off. */
-  dominantLayers: boolean
-  /** Layer over the original — Left & right mode only: the untouched picture
-   *  stays fully intact underneath and every tinted/shifted copy is drawn
-   *  OVER it as pure added light (like the Pop-out traces already are), so
-   *  the 3D reads as tinted fringes and trails glowing on top of the real
-   *  image instead of rebuilding the picture from the lenses alone on black.
-   *  The Mix dial then scales just the added layers (0 = the clean original,
-   *  1 = the full stack on top). Off = the shipped recombine. Old saves
-   *  without this field load as off. */
-  overOriginal: boolean
   /** Which perspective the depth separation reads as. 'sides' — every
    *  copy of the whole picture drifts uniformly left/right at ONE depth
    *  (the classic paper-glasses window into the scene, the shipped look).
-   *  'foreground' — Pop-out 3D: not a horizontal separation at all — a
-   *  saliency mask read off the picture (bright OR high-contrast,
-   *  center-weighted shapes) lifts the subject's light off the frame as
-   *  stacked additive trace layers that bloom outward from the screen
-   *  center, each scaled a step further toward the camera and a step
-   *  fainter — a smeared light-trail floating in front of the picture
-   *  while the picture itself stays sharp and unmoved. The layers cycle
-   *  through both lenses' merged tint palette. Beat pop, Flip on kick and
-   *  Depth pop all keep working in both modes (a flipped kick turns the
-   *  trace stage inside-out; depth pop flattens the traces). Old saves
-   *  without this field load as 'sides'. */
-  depthMode: 'sides' | 'foreground'
+   *  'vertical' — the same uniform drift, but UP and DOWN instead: the
+   *  left lens trails off the top edge, the right lens off the bottom.
+   *  'zoom' — no sideways drift at all: the left-lens copy shrinks a step
+   *  BEHIND the screen and the right-lens copy grows a step IN FRONT of
+   *  it, both pinned to the screen center — a dolly-zoom 3D that pushes
+   *  into the frame instead of sideways, with a fringe ring around the
+   *  border that grows as the depth rises. 'foreground' — Pop-out 3D: not
+   *  a separation at all — a saliency mask read off the picture (bright
+   *  OR high-contrast, center-weighted shapes) lifts the subject's light
+   *  off the frame as stacked additive trace layers that bloom outward
+   *  from the screen center, each scaled a step further toward the camera
+   *  and a step fainter — a smeared light-trail floating in front of the
+   *  picture while the picture itself stays sharp and unmoved. The layers
+   *  cycle through both lenses' merged tint palette. Beat pop, Flip on
+   *  kick and Depth pop all keep working in every perspective (a flipped
+   *  kick mirrors the drift or swaps near/far; depth pop flattens the
+   *  traces and lands every copy back on the center). Old saves without
+   *  this field load as 'sides'. */
+  depthMode: 'sides' | 'vertical' | 'zoom' | 'foreground'
   /** Blend 0..1 — full anaglyph (1) vs mixed back toward the original (0) */
   strength: number
   /** Left-lens tint colors (1–4), ordered base → outward: tint 1 is the
@@ -3110,8 +3099,6 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     popHold: 0.2,
     depthMode: 'sides',
     strength: 1,
-    dominantLayers: false,
-    overOriginal: false,
     leftColors: ['#ff0000'],
     rightColors: ['#00ffff'],
   },
