@@ -321,33 +321,39 @@ export function AnaglyphFilterSection() {
             <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950/40 p-2">
               <MicroLabel>Layering</MicroLabel>
               <ToggleRow
-                label="Soften lens layers"
-                checked={filter.softLenses}
-                onCheckedChange={(softLenses) => patchAnaglyphFilter({ softLenses })}
+                label="Dominant layers"
+                checked={filter.dominantLayers}
+                onCheckedChange={(dominantLayers) => patchAnaglyphFilter({ dominantLayers })}
               />
-              {filter.softLenses ? (
+              {filter.dominantLayers ? (
                 <p className="text-[10px] leading-snug text-zinc-600">
-                  Every lens copy draws at an equal fraction of its strength
-                  (with N copies, each at 1/N) instead of stacking at full —
-                  where several tints overlap they blend instead of blowing
-                  the middle of the frame out to flat white. Trails read a
-                  touch fainter; the stack can never saturate.
+                  The extra tints stop stacking light and start competing:
+                  at every pixel the layer whose color is closest to the
+                  original picture shows, so the trail reads as distinct
+                  color layers that reconstruct the image — never blown
+                  white, never dimmed to black. With only the classic pair
+                  the recomposition already matches the original, so add
+                  tracer tints (tint 2+) to see the layers.
                 </p>
               ) : null}
-              <ToggleRow
-                label="Layer over the original"
-                checked={filter.overOriginal}
-                onCheckedChange={(overOriginal) => patchAnaglyphFilter({ overOriginal })}
-              />
-              {filter.overOriginal ? (
-                <p className="text-[10px] leading-snug text-zinc-600">
-                  The untouched picture stays fully intact underneath and the
-                  tinted copies are drawn over it as pure added light — the
-                  3D reads as color fringes and trails glowing on top of the
-                  real image instead of the picture being rebuilt from the
-                  lenses alone. Mix now scales just the added layers, so 0%
-                  is the clean original.
-                </p>
+              {!filter.dominantLayers ? (
+                <>
+                  <ToggleRow
+                    label="Layer over the original"
+                    checked={filter.overOriginal}
+                    onCheckedChange={(overOriginal) => patchAnaglyphFilter({ overOriginal })}
+                  />
+                  {filter.overOriginal ? (
+                    <p className="text-[10px] leading-snug text-zinc-600">
+                      The untouched picture stays fully intact underneath and
+                      the tinted copies are drawn over it as pure added light
+                      — the 3D reads as color fringes and trails glowing on
+                      top of the real image instead of the picture being
+                      rebuilt from the lenses alone. Mix now scales just the
+                      added layers, so 0% is the clean original.
+                    </p>
+                  ) : null}
+                </>
               ) : null}
             </div>
           ) : null}
@@ -375,12 +381,14 @@ export function AnaglyphFilterSection() {
             so the trail extends outward step by step (tint 2 at double,
             tint 3 at triple the offset). In Pop-out 3D both lenses&apos;
             colors merge into one trace palette and the light layers cycle
-            through it as they stack outward. Soften lens layers draws
-            every copy at an equal fraction so overlapping tints mix
-            instead of blowing out to white, and Layer over the original
-            keeps the untouched picture underneath while the tinted copies
-            glow on top of it (both in Left &amp; right). Skipped on
-            transparent backgrounds so alpha recordings stay clean.
+            through it as they stack outward. Dominant layers turns the
+            extra tints into per-pixel competitors — the layer closest to
+            the original picture shows at each spot, so the trail reads as
+            distinct color layers instead of a white-hot stack — and Layer
+            over the original keeps the untouched picture underneath while
+            the tinted copies glow on top of it (both in Left &amp; right).
+            Skipped on transparent backgrounds so alpha recordings stay
+            clean.
           </p>
         </>
       ) : null}

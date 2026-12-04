@@ -3116,3 +3116,61 @@ Work Log:
   (37.2 / 13.1 / 26.1) proving recombine vs over-original vs soft all compose.
   Mobile 390x844: Layering card fits (switch at x=302, no overflow), text
   wraps cleanly. Console clean, page errors none, dev log clean.
+
+Task ID: 6
+Agent: main orchestrator (Z.ai Code)
+Task: Filters > 3D glasses — replace the Soften lens layers toggle with
+"Dominant layers" (closest-to-the-original wins, per pixel).
+User: "soft lens layer is just adding a black layer on top isnt what i has in
+mind how about replacing that with any color that is closest to the original
+image location is dominant there for it has a layered look?"
+
+Work Log:
+- User was right: the equal-fraction soften halved every copy's additive
+  contribution, which over the black recombine canvas reads as a uniform
+  black dim (measured 13.1 avg vs the shipped 26.1 on the same scene) —
+  darker, not layered. REPLACED, not patched: softLenses is gone.
+- NEW MODEL (dominantLayers, same slot in the Layering card): the base pair
+  (tint 1 of each lens) still recomposes the picture additively — the
+  reconstruction anchor — and every TRACER tint (tint 2+ of each lens) now
+  COMPETES per pixel: its channelized + shifted copy of the frame is
+  compared against the original picture (sum of per-channel |difference|)
+  and against the recomposed base; where the tracer is decisively closer it
+  paints at FULL alpha with source-over, REPLACING the base instead of
+  adding light. Stack is bounded by the brightest single layer — no white
+  blowout, no black dim; each spot shows the layer that best reconstructs
+  the original, so the trail reads as distinct color layers.
+- RENDERER (anaglyph-filter.ts): new buildDominantMasks() — half-res grid
+  (cap 960w, one small getImageData, ImageData reuse cache like the pop-out's
+  maskPixels), models the canvas draws exactly (drawImage offset semantics,
+  out-of-frame source = black, additive clamp), Uint8Array winner map, one
+  grid-res alpha mask per tracer. WIN_MARGIN=8 (of 765): a tracer must beat
+  the base DECISIVELY, so near-ties in flat areas stay with the smooth
+  recomposition — the first strict-< version speckled on thin bars. The
+  upscaled winner masks get a hair of blur (1.2*S px) via ctx.filter during
+  the destination-in masking, feathering layer boundaries into soft bands.
+  Compositing: base pair 'lighter' on the out canvas as always, then
+  winner-masked tracers source-over. Takes precedence over overOriginal
+  (they answer the same question two ways; with the original as baseline the
+  base diff would be 0 everywhere and tracers would never win).
+- UI: ToggleRow renamed "Dominant layers" with a rewritten explanation (and
+  the honest note that with only the classic pair nothing competes — add
+  tracer tints to see the layers); the "Layer over the original" row is
+  hidden while Dominant is on; trailing paragraph updated. types.ts field
+  renamed with a full doc; DEFAULT_STUDIO_CONFIG now carries dominantLayers:
+  false (old saves' stale softLenses key is ignored by the hydrate spread).
+- VERIFIED — lint 0 errors (27 pre-existing). Static-scene pixel proof, 4
+  tints (red+white / cyan+white): shipped stack avg 62.3 with 2.5% blown
+  white -> DOMINANT avg 26.6 with 0.0% blown — blowout eliminated AND the
+  brightness sits at the classic recombine level (26.1), i.e. reconstruction,
+  not dimming; the tracer layers measurably paint (26.6 vs 26.1). Screenshot:
+  bars keep their true gradient colors with clean red/blue fringe layers,
+  speckle gone vs the first strict-< pass. Pop-out hides the whole Layering
+  group; back to Left & right the dominant state persists and over-original
+  stays hidden while dominant is on. Mobile 390x844: switch fits at x=302.
+  Console clean, page errors none, dev log clean.
+- TEST-SIDE note (again): agent-browser refs go stale after DOM mutations —
+  clicking snapshot-time refs after adding tint rows silently hit other
+  elements and inverted two measurements; rule of thumb held: re-snapshot
+  after ANY mutation and verify the element's aria state in the same eval as
+  the measurement.

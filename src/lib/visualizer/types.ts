@@ -1709,14 +1709,18 @@ export interface AnaglyphFilterConfig {
    *  0.2 (0.4 s on the dial) matches the flip hold. Old saves without
    *  this field load as 0.2. */
   popHold: number
-  /** Soften lens layers — when on, every tint copy (both lenses, base and
-   *  tracers alike) draws at an EQUAL FRACTION of its strength — 1 per total
-   *  copy count — instead of stacking at full, so the places where several
-   *  copies overlap mix instead of blowing out to flat white (the classic
-   *  complaint with stacked tracer tints: the whole center band saturates).
-   *  Off = the shipped full-strength stack. Only applies in Left & right
-   *  mode. Old saves without this field load as off. */
-  softLenses: boolean
+  /** Dominant layers — replaces light-stacking with a per-pixel "closest
+   *  wins" competition: the base pair (tint 1 of each lens) still recomposes
+   *  the picture additively, but every extra tint (tracer) is masked down to
+   *  the pixels where ITS copy of the frame is closer to the original picture
+   *  than the recomposed base — and paints there at full alpha, REPLACING the
+   *  base instead of adding to it. The stack can never saturate to white or
+   *  dim to black: each spot shows the layer that best reconstructs the
+   *  original, so the trail reads as distinct color layers. Shines with
+   *  tracer tints (tint 2+); with only the classic pair the recomposition
+   *  already matches the original everywhere, so nothing competes. Left &
+   *  right only. Old saves without this field load as off. */
+  dominantLayers: boolean
   /** Layer over the original — Left & right mode only: the untouched picture
    *  stays fully intact underneath and every tinted/shifted copy is drawn
    *  OVER it as pure added light (like the Pop-out traces already are), so
@@ -3106,7 +3110,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     popHold: 0.2,
     depthMode: 'sides',
     strength: 1,
-    softLenses: false,
+    dominantLayers: false,
     overOriginal: false,
     leftColors: ['#ff0000'],
     rightColors: ['#00ffff'],

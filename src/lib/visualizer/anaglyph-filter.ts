@@ -66,14 +66,25 @@
  *                shipped look) or 'foreground' (Pop-out 3D, the
  *                light-trace stage described above). Old saves without
  *                this field load as 'sides'.
- *   softLenses — Soften lens layers: every tint copy (both lenses, base
- *                and tracers alike) draws at an EQUAL FRACTION of its
- *                strength — 1 per total copy count — instead of stacking
- *                at full, so the places where several copies overlap mix
- *                instead of saturating to flat white (with N copies the
- *                additive sum is bounded by 1: no blowout band across the
- *                middle when tracer tints stack). Off = the shipped
- *                full-strength stack. Left & right only.
+ *   dominantLayers — replaces light-stacking with a per-pixel "closest
+ *                wins" competition: the base pair (tint 1 of each lens)
+ *                still recomposes the picture additively, but every tracer
+ *                tint is masked down to the pixels where ITS channelized
+ *                copy of the frame is closer to the original picture than
+ *                the recomposed base (sum of per-channel |difference|) and
+ *                paints there at full alpha, REPLACING the base instead of
+ *                adding to it. The stack can never saturate to white or
+ *                dim to black — each spot shows the layer that best
+ *                reconstructs the original, so the trail reads as distinct
+ *                color layers. Computed at half resolution (one small
+ *                getImageData, one JS pass) with the same drawImage offsets
+ *                as the additive stack, so beat pop, depth pop and the
+ *                flip all keep steering the layers. Shines with tracer
+ *                tints (tint 2+); with only the classic pair the
+ *                recomposition already matches the original, so nothing
+ *                competes. Takes precedence over overOriginal (they answer
+ *                the same question two different ways). Left & right only.
+ *                Old saves without this field load as off.
  *   overOriginal — Layer over the original: the untouched picture stays
  *                fully intact underneath and every tinted/shifted copy is
  *                drawn OVER it as pure added light, so the 3D reads as
@@ -192,6 +203,149 @@ function channelize(
   c.fillStyle = color
   c.fillRect(0, 0, w, h)
   c.globalCompositeOperation = 'source-over'
+}
+
+/* --------------------------- dominant-layer masks --------------------------- */
+
+/** Grid ImageData reuse for the dominant-layers winner masks (keyed by grid
+ *  size — the same pattern as the pop-out's maskPixels). */
+const domPixels = new Map<string, ImageData>()
+
+/** Decisive-win margin (0–765 color-distance scale): a tracer takes a pixel
+ *  only when it reconstructs the original better than the base by this much.
+ *  Suppresses the per-pixel flicker where base and tracer are near-tied —
+ *  flat areas keep the smooth recomposition instead of speckling. */
+const WIN_MARGIN = 8
+
+/** Parse a sanitized 6-digit hex tint into unit floats. */
+function tintRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16)
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
+}
+
+/**
+ * The dominant-layers pass: at HALF resolution, compare every lens copy
+ * against the original picture pixel by pixel and mark, for each tracer
+ * tint, the pixels where its channelized copy is CLOSER to the original
+ * than the recomposed base pair (sum of per-channel |difference| — the
+ * cheap, order-free color distance). A copy shifted past the frame edge
+ * contributes black there, exactly like the canvas draws it. Deterministic:
+ * same frame + same tints → same masks.
+ *
+ * `dx` is the signed base separation each side moves (dxPop * dir, full-res
+ * px); tracer k of a lens sits (k+1)×dx from center, the same offsets the
+ * additive stack draws it at. A tracer only wins a pixel DECISIVELY — its
+ * difference must beat the base's by WIN_MARGIN — so near-ties (flat areas
+ * where the shifted copies all match about equally) stay with the smooth
+ * recomposed base instead of speckling between layers. Returns one grid-res
+ * alpha mask per tracer (255 = this tracer wins the pixel and paints over
+ * the base).
+ */
+function buildDominantMasks(
+  snap: HTMLCanvasElement,
+  W: number,
+  H: number,
+  dx: number,
+  baseL: string,
+  baseR: string,
+  tracers: { color: string; side: -1 | 1; step: number }[],
+): HTMLCanvasElement[] {
+  const gw = Math.min(960, Math.max(2, Math.round(W / 2)))
+  const gh = Math.max(2, Math.round((gw * H) / W))
+  const grid = getWork('anaglyph:domgrid', gw, gh)
+  const gc = resetWork(grid.getContext('2d', { willReadFrequently: true })!)
+  gc.imageSmoothingEnabled = true
+  gc.imageSmoothingQuality = 'high'
+  gc.drawImage(snap, 0, 0, gw, gh)
+  const O = gc.getImageData(0, 0, gw, gh).data
+
+  const s = gw / W // grid px per frame px
+  const tintL = tintRgb(baseL)
+  const tintR = tintRgb(baseR)
+  const tcols = tracers.map((t) => tintRgb(t.color))
+  // Signed draw offset per copy in grid px — canvas drawImage semantics:
+  // destination x samples the copy's source at x - ox, and a source past
+  // the frame edge reads black (the shifted canvas simply ends).
+  const goxL = -Math.round(dx * s)
+  const goxR = Math.round(dx * s)
+  const goxT = tracers.map((t) => Math.round(t.side * (t.step + 1) * dx * s))
+
+  const n = gw * gh
+  const win = new Uint8Array(n) // 0 = base pair wins, j+1 = tracer j wins
+  for (let y = 0; y < gh; y++) {
+    const row = y * gw
+    for (let x = 0; x < gw; x++) {
+      const o = (row + x) * 4
+      const orr = O[o]
+      const og = O[o + 1]
+      const ob = O[o + 2]
+
+      // The base pair's recomposition at this pixel — the same additive
+      // model the canvas paints ('lighter' over black, clamped).
+      let br = 0
+      let bg = 0
+      let bb = 0
+      let sx = x - goxL
+      if (sx >= 0 && sx < gw) {
+        const so = (row + sx) * 4
+        br += O[so] * tintL[0]
+        bg += O[so + 1] * tintL[1]
+        bb += O[so + 2] * tintL[2]
+      }
+      sx = x - goxR
+      if (sx >= 0 && sx < gw) {
+        const so = (row + sx) * 4
+        br += O[so] * tintR[0]
+        bg += O[so + 1] * tintR[1]
+        bb += O[so + 2] * tintR[2]
+      }
+      if (br > 255) br = 255
+      if (bg > 255) bg = 255
+      if (bb > 255) bb = 255
+      let best = Math.abs(orr - br) + Math.abs(og - bg) + Math.abs(ob - bb)
+
+      // Every tracer: its channelized + shifted copy vs the original.
+      for (let j = 0; j < tracers.length; j++) {
+        sx = x - goxT[j]
+        let dr = 0
+        let dg = 0
+        let db = 0
+        if (sx >= 0 && sx < gw) {
+          const so = (row + sx) * 4
+          const c = tcols[j]
+          dr = O[so] * c[0]
+          dg = O[so + 1] * c[1]
+          db = O[so + 2] * c[2]
+        }
+        const d = Math.abs(orr - dr) + Math.abs(og - dg) + Math.abs(ob - db)
+        if (d < best - WIN_MARGIN) {
+          best = d
+          win[row + x] = j + 1
+        }
+      }
+    }
+  }
+
+  // One grid-res mask canvas per tracer (white RGB, alpha = wins there).
+  return tracers.map((_, j) => {
+    const mask = getWork(`anaglyph:dommask${j}`, gw, gh)
+    const mk = resetWork(mask.getContext('2d')!)
+    const key = `${gw}x${gh}`
+    let img = domPixels.get(key)
+    if (!img) {
+      img = mk.createImageData(gw, gh)
+      domPixels.set(key, img)
+    }
+    const px = img.data
+    for (let i = 0; i < n; i++) {
+      px[i * 4] = 255
+      px[i * 4 + 1] = 255
+      px[i * 4 + 2] = 255
+      px[i * 4 + 3] = win[i] === j + 1 ? 255 : 0
+    }
+    mk.putImageData(img, 0, 0)
+    return mask
+  })
 }
 
 /* --------------------------- Pop-out light traces --------------------------- */
@@ -466,24 +620,84 @@ export function drawAnaglyphFilter(
   } else {
     // 'sides' — the lens stack, with two layering choices (both default
     // off = the shipped look, both Left & right only):
-    //   softLenses   — every copy draws at an equal fraction of its
-    //                  strength (1 per total copy count) instead of full,
-    //                  so where several copies overlap they mix instead
-    //                  of blowing out to flat white.
-    //   overOriginal — the untouched picture stays fully intact
-    //                  underneath (it's the snap taken a moment ago) and
-    //                  every tinted copy is drawn OVER it as pure added
-    //                  light — the 3D reads as tinted fringes and trails
-    //                  glowing on top of the real image instead of the
-    //                  picture being rebuilt from the lenses alone. Mix
-    //                  then scales just the added layers (0 = the clean
-    //                  original, 1 = the full stack on top).
-    const soft = !!cfg.softLenses
-    const overOriginal = !!cfg.overOriginal
-    const copyAlpha = soft ? 1 / (leftTints.length + rightTints.length) : 1
+    //   dominantLayers — the "closest wins" restack: the base pair (tint 1
+    //                  of each lens) recomposes the picture additively as
+    //                  always, but every tracer tint paints ONLY where its
+    //                  copy reconstructs the original better than the base
+    //                  — replacing the base there instead of stacking light
+    //                  on top. No white blowout, no black dim: each spot
+    //                  shows the layer closest to the original picture.
+    //   overOriginal  — the untouched picture stays fully intact
+    //                  underneath and every tinted copy is drawn OVER it
+    //                  as pure added light — the 3D reads as tinted
+    //                  fringes and trails glowing on top of the real
+    //                  image instead of the picture being rebuilt from
+    //                  the lenses alone. Mix then scales just the added
+    //                  layers (0 = the clean original, 1 = the full
+    //                  stack on top). Rests while dominantLayers is on —
+    //                  the two answer the same question differently.
+    const overOriginal = !!cfg.overOriginal && !cfg.dominantLayers
     const tint = getWork('anaglyph:tint', W, H)
 
-    if (overOriginal) {
+    if (cfg.dominantLayers) {
+      // The base pair recomposes the picture exactly as the shipped
+      // pipeline does; the tracers then arrive as winner-masked layers.
+      const out = getWork('anaglyph:out', W, H)
+      const oc = resetWork(out.getContext('2d')!)
+      oc.fillStyle = '#000000'
+      oc.fillRect(0, 0, W, H)
+      oc.globalCompositeOperation = 'lighter'
+      channelize(tint, snap, leftTints[0], W, H)
+      oc.drawImage(tint, -dxPop * dir, 0)
+      channelize(tint, snap, rightTints[0], W, H)
+      oc.drawImage(tint, dxPop * dir, 0)
+      oc.globalCompositeOperation = 'source-over'
+
+      const tracers: { color: string; side: -1 | 1; step: number }[] = []
+      leftTints.forEach((color, i) => {
+        if (i > 0) tracers.push({ color, side: -1, step: i })
+      })
+      rightTints.forEach((color, i) => {
+        if (i > 0) tracers.push({ color, side: 1, step: i })
+      })
+
+      if (tracers.length > 0) {
+        const masks = buildDominantMasks(
+          snap,
+          W,
+          H,
+          dxPop * dir,
+          leftTints[0],
+          rightTints[0],
+          tracers,
+        )
+        tracers.forEach((t, j) => {
+          channelize(tint, snap, t.color, W, H)
+          const masked = getWork(`anaglyph:domlayer${j}`, W, H)
+          const mx = resetWork(masked.getContext('2d')!)
+          mx.drawImage(tint, 0, 0)
+          mx.globalCompositeOperation = 'destination-in'
+          mx.imageSmoothingEnabled = true
+          mx.imageSmoothingQuality = 'high'
+          // A hair of blur on the upscaled winner mask feathers the layer
+          // boundaries so the dominance regions read as soft bands, not
+          // hard half-res staircases.
+          mx.filter = `blur(${(1.2 * S).toFixed(2)}px)`
+          mx.drawImage(masks[j], 0, 0, W, H)
+          mx.filter = 'none'
+          mx.globalCompositeOperation = 'source-over'
+          // source-over, never 'lighter' — winners REPLACE the base, so
+          // the stack is bounded by the brightest single layer.
+          oc.drawImage(masked, 0, 0)
+        })
+      }
+
+      // Blend over the original — strength 1 is the full glasses look, lower
+      // values mix the untouched picture back in.
+      ctx.globalAlpha = strength
+      ctx.drawImage(out, 0, 0)
+      ctx.globalAlpha = 1
+    } else if (overOriginal) {
       // The copies land straight on the live canvas over the untouched
       // frame — additive, so the fringes glow without touching the
       // picture below. The offsets, beat pop, depth pop and flip mirror
@@ -491,12 +705,12 @@ export function drawAnaglyphFilter(
       ctx.globalCompositeOperation = 'lighter'
       leftTints.forEach((color, i) => {
         channelize(tint, snap, color, W, H)
-        ctx.globalAlpha = copyAlpha * strength
+        ctx.globalAlpha = strength
         ctx.drawImage(tint, -(i + 1) * dxPop * dir, 0)
       })
       rightTints.forEach((color, i) => {
         channelize(tint, snap, color, W, H)
-        ctx.globalAlpha = copyAlpha * strength
+        ctx.globalAlpha = strength
         ctx.drawImage(tint, (i + 1) * dxPop * dir, 0)
       })
       ctx.globalCompositeOperation = 'source-over'
@@ -507,7 +721,7 @@ export function drawAnaglyphFilter(
       // pipeline), then every extra tint additively one step FURTHER OUT
       // (2dx, 3dx, 4dx). Nothing is averaged or diluted: added colors only
       // extend the trail outward, so the base layer keeps its full strength
-      // everywhere (soften lens layers trades that for the bounded mix).
+      // everywhere.
       const out = getWork('anaglyph:out', W, H)
       const oc = resetWork(out.getContext('2d')!)
       oc.fillStyle = '#000000'
@@ -515,16 +729,13 @@ export function drawAnaglyphFilter(
       oc.globalCompositeOperation = 'lighter'
       leftTints.forEach((color, i) => {
         channelize(tint, snap, color, W, H)
-        oc.globalAlpha = copyAlpha
         oc.drawImage(tint, -(i + 1) * dxPop * dir, 0)
       })
       rightTints.forEach((color, i) => {
         channelize(tint, snap, color, W, H)
-        oc.globalAlpha = copyAlpha
         oc.drawImage(tint, (i + 1) * dxPop * dir, 0)
       })
       oc.globalCompositeOperation = 'source-over'
-      oc.globalAlpha = 1
 
       // Blend over the original — strength 1 is the full glasses look, lower
       // values mix the untouched picture back in.
