@@ -983,7 +983,7 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   imgvizMotion: true,
   imgvizGlow: true,
   imgvizGlowMode: 'palette',
-  imgvizGlowPlacement: 'over',
+  imgvizGlowPlacement: 'outside',
   imgvizGlowColor: '#ffffff',
   imgvizBolt: true,
   imgvizBoltMode: 'palette',

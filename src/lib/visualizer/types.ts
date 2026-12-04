@@ -2804,7 +2804,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     imgvizGlowMode: 'palette',
     imgvizGlowColor: '#ffffff',
     imgvizGlowStrength: 0.75,
-    imgvizGlowPlacement: 'over',
+    imgvizGlowPlacement: 'outside',
     imgvizBolt: true,
     imgvizBoltMode: 'palette',
     imgvizBoltColor: '#7df9ff',

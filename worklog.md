@@ -3037,3 +3037,35 @@ Work Log:
   mismatched the snapshot's escaped quotes ('section \"') and read as 0 blocks
   that were actually present; (b) an unscoped JS textContent==='Undo' query hit
   the Randomize panel's disabled Undo before the toast's.
+
+---
+
+Task ID: 4
+Agent: main orchestrator (Z.ai Code)
+Task: Style > Image visualizer — default the glowing edges to "outside only".
+User: "under visualizer > image >image visualizer can you set the default of the
+glowing edges to to outside only".
+
+Work Log:
+- imgvizGlowPlacement ('over' = halo straddling the contour and washing the
+  artwork's rim; 'outside' = punched-out masks hugging the PNG strictly from
+  outside) defaulted to 'over' in THREE spots — all flipped to 'outside':
+  (1) types.ts DEFAULT_STUDIO_CONFIG.visualizer (fresh projects AND the store
+  hydrate's spread-defaults backfill for old saves that never stored the field;
+  saves that DID store 'over' keep their stored choice); (2) randomizer.ts
+  STYLE_FIELD_RESET (the per-roll clean slate now sweeps back to the new
+  factory value instead of resurrecting 'over'); (3) image-viz.ts engine
+  fallback (?? 'outside') so any config missing the field renders outside too.
+  The Randomize roll list still coin-flips both placements when style=imgviz
+  and glow is on — that's the dice's job, unchanged.
+- VERIFIED — lint 0 errors (27 pre-existing). Browser fresh load: style grid >
+  Image > the IMAGE VISUALIZER card's 'Glow placement' shows 'Outside only'
+  pressed (aria-pressed true) and 'Over image' false; clicking 'Over image'
+  flips the pressed state and back — the toggle works both ways. Randomize
+  sanity: rolls keep working (rolled Wave/Sphere/Particles/... across 14 rolls;
+  the placement card correctly only exists while style = Image — probabilistic
+  imgviz roll not forced further, the reset change is a one-constant map edit).
+  Console clean, page errors none, dev log clean.
+- TEST-SIDE note: the first 'Image' click landed on the background card's Image
+  mode button (same label, refs shift between snapshots) — fixed by scoping the
+  click to the button inside the VISUALIZER section.

@@ -786,7 +786,7 @@ export function drawImageViz(rc: RenderContext, frame: AudioFrame, cfg: Visualiz
   // swaps in the punched-out mask variants, so no pass can tint the
   // picture itself. Same geometry, same alphas — only the masks differ.
   const glowMasks =
-    (cfg.imgvizGlowPlacement ?? 'over') === 'outside'
+    (cfg.imgvizGlowPlacement ?? 'outside') === 'outside'
       ? { wide: assets.rimWideOut, soft: assets.rimSoftOut, band: assets.rimOut }
       : { wide: assets.rimWide, soft: assets.rimSoft, band: assets.rim }
 
