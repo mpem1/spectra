@@ -1709,6 +1709,23 @@ export interface AnaglyphFilterConfig {
    *  0.2 (0.4 s on the dial) matches the flip hold. Old saves without
    *  this field load as 0.2. */
   popHold: number
+  /** Soften lens layers — when on, every tint copy (both lenses, base and
+   *  tracers alike) draws at an EQUAL FRACTION of its strength — 1 per total
+   *  copy count — instead of stacking at full, so the places where several
+   *  copies overlap mix instead of blowing out to flat white (the classic
+   *  complaint with stacked tracer tints: the whole center band saturates).
+   *  Off = the shipped full-strength stack. Only applies in Left & right
+   *  mode. Old saves without this field load as off. */
+  softLenses: boolean
+  /** Layer over the original — Left & right mode only: the untouched picture
+   *  stays fully intact underneath and every tinted/shifted copy is drawn
+   *  OVER it as pure added light (like the Pop-out traces already are), so
+   *  the 3D reads as tinted fringes and trails glowing on top of the real
+   *  image instead of rebuilding the picture from the lenses alone on black.
+   *  The Mix dial then scales just the added layers (0 = the clean original,
+   *  1 = the full stack on top). Off = the shipped recombine. Old saves
+   *  without this field load as off. */
+  overOriginal: boolean
   /** Which perspective the depth separation reads as. 'sides' — every
    *  copy of the whole picture drifts uniformly left/right at ONE depth
    *  (the classic paper-glasses window into the scene, the shipped look).
@@ -3089,6 +3106,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     popHold: 0.2,
     depthMode: 'sides',
     strength: 1,
+    softLenses: false,
+    overOriginal: false,
     leftColors: ['#ff0000'],
     rightColors: ['#00ffff'],
   },

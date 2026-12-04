@@ -317,6 +317,40 @@ export function AnaglyphFilterSection() {
             fallback={DEFAULT_RIGHT}
             onChange={(rightColors) => patchAnaglyphFilter({ rightColors })}
           />
+          {filter.depthMode !== 'foreground' ? (
+            <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950/40 p-2">
+              <MicroLabel>Layering</MicroLabel>
+              <ToggleRow
+                label="Soften lens layers"
+                checked={filter.softLenses}
+                onCheckedChange={(softLenses) => patchAnaglyphFilter({ softLenses })}
+              />
+              {filter.softLenses ? (
+                <p className="text-[10px] leading-snug text-zinc-600">
+                  Every lens copy draws at an equal fraction of its strength
+                  (with N copies, each at 1/N) instead of stacking at full —
+                  where several tints overlap they blend instead of blowing
+                  the middle of the frame out to flat white. Trails read a
+                  touch fainter; the stack can never saturate.
+                </p>
+              ) : null}
+              <ToggleRow
+                label="Layer over the original"
+                checked={filter.overOriginal}
+                onCheckedChange={(overOriginal) => patchAnaglyphFilter({ overOriginal })}
+              />
+              {filter.overOriginal ? (
+                <p className="text-[10px] leading-snug text-zinc-600">
+                  The untouched picture stays fully intact underneath and the
+                  tinted copies are drawn over it as pure added light — the
+                  3D reads as color fringes and trails glowing on top of the
+                  real image instead of the picture being rebuilt from the
+                  lenses alone. Mix now scales just the added layers, so 0%
+                  is the clean original.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <SliderRow
             label="Mix"
             value={filter.strength}
@@ -341,8 +375,12 @@ export function AnaglyphFilterSection() {
             so the trail extends outward step by step (tint 2 at double,
             tint 3 at triple the offset). In Pop-out 3D both lenses&apos;
             colors merge into one trace palette and the light layers cycle
-            through it as they stack outward. Skipped on transparent
-            backgrounds so alpha recordings stay clean.
+            through it as they stack outward. Soften lens layers draws
+            every copy at an equal fraction so overlapping tints mix
+            instead of blowing out to white, and Layer over the original
+            keeps the untouched picture underneath while the tinted copies
+            glow on top of it (both in Left &amp; right). Skipped on
+            transparent backgrounds so alpha recordings stay clean.
           </p>
         </>
       ) : null}

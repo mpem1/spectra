@@ -66,6 +66,24 @@
  *                shipped look) or 'foreground' (Pop-out 3D, the
  *                light-trace stage described above). Old saves without
  *                this field load as 'sides'.
+ *   softLenses — Soften lens layers: every tint copy (both lenses, base
+ *                and tracers alike) draws at an EQUAL FRACTION of its
+ *                strength — 1 per total copy count — instead of stacking
+ *                at full, so the places where several copies overlap mix
+ *                instead of saturating to flat white (with N copies the
+ *                additive sum is bounded by 1: no blowout band across the
+ *                middle when tracer tints stack). Off = the shipped
+ *                full-strength stack. Left & right only.
+ *   overOriginal — Layer over the original: the untouched picture stays
+ *                fully intact underneath and every tinted/shifted copy is
+ *                drawn OVER it as pure added light, so the 3D reads as
+ *                tinted fringes and trails glowing on top of the real
+ *                image instead of the picture being rebuilt from the
+ *                lenses alone on black. Mix then scales just the added
+ *                layers (0 = the clean original, 1 = the full stack on
+ *                top). Left & right only — Pop-out 3D already layers its
+ *                traces over the untouched picture. Old saves without
+ *                these fields load as off.
  *
  * The un-overlapped edges keep tinted content (left tints trail off the
  * left edge, right tints off the right) instead of black bars — the
@@ -446,33 +464,74 @@ export function drawAnaglyphFilter(
       ctx.globalAlpha = 1
     }
   } else {
-    // Recombine on black. 'sides': tint 1 of each lens at the base ±dx
-    // (the classic anaglyph pair — byte-identical to the single-tint
-    // pipeline), then every extra tint additively one step FURTHER OUT
-    // (2dx, 3dx, 4dx). Nothing is averaged or diluted: added colors only
-    // extend the trail outward, so the base layer keeps its full strength
-    // everywhere.
-    const out = getWork('anaglyph:out', W, H)
-    const oc = resetWork(out.getContext('2d')!)
-    oc.fillStyle = '#000000'
-    oc.fillRect(0, 0, W, H)
-    oc.globalCompositeOperation = 'lighter'
+    // 'sides' — the lens stack, with two layering choices (both default
+    // off = the shipped look, both Left & right only):
+    //   softLenses   — every copy draws at an equal fraction of its
+    //                  strength (1 per total copy count) instead of full,
+    //                  so where several copies overlap they mix instead
+    //                  of blowing out to flat white.
+    //   overOriginal — the untouched picture stays fully intact
+    //                  underneath (it's the snap taken a moment ago) and
+    //                  every tinted copy is drawn OVER it as pure added
+    //                  light — the 3D reads as tinted fringes and trails
+    //                  glowing on top of the real image instead of the
+    //                  picture being rebuilt from the lenses alone. Mix
+    //                  then scales just the added layers (0 = the clean
+    //                  original, 1 = the full stack on top).
+    const soft = !!cfg.softLenses
+    const overOriginal = !!cfg.overOriginal
+    const copyAlpha = soft ? 1 / (leftTints.length + rightTints.length) : 1
     const tint = getWork('anaglyph:tint', W, H)
-    leftTints.forEach((color, i) => {
-      channelize(tint, snap, color, W, H)
-      oc.drawImage(tint, -(i + 1) * dxPop * dir, 0)
-    })
-    rightTints.forEach((color, i) => {
-      channelize(tint, snap, color, W, H)
-      oc.drawImage(tint, (i + 1) * dxPop * dir, 0)
-    })
-    oc.globalCompositeOperation = 'source-over'
 
-    // Blend over the original — strength 1 is the full glasses look, lower
-    // values mix the untouched picture back in.
-    ctx.globalAlpha = strength
-    ctx.drawImage(out, 0, 0)
-    ctx.globalAlpha = 1
+    if (overOriginal) {
+      // The copies land straight on the live canvas over the untouched
+      // frame — additive, so the fringes glow without touching the
+      // picture below. The offsets, beat pop, depth pop and flip mirror
+      // all behave exactly as in the recombine.
+      ctx.globalCompositeOperation = 'lighter'
+      leftTints.forEach((color, i) => {
+        channelize(tint, snap, color, W, H)
+        ctx.globalAlpha = copyAlpha * strength
+        ctx.drawImage(tint, -(i + 1) * dxPop * dir, 0)
+      })
+      rightTints.forEach((color, i) => {
+        channelize(tint, snap, color, W, H)
+        ctx.globalAlpha = copyAlpha * strength
+        ctx.drawImage(tint, (i + 1) * dxPop * dir, 0)
+      })
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.globalAlpha = 1
+    } else {
+      // Recombine on black. tint 1 of each lens at the base ±dx (the
+      // classic anaglyph pair — byte-identical to the single-tint
+      // pipeline), then every extra tint additively one step FURTHER OUT
+      // (2dx, 3dx, 4dx). Nothing is averaged or diluted: added colors only
+      // extend the trail outward, so the base layer keeps its full strength
+      // everywhere (soften lens layers trades that for the bounded mix).
+      const out = getWork('anaglyph:out', W, H)
+      const oc = resetWork(out.getContext('2d')!)
+      oc.fillStyle = '#000000'
+      oc.fillRect(0, 0, W, H)
+      oc.globalCompositeOperation = 'lighter'
+      leftTints.forEach((color, i) => {
+        channelize(tint, snap, color, W, H)
+        oc.globalAlpha = copyAlpha
+        oc.drawImage(tint, -(i + 1) * dxPop * dir, 0)
+      })
+      rightTints.forEach((color, i) => {
+        channelize(tint, snap, color, W, H)
+        oc.globalAlpha = copyAlpha
+        oc.drawImage(tint, (i + 1) * dxPop * dir, 0)
+      })
+      oc.globalCompositeOperation = 'source-over'
+      oc.globalAlpha = 1
+
+      // Blend over the original — strength 1 is the full glasses look, lower
+      // values mix the untouched picture back in.
+      ctx.globalAlpha = strength
+      ctx.drawImage(out, 0, 0)
+      ctx.globalAlpha = 1
+    }
   }
 
   // The flip's picture/print directions dissolve the untouched frame (the

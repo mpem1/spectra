@@ -3069,3 +3069,50 @@ Work Log:
 - TEST-SIDE note: the first 'Image' click landed on the background card's Image
   mode button (same label, refs shift between snapshots) — fixed by scoping the
   click to the button inside the VISUALIZER section.
+
+Task ID: 5
+Agent: main orchestrator (Z.ai Code)
+Task: Filters > 3D glasses — two new layering toggles: soften the lens stack
+and layer the effect over the original picture.
+User: "3d glasses needs a toggle to not fully layer the lenses so its not
+exceedingly whitened by all the layers and another where the 3d effect is
+layers on top the original image".
+
+Work Log:
+- Root cause of the whitening: in Left & right mode every tint copy (base
+  pair + tracer echoes) is drawn ADDITIVELY at full strength onto the
+  recombine canvas — wherever several copies overlap (always the center band)
+  the additive sum saturates to flat white. Confirmed live: 4 tints (red+white
+  / cyan+white) measured 2.5% blown-white pixels in the frame center.
+- NEW CONFIG (AnaglyphFilterConfig + DEFAULT_STUDIO_CONFIG.anaglyphFilter, both
+  default false = shipped look, old saves backfill off via the hydrate spread):
+  (1) softLenses — "Soften lens layers": every copy draws at an equal fraction
+      of its strength (1 per total copy count), so the additive sum is bounded
+      by 1 and overlapping tints mix instead of saturating;
+  (2) overOriginal — "Layer over the original": the untouched picture stays
+      fully intact underneath and every tinted/shifted copy is drawn OVER it
+      as pure added light ('lighter' straight onto the live canvas), like the
+      Pop-out traces already do; Mix then scales just the added layers (0 =
+      clean original, 1 = full stack on top).
+- RENDERER (anaglyph-filter.ts): sides branch restructured into the two paths
+  — over-original draws channelized copies directly on ctx (skips the
+  recombine-on-black 'out' canvas entirely), recombine path now applies
+  oc.globalAlpha = copyAlpha per draw. Both keep the existing offsets, beat
+  pop, depth pop, flip mirror/directions and Mix semantics byte-compatible
+  when the toggles are off. Doc header documents both knobs. Left & right
+  only — Pop-out already layers traces over the untouched picture.
+- UI (anaglyph-filter-section.tsx): a "Layering" group card after the two
+  TintLists (only in Left & right; hidden in Pop-out where neither applies)
+  with the two ToggleRows and conditional explanation paragraphs; trailing
+  paragraph mentions both.
+- VERIFIED — lint 0 errors (27 pre-existing). Desktop 1600x900: both switches
+  render off by factory default, explanations appear when on, layering group
+  hides in Pop-out 3D and returns with state intact on switch back. Static-
+  scene pixel proof (no audio = zero animation drift, byte-comparable):
+  shipped 4-tint stack avg 62.3 with 2.5% blown-white px -> SOFTENED avg 20.9
+  with 0.0% blown (blowout eliminated; ~1/N dimming as designed) ->
+  SOFTENED + OVER-ORIGINAL avg 43.3 with 0.0% blown (original intact beneath,
+  brightest softened mode, exactly the ask). 1-tint classic trio also distinct
+  (37.2 / 13.1 / 26.1) proving recombine vs over-original vs soft all compose.
+  Mobile 390x844: Layering card fits (switch at x=302, no overflow), text
+  wraps cleanly. Console clean, page errors none, dev log clean.
