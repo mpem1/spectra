@@ -161,6 +161,22 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
   // stayColored is on (that already lifts the text above everything) and on
   // transparent backgrounds (those skip the filters anyway).
   const textClear = !transparent && !stayColored && !!config.layers?.textClear
+  // "Background stays untouched" — the INVERSE sibling: the background
+  // picture skips every filter while the moving layers ride through and take
+  // the full look. The layers (and the text, when textClear isn't lifting it
+  // separately) render into their own transparent lift that is composited
+  // onto the frame BEFORE the chain — so every filter still textures the
+  // full picture, layers included — and after the chain the pre-filter
+  // background snapshot is painted back through the lift's exact coverage:
+  // every pixel the layers never covered returns pristine, while the
+  // filtered layers keep showing through the mask's holes. Inert while
+  // stayColored is on (that already decides who the filters touch) and
+  // while the invert-over-media stencil is on (a difference composite
+  // against the transparent lift would be a silent no-op, so the stencil
+  // keeps the classic path). No-op on transparent backgrounds (those skip
+  // the filters anyway).
+  const bgUntouched =
+    !transparent && !stayColored && !invertOverlap && !!config.layers?.bgUntouched
   // Polaroid wall = a background scene: while the wall covers the page (the
   // filter on, Mix above zero, not a transparent background), the Style tab
   // stays in front of it — the moving layers and the text overlays are
@@ -181,13 +197,32 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
     ovCtx.clearRect(0, 0, rc.width, rc.height)
     layersRc = { ...rc, ctx: ovCtx }
   }
+  // The bgUntouched lift: a transparent work canvas the moving layers (and
+  // the text overlays, when only the background is protected) render into.
+  // Its alpha doubles as the coverage mask after the chain, and the
+  // pre-filter background gets its own snapshot work.
+  let bgLiftCanvas: HTMLCanvasElement | null = null
+  let bgLiftRc: RenderContext = rc
+  let bgSafeCanvas: HTMLCanvasElement | null = null
+  if (bgUntouched) {
+    bgLiftCanvas = getWork('layers:bgUntouchedLift', rc.width, rc.height)
+    const liftCtx = resetWork(bgLiftCanvas.getContext('2d')!)
+    liftCtx.clearRect(0, 0, rc.width, rc.height)
+    bgLiftRc = { ...rc, ctx: liftCtx }
+    bgSafeCanvas = getWork('layers:bgUntouchedBg', rc.width, rc.height)
+  }
   // Where the moving layers draw: into the overlay while stayColored lifts
-  // everything, straight onto the frame when only the text is protected (the
-  // filters then texture them along with the background) — and onto the
-  // frame too when neither bypass is on (the classic path). The text
-  // overlays always draw to layersRc: the overlay whenever either bypass is
-  // on, the frame itself on the classic path.
-  const movingRc = stayColored ? layersRc : rc
+  // everything, into the bgUntouched lift while the background is protected
+  // (the chain still textures them through the pre-chain composite), onto
+  // the frame when only the text is protected (the filters then texture
+  // them along with the background) — and onto the frame too when neither
+  // bypass is on (the classic path). The text overlays follow the same
+  // routing minus stayColored's lift: the overlay whenever stayColored or
+  // textClear is on, the bgUntouched lift when only the background is
+  // protected (the words then ride the mask with the layers, so the filters
+  // texture them too), the frame itself on the classic path.
+  const movingRc = stayColored ? layersRc : bgUntouched ? bgLiftRc : rc
+  const textRc = stayColored || textClear ? layersRc : bgUntouched ? bgLiftRc : rc
   // The layer passes, as one reusable block: the lift below re-renders the
   // exact same draws above the polaroid wall (same order, same targets), so
   // the wall acts as a background scene with the style playing in front.
@@ -235,8 +270,22 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
     }
   }
   drawBackground(rc, frame, config.background, S)
+  // "Background stays untouched": snapshot the pristine background before
+  // anything lands on it — this exact picture is painted back through the
+  // lift's coverage after the chain.
+  if (bgSafeCanvas) {
+    const safeCtx = resetWork(bgSafeCanvas.getContext('2d')!)
+    safeCtx.clearRect(0, 0, rc.width, rc.height)
+    safeCtx.drawImage(rc.ctx.canvas, 0, 0)
+  }
   drawMovingLayers(movingRc)
-  drawTextOverlays(layersRc)
+  drawTextOverlays(textRc)
+  // The bgUntouched lift lands on the frame NOW — the chain must texture the
+  // full picture (background + layers + text) exactly like the classic path,
+  // and the lift's alpha stays behind on its canvas as the coverage mask.
+  if (bgLiftCanvas) {
+    rc.ctx.drawImage(bgLiftCanvas, 0, 0)
+  }
   // "Filter alpha" — a single transparency dial on top of the ENTIRE filter
   // chain. Below 100% the pre-filter frame (background + moving layers +
   // text — exactly what the filters are about to texture) is snapshotted
@@ -372,6 +421,22 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
     rc.ctx.globalAlpha = 1 - filterAlpha
     rc.ctx.drawImage(alphaSnapshot, 0, 0)
     rc.ctx.restore()
+  }
+  // "Background stays untouched": paint the pristine background back through
+  // the lift's coverage. Erasing the lift's exact alpha shape from the
+  // pre-filter snapshot leaves the untouched picture everywhere the layers
+  // and text never covered; drawn over the finished chain it swaps every one
+  // of those pixels back to pre-filter while the filtered layers (the mask's
+  // holes) keep showing through. Runs after the filter-alpha blend so a
+  // dialed-down chain still can't reach the wall behind the style, and
+  // before the polaroid re-draw / overlay return so every later pass keeps
+  // its own meaning.
+  if (bgSafeCanvas && bgLiftCanvas) {
+    const safeCtx = resetWork(bgSafeCanvas.getContext('2d')!)
+    safeCtx.globalCompositeOperation = 'destination-out'
+    safeCtx.drawImage(bgLiftCanvas, 0, 0)
+    safeCtx.globalCompositeOperation = 'source-over'
+    rc.ctx.drawImage(bgSafeCanvas, 0, 0)
   }
   // The polaroid wall as a background scene: with the wall covering the
   // page, re-draw the moving layers (and the text overlays, unless the text

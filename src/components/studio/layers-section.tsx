@@ -11,15 +11,16 @@ import { MicroLabel, sectionShell, SliderRow } from '@/components/studio/control
  * "Layers stay colored" lifts EVERYTHING above every filter: the layers
  * render into their own transparent overlay and come back in full color on
  * top of the finished look, so the filters only ever texture the background
- * picture. "Text stays legible" is the lighter sibling: only the words
- * (lyrics, titles, watermark) skip the filter chain so they stay crisp and
- * readable, while the visualizer/pulse image/vinyl still take the full
- * filtered look. Neither has anything to do with Flip on kick. Below the
- * toggles, two alpha dials: "Lyrics alpha" fades the lyric layer itself
- * (the same value the Lyrics tab's Opacity dial edits — one state, two
- * doors), and "Filter alpha" is the one dial over the whole chain: how
- * strongly the filtered look shows at all, independent of which filters
- * are switched on.
+ * picture. "Background stays untouched" is the mirror image: the background
+ * picture skips every filter while the layers ride through and take the full
+ * look. "Text stays legible" is the lighter sibling: only the words (lyrics,
+ * titles, watermark) skip the filter chain so they stay crisp and readable,
+ * while the visualizer/pulse image/vinyl still take the full filtered look.
+ * None has anything to do with Flip on kick. Below the toggles, two alpha
+ * dials: "Lyrics alpha" fades the lyric layer itself (the same value the
+ * Lyrics tab's Opacity dial edits — one state, two doors), and "Filter
+ * alpha" is the one dial over the whole chain: how strongly the filtered
+ * look shows at all, independent of which filters are switched on.
  */
 export function LayersSection() {
   const layers = useStudioStore((s) => s.config.layers)
@@ -27,6 +28,10 @@ export function LayersSection() {
   const lyrics = useStudioStore((s) => s.config.lyrics)
   const patchLyrics = useStudioStore((s) => s.patchLyrics)
   const polaroidOn = useStudioStore((s) => s.config.polaroidFilter?.enabled ?? false)
+  // The invert-over-media stencil composites the visualizer INTO the
+  // backdrop, so it needs the classic path — the renderer rests the
+  // background switch while the look is on, and the card says so.
+  const invertOverlap = useStudioStore((s) => s.config.visualizer?.invertOverlap ?? false)
 
   return (
     <section className={sectionShell('teal')} aria-label="Layers">
@@ -57,6 +62,38 @@ export function LayersSection() {
         </>
       ) : (
         <>
+          <div className="flex h-7 items-center justify-between">
+            <MicroLabel>Background stays untouched</MicroLabel>
+            <Switch
+              aria-label="Background stays untouched above the filters"
+              checked={layers.bgUntouched}
+              disabled={invertOverlap}
+              onCheckedChange={(bgUntouched) => patchLayers({ bgUntouched })}
+            />
+          </div>
+          {invertOverlap ? (
+            <p className="text-[11px] leading-snug text-zinc-600">
+              Invert over image/video (Style tab) composites the visualizer
+              into the backdrop itself, so this switch rests while the
+              stencil look is on.
+            </p>
+          ) : layers.bgUntouched ? (
+            <p className="text-[11px] leading-snug text-zinc-600">
+              The background picture — photo, video, gradient or wall color —
+              skips every filter pass and stays exactly as it is, while the
+              visualizer, pulse image and vinyl ride through the chain and
+              take the full filtered look (screen, VHS, film, halftone print,
+              glitch, 3D glasses). Skipped on transparent backgrounds so
+              alpha recordings stay clean.
+            </p>
+          ) : (
+            <p className="text-[11px] leading-snug text-zinc-600">
+              Off, the filters finish the whole frame like they always did.
+              Turn on to keep just the background picture clean: it skips
+              every filter while the visualizer, pulse image and vinyl take
+              the full filtered look — the mirror of the header switch.
+            </p>
+          )}
           <div className="flex h-7 items-center justify-between">
             <MicroLabel>Text stays legible</MicroLabel>
             <Switch

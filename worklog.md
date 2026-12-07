@@ -3420,3 +3420,56 @@ yellow in 3/30 canvases + gold-family hue share 18.2% keeps it in every
 multi-roll session (Ember amber + Sunset pink lead the preset picks);
 mobile 390x844 no horizontal overflow; console clean, page errors none,
 dev log compiles clean.
+
+---
+
+## Filters > Layers: "Background stays untouched" — the mirror of "Layers stay colored" — user: 'filters>layers add toggle to allow visualizer to be affected by filters but leave background untouched'
+
+The Layers card had two lifts pointing the same way: stayColored (everything
+above the filters) and textClear (just the words). The missing third
+direction — filters hit the STYLE, the backdrop stays clean — is now the
+new `layers.bgUntouched` switch in the same card (layers-section.tsx, gated
+invisible while stayColored owns the card, disabled with an explanation
+while the Style tab's invert-over-media stencil is on: the stencil
+composites the bars INTO the backdrop, so it needs the classic path).
+
+Renderer (renderer.ts): the exact inverse of stayColored's overlay dance.
+The moving layers (and the text overlays, when textClear isn't lifting them
+separately) render into a transparent lift canvas ('layers:bgUntouchedLift')
+instead of the frame; the pristine background is snapshotted into its own
+work ('layers:bgUntouchedBg') the moment drawBackground returns; the lift is
+then composited ONTO the frame so the full-frame filter chain still textures
+the complete picture (background + layers + text), byte-identical to the
+classic path; and after the chain (post filter-alpha blend, pre polaroid
+re-draw / overlay return) the snapshot has the lift's exact alpha punched
+out of it (destination-out) and is drawn back over the frame — every pixel
+the layers never covered returns pre-filter, the filtered layers show
+through the mask's holes, and soft edges (anti-aliasing, the transparency
+dial, glow halos) blend proportionally because the punch is alpha-exact.
+Full-frame effects land only where the style lives: the thermal print stops
+at the bars' footprint, glitch slices the bars and never the wall, strobe
+flashes the style while the wall it sits on stays lit as it was.
+Displacement filters keep their displaced prints inside the layer's own
+coverage (glitch slices read as the corruption eating the bars — verified
+in-browser and it reads right). Composes with textClear: text rides its own
+stayColored overlay ABOVE the restored background, so a frame can have a
+clean wall + fully filtered bars + crisp words simultaneously.
+
+State plumbing: types.ts LayersConfig gains bgUntouched (default false),
+resolveLayersConfig coerces it from old saves/share links, store
+patchLayers passes it through untouched. The randomizer's rollLayers joins
+it into the dice: stayColored 35% / bgUntouched 35% / textClear 15% /
+neither 15%, all three fields written EVERY roll so nothing stacks.
+Classic path cost when the switch is off: zero — every new branch gates on
+bgUntouched, no canvas, no draw.
+
+VERIFIED — lint 0 errors (27 pre-existing); browser-driven: dither on +
+toggle off = whole frame dotted (bg pixel 3,10,43), toggle on = wall back
+to the pristine solid (8,8,8 = the pre-filter baseline) while the bars keep
+the full dither print; glitch on + toggle on = RGB slices/blocks confined
+to the bars, wall clean; composed bgUntouched + textClear + title card =
+smooth untouched gradient wall, filtered thermal/gradient-map style blob,
+'SONG TITLE' crisp in full color above everything; randomize rolls cycle
+all three Layers modes mutually exclusive (stayColored unmounts the bg
+switch exactly like the card's gate; toast line 'Background stays
+untouched' lands); console clean, no page errors, dev log compiles clean.
