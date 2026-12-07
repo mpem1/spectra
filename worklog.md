@@ -3290,3 +3290,46 @@ Work Log:
   backdrop with glasses on reads the exact pre-feature baseline (l2 8,0,0 /
   r2 0,8,8 classic fringes, center 10,10,10 flat, no wash); console clean,
   page errors none, dev log compiles clean. Pushed.
+
+2026-02-27 — Randomizer dice: green de-dominanced, lighter & darker shades
+  join the roll (user: 'when hitting the randomize look the color green
+  seems to be far too dominant and lighter and darker colors dont seem to
+  be in the equation'). Two root causes in randomizer.ts: (1) a uniform hue
+  wheel landed the green span (65-165, yellow-green through green-teal)
+  ~1/3 of rolls AND green reads the brightest hue at equal HSL lightness
+  (Rec.709 puts the green channel at ~72% of perceived luminance — pure
+  green 0.72 vs pure blue 0.07), so green rolls screamed over the montage;
+  (2) the brightness bands were locked mid: vividColor L 0.52-0.66 for
+  every ink/glow/tint roll, rollVividStops L 0.46-0.72 for the visualizer
+  gradient — no pastel, no rich dark ever landed. Fix, all in
+  randomizer.ts: randHue is now a weighted wheel (green span 0.55 weight
+  vs 1.0-1.15 elsewhere -> 12.4% share, measured 200k rolls); new
+  trimVivid() trims every vivid roll's L by bisection until its Rec.709
+  luminance sits in the 0.26-0.55 window (greens land DARKER = emerald,
+  blues LIGHTER = electric; measured family averages 0.40-0.55, was
+  ~10x spread); new paleColor() (L 0.74-0.88, sat 0.3-0.55) and
+  darkColor() (L 0.14-0.28, sat 0.5-0.8), and vividColor now rolls the
+  brightness role: 60% vivid / 20% pale / 20% dark — every ink, glow,
+  tint, dispersion, bolt, halo slot gains the lighter/darker dimension;
+  rollVividStops rolls a brightness role for the visualizer gradient —
+  55% vivid (per-stop trimmed), 25% pale ramp, 20% deep ramp (L 0.18-0.34,
+  still readable) — surfaced in the toast as 'pale ramp' / 'deep ramp'
+  (vividStopsTone module var, customRampFrom pattern); the gradient preset
+  pick holds the two green-family presets (Aurora, Neon) at HALF weight
+  (new weightedPick helper; 25/13/25/13/25 shares); new EffectPreset.weight
+  hook gives effect ramp libraries the same treatment — Acid at half weight
+  in Neon Split and the Gradient Map's ramp pick. Perspective up/down
+  colors and the 3D-glasses lens tints run through trimVivid too (a green
+  lens no longer blinds; the complementary-pair structure is untouched).
+  deepColor/printInk/printPaper/highlight/shadow tints and the gradient
+  map's no-media vivid ramp keep their own roles/axes (deep IS its role;
+  the ramp needs the full luminance axis). VERIFIED — 200k-roll sim: green
+  hue share 12.4% (was ~28%), family luminance averages 0.40-0.55,
+  vividColor luminance span 0.04-0.94 (lighter + darker both present),
+  preset shares sunset/ember/mono 25% aurora/neon 13%, gradient-roll green
+  share ~19% (was ~37%); lint 0 errors (27 pre-existing); browser: 32
+  driven rolls — green-dominant canvases 3/18 (muted deep/pale tones, avg
+  60,107,107 / 34,66,60, not neon), presets spread Mono x2/Sunset x3/
+  Aurora/Ember/Neon, tone notes land ('pale ramp', 'deep ramp'), dark
+  scenes (avg 53,31,32) and light scenes (avg 225,153,122) both roll;
+  console clean, page errors none, dev log compiles clean.

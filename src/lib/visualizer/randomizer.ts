@@ -46,7 +46,13 @@
  * — the tint picker hides when the edge blur owns the vignette; the
  * thermal camera's ramp follows its landed sensor into the mode's own
  * factory ramp, half the rolls recolored into one coordinated custom
- * temperature ramp — deep dark cold, vivid mid, bright hot). The gradient
+ * temperature ramp — deep dark cold, vivid mid, bright hot) — and the
+ * brightness dimension rolls WITH them: the hue wheel is weighted so the
+ * green span lands half as often, every vivid roll is trimmed into a
+ * shared perceived-brightness window (green lands emerald, blue lands
+ * electric — no hue shouts over the others), and one roll in five lands
+ * pale and one in five rich-dark so the lighter and darker shades are in
+ * the equation too. The gradient
  * map's ramp roll can also land
  * CUSTOM colors: fresh editable stops sampled from the loaded background
  * image or video (dominant colors, luminance-sorted, spread across the
@@ -54,8 +60,9 @@
  * Custom tab. The Style tab's own GRADIENT section rolls as
  * well, wherever the tab still shows it (every style except perspective, which
  * gets its own two-color roll instead): colors land fresh every roll — half
- * the rolls one of the editor's five preset ramps, half a coordinated
- * vivid recolor of the current stops (the visualizer draws from this
+ * the rolls one of the editor's five preset ramps (the green-family ones at
+ * half weight), half a coordinated recolor of the current stops in a rolled
+ * brightness role — vivid, pale or deep (the visualizer draws from this
  * palette) — shape flips linear/radial and Cycle colors flips on/off,
  * each 50/50. The BACKDROP rolls too: every roll sets it to a Solid or a
  * Gradient (50/50 — the mode itself joins the roll) and lands fresh colors
@@ -251,11 +258,82 @@ function hslHex(h: number, s: number, l: number): string {
   return `#${hex(r)}${hex(g)}${hex(b)}`
 }
 
-const randHue = () => Math.random() * 360
+/**
+ * The weighted hue wheel. A uniform roll landed the green span (roughly
+ * 65°–165°, yellow-green through green-teal) a third of the time — and
+ * because green also READS the brightest hue at equal HSL lightness
+ * (Rec.709 weights the green channel ~72% of perceived luminance), those
+ * rolls drowned every montage: green seemed far too dominant. The green
+ * span rolls at half weight; the rest of the wheel keeps full weight.
+ */
+function randHue(): number {
+  const families: readonly (readonly [number, number, number])[] = [
+    [0, 65, 1.0], // red → orange → gold
+    [65, 165, 0.55], // the green span — half weight
+    [165, 255, 1.0], // teal → cyan → blue
+    [255, 320, 0.9], // violet → purple
+    [320, 360, 1.0], // magenta → rose
+  ]
+  const total = families.reduce((s, f) => s + f[2], 0)
+  let r = Math.random() * total
+  for (const [start, end, w] of families) {
+    r -= w
+    if (r <= 0) return start + Math.random() * (end - start)
+  }
+  return Math.random() * 360
+}
 
-/** Vivid glow — the ink/glow/tint role: bright, saturated, any hue. */
+/** Rec.709 luminance of a rolled color, 0–1 (hexLuminance is 0–255). */
+function lumOf(h: number, s: number, l: number): number {
+  return hexLuminance(hslHex(h, s, l)) / 255
+}
+
+/** The perceived-brightness window a vivid roll must land inside. HSL
+ *  lightness is NOT perceived brightness: at the same L a pure green reads
+ *  ~10× brighter than a pure blue (0.72 vs 0.07 Rec.709 luminance) — the
+ *  heart of the 'green is far too dominant' complaint. Bright hues land in
+ *  the window by going DARKER (emerald, not lime), quiet hues by going
+ *  LIGHTER (electric, not navy); hue and saturation keep their character. */
+const VIVID_LUM_LO = 0.26
+const VIVID_LUM_HI = 0.55
+
+/** Trim a vivid roll's lightness until its perceived luminance sits in the
+ *  window. Luminance is monotonic in L for a fixed hue/sat, so a bisection
+ *  on L finds the trim in ~14 steps; rolls already inside pass through. */
+function trimVivid(h: number, s: number, l: number): string {
+  const start = lumOf(h, s, l)
+  if (start >= VIVID_LUM_LO && start <= VIVID_LUM_HI) return hslHex(h, s, l)
+  const edge = start > VIVID_LUM_HI ? VIVID_LUM_HI : VIVID_LUM_LO
+  let a = 0.03
+  let b = 0.97
+  for (let i = 0; i < 14; i++) {
+    const m = (a + b) / 2
+    if (lumOf(h, s, m) < edge) a = m
+    else b = m
+  }
+  return hslHex(h, s, (a + b) / 2)
+}
+
+/** Pale roll — the lighter side of the dice: pastel ink, milky glow. */
+function paleColor(): string {
+  return hslHex(randHue(), 0.3 + Math.random() * 0.3, 0.74 + Math.random() * 0.14)
+}
+
+/** Dark roll — the darker side: a rich, still-readable dark tone (well
+ *  above deepColor's near-black backing, so the shape keeps its edges). */
+function darkColor(): string {
+  return hslHex(randHue(), 0.5 + Math.random() * 0.3, 0.14 + Math.random() * 0.14)
+}
+
+/** Vivid glow — the ink/glow/tint role. Any hue (weighted wheel), and the
+ *  brightness role joins the dice too: vivid (trimmed into the shared
+ *  brightness window), pale or dark — so the lighter and darker shades are
+ *  in the equation on every roll instead of one locked mid band. */
 function vividColor(): string {
-  return hslHex(randHue(), 0.72 + Math.random() * 0.23, 0.52 + Math.random() * 0.14)
+  const role = Math.random()
+  if (role < 0.2) return paleColor()
+  if (role < 0.4) return darkColor()
+  return trimVivid(randHue(), 0.72 + Math.random() * 0.23, 0.52 + Math.random() * 0.14)
 }
 
 /** Deep backing — the tube/paper-behind-the-glow role: dark, hue-tinted. */
@@ -301,23 +379,45 @@ function shadowTint(): string {
  *
  * Colors: half the rolls land one of the editor's five preset ramps (the
  * pills swap the stops and keep every other field — the roll does the
- * same, so pill highlighting agrees), the other half recolor the EXISTING
- * stops as one coordinated VIVID palette — one base hue drifting 40–110°
- * along the ramp at glow brightness. The visualizer draws its colors from
- * this palette, so it rolls bright where the backdrop rolls deep. Shape
- * flips linear/radial and the Cycle colors toggle flips on/off, each
- * 50/50; angle, cycle speed and the stop layout (outside the preset
- * branch) stay exactly as the user set them.
+ * same, so pill highlighting agrees; the two green-family presets land at
+ * half weight — see randomizeLook), the other half recolor the EXISTING
+ * stops as one coordinated palette — one base hue drifting 40–110° along
+ * the ramp, in a BRIGHTNESS ROLE rolled per roll: vivid (each stop trimmed
+ * into the shared perceived-brightness window, so green lands emerald and
+ * blue lands electric — no hue shouts over the others), pale (pastel ramp,
+ * the lighter side) or deep (rich dark ramp, the darker side). The
+ * visualizer draws its colors from this palette, so it rolls bright where
+ * the backdrop rolls deep. Shape flips linear/radial and the Cycle colors
+ * toggle flips on/off, each 50/50; angle, cycle speed and the stop layout
+ * (outside the preset branch) stay exactly as the user set them.
  */
+
+/** Where the last rollVividStops landed on the brightness scale — read by
+ *  randomizeLook for the toast (same pattern as customRampFrom). */
+let vividStopsTone = ''
+
 function rollVividStops(stops: ColorStop[]): ColorStop[] {
   const baseHue = randHue()
   const drift = (Math.random() < 0.5 ? -1 : 1) * (40 + Math.random() * 70) // ±40–110° along the ramp
+  // The brightness role: vivid stays the house look, but pale and deep
+  // join the dice — the lighter and darker palettes are in the equation.
+  const role = Math.random()
   const sat = 0.72 + Math.random() * 0.23 // glow brightness — the vivid role
   const lowL = 0.46 + Math.random() * 0.08
   const highL = lowL + 0.08 + Math.random() * 0.1
+  const pSat = 0.3 + Math.random() * 0.25 // pastel — soft saturation
+  const pLowL = 0.72 + Math.random() * 0.05
+  const pHighL = pLowL + 0.06 + Math.random() * 0.08
+  const dSat = 0.5 + Math.random() * 0.25 // rich dark — still readable
+  const dLowL = 0.18 + Math.random() * 0.05
+  const dHighL = dLowL + 0.1 + Math.random() * 0.08
+  vividStopsTone = role < 0.55 ? '' : role < 0.8 ? 'pale ramp' : 'deep ramp'
   return stops.map((stop) => {
     const t = Math.min(1, Math.max(0, stop.position / 100))
-    return { ...stop, color: hslHex(baseHue + drift * t, sat, lowL + (highL - lowL) * t) }
+    const hue = baseHue + drift * t
+    if (role < 0.55) return { ...stop, color: trimVivid(hue, sat, lowL + (highL - lowL) * t) }
+    if (role < 0.8) return { ...stop, color: hslHex(hue, pSat, pLowL + (pHighL - pLowL) * t) }
+    return { ...stop, color: hslHex(hue, dSat, dLowL + (dHighL - dLowL) * t) }
   })
 }
 
@@ -664,6 +764,9 @@ interface EffectPreset<C> {
   options: readonly string[]
   /** Toast names per option id (falls back to the id). */
   names: Record<string, string>
+  /** Per-option draw weight (default 1). The green-family ramps roll at
+   *  half weight — green already reads the loudest hue (see randHue). */
+  weight?: (id: string) => number
   /** Only randomized while this passes. */
   when?: (view: C) => boolean
   /** Extra patch a chosen option carries — a ramp preset also loads its
@@ -697,6 +800,19 @@ interface RandomEffect {
   apply: () => string | null
   /** Switch the effect off and return every dial it owns to factory default. */
   reset: () => void
+}
+
+/** One weighted draw — items[i] lands with probability weights[i] / Σw.
+ *  The gradient preset pick uses it to hold the green-family ramps at half
+ *  weight (see randHue: green already reads the loudest hue). */
+function weightedPick<T>(items: readonly T[], weights: readonly number[]): T {
+  const total = weights.reduce((s, w) => s + (Number.isFinite(w) ? Math.max(0, w) : 1), 0)
+  let r = Math.random() * total
+  for (let i = 0; i < items.length; i++) {
+    r -= Number.isFinite(weights[i]) ? Math.max(0, weights[i] ?? 1) : 1
+    if (r <= 0) return items[i] as T
+  }
+  return items[items.length - 1] as T
 }
 
 function pickRandom<T>(items: readonly T[], count: number): T[] {
@@ -1070,8 +1186,8 @@ function rollShapeMotion(): string {
   // pick).
   if (viz0.style === 'perspective') {
     const hue = randHue()
-    patch.perspUp = hslHex(hue, 0.7 + Math.random() * 0.25, 0.5 + Math.random() * 0.15)
-    patch.perspDown = hslHex(hue + 120 + Math.random() * 120, 0.7 + Math.random() * 0.25, 0.5 + Math.random() * 0.15)
+    patch.perspUp = trimVivid(hue, 0.7 + Math.random() * 0.25, 0.5 + Math.random() * 0.15)
+    patch.perspDown = trimVivid(hue + 120 + Math.random() * 120, 0.7 + Math.random() * 0.25, 0.5 + Math.random() * 0.15)
     note('up/down colors')
   }
   if (patch.imgvizGlowMode === 'custom') patch.imgvizGlowColor = vividColor()
@@ -1201,7 +1317,12 @@ function makeEffect<C extends { enabled: boolean }>(spec: {
       // the roll may touch.
       for (const preset of spec.presets ?? []) {
         if (preset.when && !preset.when(view)) continue
-        const id = preset.options[Math.floor(Math.random() * preset.options.length)]
+        const id = preset.weight
+          ? weightedPick(
+              preset.options,
+              preset.options.map((o) => preset.weight?.(o) ?? 1),
+            )
+          : preset.options[Math.floor(Math.random() * preset.options.length)]
         if (id === undefined) continue
         const value = preset.value ? preset.value(id) : id
         partial[preset.key as string] = value
@@ -1475,7 +1596,7 @@ const FILTER_EFFECTS: RandomEffect[] = [
           const side = (base: number) =>
             Array.from(
               { length: n },
-              (_, i) => hslHex(base + i * 26, 0.9, 0.5 + Math.random() * 0.06),
+              (_, i) => trimVivid(base + i * 26, 0.9, 0.5 + Math.random() * 0.06),
             )
           return { leftColors: side(h), rightColors: side(h + 180) }
         },
@@ -1853,6 +1974,8 @@ const COLOR_EFFECTS: RandomEffect[] = [
         key: 'ramp',
         options: ['violet', 'uv', 'acid', 'ember', 'ice'],
         names: { violet: 'Violet neon', uv: 'UV', acid: 'Acid', ember: 'Ember', ice: 'Ice' },
+        // The green-family ramp rolls at half weight (see randHue).
+        weight: (id) => (id === 'acid' ? 0.5 : 1),
         // The UI's ramp chips load their stops into the editable gradient
         // map — the roll does exactly that, so the editor and the look agree.
         extra: (id) => {
@@ -1951,6 +2074,8 @@ const COLOR_EFFECTS: RandomEffect[] = [
         // when one is up (dominant colors, luminance-sorted), vivid rolls
         // when there isn't. Exactly like the editor's Custom tab.
         options: ['neon', 'uv', 'acid', 'ember', 'ice', 'sunset', 'magma', 'gold', 'rose', 'mono', 'custom'],
+        // The green-family ramp rolls at half weight (see randHue).
+        weight: (id) => (id === 'acid' ? 0.5 : 1),
         names: {
           neon: 'Neon',
           uv: 'UV',
@@ -2135,17 +2260,23 @@ export function randomizeLook(): RandomizeSummary {
   // when the freshly switched style still shows it (every style except
   // perspective — mirrored from the tab; perspective's own two-color split
   // rolled with the shape & motion above). Colors land fresh each roll:
-  // half the rolls one of the editor's preset ramps, half a coordinated
-  // vivid recolor of the existing stops. Shape flips linear/radial and
-  // Cycle colors flips on/off, each 50/50 — angle, cycle speed and the
-  // stop layout (outside the preset branch) stay as the user set them.
+  // half the rolls one of the editor's preset ramps — the two green-family
+  // presets (Aurora, Neon) at HALF WEIGHT, green already reads the loudest
+  // hue and the dice shouldn't double down on it — half a coordinated
+  // recolor of the existing stops in a rolled brightness role (vivid / pale
+  // / deep, see rollVividStops). Shape flips linear/radial and Cycle colors
+  // flips on/off, each 50/50 — angle, cycle speed and the stop layout
+  // (outside the preset branch) stay as the user set them.
   const vizAfter = useStudioStore.getState().config.visualizer
   if (vizAfter.style !== 'perspective') {
     const notes: string[] = []
     const gradient = { ...vizAfter.gradient }
     if (Math.random() < 0.5) {
       const presetIds = Object.keys(GRADIENT_PRESETS) as GradientPresetId[]
-      const id = pickRandom(presetIds, 1)[0]
+      // Green-family presets at half weight (see the rollVividStops doc):
+      // the weighted wheel already pulls the vivid branch off green.
+      const weights = presetIds.map((id) => (id === 'aurora' || id === 'neon' ? 0.5 : 1))
+      const id = weightedPick(presetIds, weights)
       if (id) {
         // The editor's preset pills swap the stops and keep every other
         // field — the roll does exactly that, so pill highlighting agrees.
@@ -2155,6 +2286,7 @@ export function randomizeLook(): RandomizeSummary {
     } else {
       gradient.stops = rollVividStops(gradient.stops)
       changed.push('Gradient colors')
+      if (vividStopsTone) notes.push(vividStopsTone)
     }
     gradient.shape = Math.random() < 0.5 ? 'linear' : 'radial'
     if (gradient.shape === 'radial') notes.push('radial')
