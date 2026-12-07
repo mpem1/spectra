@@ -29,11 +29,6 @@
  *    bolt color modes,
  *  - 0–2 color tools (the Color tab effects),
  *  - 0–2 filters (the Filters tab effects),
- *  - the LAYERS switches (the Filters tab's Layers card): "Layers stay
- *    colored" and its mirror "Background stays untouched" split the dice
- *    35/35, and when neither lands, "Text stays legible" flips too — all
- *    three switches are written every roll, so a previous roll's lifted
- *    layers never stack onto the next one,
  *
  * switching each picked effect on. Every picked effect also re-rolls its
  * COLOR options: preset selectors (Neon Split's ramp, the color grade's
@@ -725,35 +720,6 @@ function rollVividRampStops(count: number): { t: number; c: string }[] {
     const t = i / (n - 1)
     return { t, c: hslHex(baseHue + drift * t, sat, deepL + (brightL - deepL) * t) }
   })
-}
-
-/* ------------------------------ layers vs filters ---------------------------- */
-
-/**
- * The Filters tab's LAYERS switches join every roll: "Layers stay colored"
- * (every moving layer and the text lifted in full color above the whole
- * filter chain), its mirror "Background stays untouched" (the backdrop skips
- * the chain while the layers take the full look) and the lighter sibling
- * "Text stays legible" (only the words skip the chain) split the dice —
- * stayColored 35%, bgUntouched 35%, and when neither lands, textClear flips
- * 50/50. All three fields are written EVERY roll (a landed stayColored
- * clears its siblings, exactly like the card's gates), so nothing from a
- * previous roll can stack onto the next one and the clean slate needs no
- * sweep here. The alpha dials are not look dice (a rolled fade reads as a
- * broken look), so they stay as the user set them. Returns a toast line
- * when a switch lands ON — landing all three off is the factory state and
- * stays silent, like the style flags.
- */
-function rollLayers(): string | null {
-  const roll = Math.random()
-  const stayColored = roll < 0.35
-  const bgUntouched = !stayColored && roll < 0.7
-  const textClear = !stayColored && !bgUntouched && Math.random() < 0.5
-  useStudioStore.getState().patchLayers({ stayColored, textClear, bgUntouched })
-  if (stayColored) return 'Layers stay colored'
-  if (bgUntouched) return 'Background stays untouched'
-  if (textClear) return 'Text stays legible'
-  return null
 }
 
 /* --------------------------------- registry ---------------------------------- */
@@ -2396,14 +2362,6 @@ export function randomizeLook(): RandomizeSummary {
       changed.push(`Background gradient (${mood})`)
     }
   }
-
-  // Filters > Layers: the card's switches join every roll — "Layers stay
-  // colored" and "Background stays untouched" split the dice 35/35 and,
-  // when neither lands, "Text stays legible" flips too. All three fields
-  // are written every roll, so a previous roll's lifted layers never stack
-  // onto the next one.
-  const layersNote = rollLayers()
-  if (layersNote) changed.push(layersNote)
 
   // Color tools: 0–2. (The gradient map's Ramp roll may land 'custom' —
   // fresh editable stops sampled from the loaded background image / video,

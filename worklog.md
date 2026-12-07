@@ -3473,3 +3473,28 @@ smooth untouched gradient wall, filtered thermal/gradient-map style blob,
 all three Layers modes mutually exclusive (stayColored unmounts the bg
 switch exactly like the card's gate; toast line 'Background stays
 untouched' lands); console clean, no page errors, dev log compiles clean.
+
+---
+
+## Randomize no longer rolls the Filters > Layers switches — user: 'I dont want filter > layers to be part of the randomize look'
+
+Removed from the dice entirely: rollLayers() (the stayColored 35% /
+bgUntouched 35% / textClear 15% / neither 15% three-way from the previous
+entry) is deleted from randomizer.ts along with its call site and the head
+doc bullet, so every roll now leaves the three Layers switches exactly as
+the user set them — a manually-armed "Background stays untouched" survives
+every roll, which is the whole point of the switch. The store's LOOK_KEYS
+(the slices Undo / Redo / Reset swap) drops 'layers' too: otherwise Undo
+would have reverted a manual Layers tweak made between rolls (each roll
+snapshots the live config, so undo restores whatever the switches were at
+roll time). The Layers switches now sit outside the randomize system the
+same way text, uploads and fonts do. The Randomize button's aria-label and
+tooltip now say the switches are never touched. Old in-session snapshots
+that still carry a layers key (captured before this change) are harmless —
+lookPast is session state and clears on reload.
+
+VERIFIED — lint 0 errors (27 pre-existing); browser-driven: bgUntouched +
+textClear forced ON together (a state the old mutually-exclusive dice could
+never produce), 5 randomize rolls in a row keep both checked with no Layers
+line in any toast, then Undo + Reset walk the whole streak back and the
+switches still hold; dev log compiles clean, no page errors.

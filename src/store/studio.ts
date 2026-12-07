@@ -269,15 +269,14 @@ let exportCancelFlag = { cancelled: false }
 /**
  * The config slices the randomizer owns — exactly what Undo / Redo / Reset
  * swap when walking the Randomize streak back and forward: the visualizer
- * card (gradient included), the background, the Layers switches and every
- * color tool / filter. Text, uploads, audio, fonts and the polaroid wall
- * are not the randomizer's dice, so they are deliberately left out — a
- * reset never touches them.
+ * card (gradient included), the background and every color tool / filter.
+ * Text, uploads, audio, fonts, the polaroid wall and the Filters tab's
+ * Layers switches are not the randomizer's dice, so they are deliberately
+ * left out — a roll, an undo and a reset never touch them.
  */
 const LOOK_KEYS = [
   'visualizer',
   'background',
-  'layers',
   // Color tab tools
   'neonSplitFilter',
   'colorGradeFilter',
