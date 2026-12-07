@@ -4,7 +4,7 @@ import { Contrast } from 'lucide-react'
 import type { AdaptiveEqFilterConfig } from '@/lib/visualizer/types'
 import { useStudioStore } from '@/store/studio'
 import { Switch } from '@/components/ui/switch'
-import { SliderRow, sectionShell, MicroLabel } from '@/components/studio/controls'
+import { SliderRow, BeatPunchRow, sectionShell, MicroLabel } from '@/components/studio/controls'
 
 /** Group divider inside the card — a small uppercase header with a rule. */
 function Group({ children }: { children: React.ReactNode }) {
@@ -66,10 +66,11 @@ export function AdaptiveEqSection() {
             tiles blend so no seams show. Buried detail comes back — dark
             corners, hazy distances, crushed blacks — without the blown noise
             of one global equalization. Every frame equalizes from its own
-            histograms, so the contrast pumps with the music; the Chroma dial
-            decides how much color survives the rebuild. It runs first in the
-            color stage, so every look beneath grades from the recovered
-            tones, and it bakes into every export.
+            histograms, so the contrast pumps with the music; React to
+            beat pushes the Clip Limit past the dial on every kick, the
+            Chroma dial decides how much color survives the rebuild. It
+            runs first in the color stage, so every look beneath grades
+            from the recovered tones, and it bakes into every export.
           </p>
 
           <div className="space-y-3">
@@ -106,6 +107,15 @@ export function AdaptiveEqSection() {
               format={(v) =>
                 v <= 105 ? 'Gentle' : v >= 795 ? 'Dramatic' : pct(v)
               }
+            />
+            {/* The beat punch rides the Clip Limit — it sits directly under
+                the dial it pushes past, before the unrelated Chroma row. */}
+            <BeatPunchRow
+              on={filter.beatReactive}
+              strength={filter.beatStrength}
+              onToggle={(beatReactive) => patch({ beatReactive })}
+              onStrength={(beatStrength) => patch({ beatStrength })}
+              strengthLabel="Clip punch"
             />
             <SliderRow
               label="Chroma"

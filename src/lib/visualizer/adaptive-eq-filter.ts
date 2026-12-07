@@ -43,9 +43,19 @@
  * (same frame in, same pixels out — preview and export agree frame-
  * exactly); the pass is skipped on transparent backgrounds like every
  * full-frame filter.
+ *
+ * React to beat (Spectra's shared filter-punch pattern, `beatAmount`):
+ * when on, every kick pushes the effective Clip Limit PAST the dial —
+ * less clamping while the low end hits, so the equalization stretches
+ * harder on the beat and rests exactly at the dialed clip between kicks.
+ * The swing is ADDITIVE (up to +400% of clip headroom on a full punch at
+ * strength 1.0 — the published 250% rides to 650%, a gentle 100% to 500%),
+ * so even a near-natural clip visibly pumps; the same clamp ceiling
+ * (800%) still applies. With the switch off the beat term is exactly 0 —
+ * pixel-identical to the filter without the feature.
  */
 import type { AdaptiveEqFilterConfig, AudioFrame, RenderContext } from './types'
-import { getWork, resetWork } from './filter-utils'
+import { beatAmount, getWork, resetWork } from './filter-utils'
 
 /* ------------------------------ geometry caches ------------------------------ */
 
@@ -135,10 +145,16 @@ function ensureBins(G: number): { hist: Float32Array; luts: Uint8Array } {
 
 /* --------------------------------- the pass --------------------------------- */
 
+/** Beat punch swing — the clip headroom a FULL kick at strength 1.0 rides
+ *  past the dial, in Vayce percentage points (+400%: the published 250%
+ *  clip peaks at 650%, a gentle 100% at 500%). Additive, so even a
+ *  near-natural dial visibly pumps; the 1..8 clamp still ceilings it. */
+const CLIP_PUNCH = 4
+
 export function drawAdaptiveEqFilter(
   rc: RenderContext,
   cfg: AdaptiveEqFilterConfig | undefined,
-  _frame: Pick<AudioFrame, 'bass' | 'time' | 'styleTime'>,
+  frame: Pick<AudioFrame, 'bass' | 'time' | 'styleTime'>,
   transparent: boolean,
 ): void {
   if (!cfg?.enabled || transparent) return
@@ -148,7 +164,11 @@ export function drawAdaptiveEqFilter(
   const strength = Math.min(100, Math.max(0, cfg.strength ?? 100)) / 100
   if (strength <= 0.001) return
   const G = Math.min(16, Math.max(1, Math.round(cfg.tiles ?? 8)))
-  const clipFactor = Math.min(8, Math.max(1, (cfg.clip ?? 250) / 100))
+  // Clip limit — dialed headroom, pushed PAST the dial on every kick when
+  // React to beat is on (additive CLIP_PUNCH swing; exactly 0 with the
+  // switch off). The 1..8 clamp (Vayce's 100..800%) still holds at both
+  // ends, so a punch never carries the stretch past the published range.
+  const clipFactor = Math.min(8, Math.max(1, (cfg.clip ?? 250) / 100 + beatAmount(cfg, frame.bass) * CLIP_PUNCH))
   const chroma = Math.min(2, Math.max(0, (cfg.chroma ?? 100) / 100))
 
   ensureGeometry(W, H, G)

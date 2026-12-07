@@ -1992,6 +1992,7 @@ const COLOR_EFFECTS: RandomEffect[] = [
     get: (c) => c.adaptiveEqFilter,
     defaults: DEFAULT_STUDIO_CONFIG.adaptiveEqFilter,
     patch: (p) => useStudioStore.getState().patchAdaptiveEqFilter(p),
+    switches: [{ label: 'clip pop', key: 'beatReactive' }],
     params: [
       // The published look rides at full strength — the jitter band under
       // it (75-100%) keeps every roll at a real, readable equalization.
@@ -1999,6 +2000,7 @@ const COLOR_EFFECTS: RandomEffect[] = [
       { ...param<AdaptiveEqFilterConfig>('tiles', 1, 16, 1), label: 'Tile grid' },
       { ...param<AdaptiveEqFilterConfig>('clip', 100, 800, 10), label: 'Clip limit' },
       { ...param<AdaptiveEqFilterConfig>('chroma', 0, 200, 1), label: 'Chroma' },
+      { ...param<AdaptiveEqFilterConfig>('beatStrength', 0, 1, 0.05), label: 'Clip pop', when: (f) => f.beatReactive },
     ],
   }),
   makeEffect<NeonSplitFilterConfig>({

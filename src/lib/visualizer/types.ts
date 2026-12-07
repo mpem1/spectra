@@ -2141,6 +2141,18 @@ export interface AdaptiveEqFilterConfig {
    *  the frame to grayscale, 200 pushes saturation). Absent in old
    *  saves → 100. */
   chroma: number
+  /** React to beat — every kick pushes the effective Clip Limit PAST the
+   *  dial (additive, up to +400% on a full punch), so the equalization
+   *  stretches harder while the song's low end hits; between beats the
+   *  look rests exactly at the dialed clip. Off = the plain, steady
+   *  equalization (pixel-identical to the filter without the feature).
+   *  Absent in old saves → false. */
+  beatReactive: boolean
+  /** How hard the beat punch hits, 0..1 — only matters while beatReactive
+   *  is on (a full kick at 1.0 rides the clip 400 points past the dial,
+   *  100% lands at 500%, the published 250% at 650%). Absent in old
+   *  saves → 0.5. */
+  beatStrength: number
 }
 
 /**
@@ -3174,6 +3186,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     tiles: 8,
     clip: 250,
     chroma: 100,
+    beatReactive: false,
+    beatStrength: 0.5,
   },
   neonSplitFilter: {
     enabled: false,
