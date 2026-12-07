@@ -3333,3 +3333,43 @@ Work Log:
   Aurora/Ember/Neon, tone notes land ('pale ramp', 'deep ramp'), dark
   scenes (avg 53,31,32) and light scenes (avg 225,153,122) both roll;
   console clean, page errors none, dev log compiles clean.
+
+2026-02-27 — Randomizer dice round 2: green + purple crushed further, white
+  variations join the roll (user: 'green and purple still seems to be
+  dominant also i noticed the colors stay away from white variations of
+  white / lighter colors are avoided'). Two gaps in round 1: the
+  violet->magenta half-wheel still carried ~43% of hue rolls (violet 20% +
+  magenta 22.5%) so purple dominated even after green's cut, and the pale
+  roles only landed TINTED pastels (sat 0.3-0.55) — nothing near-white
+  ever rolled, so lighter colors read as avoided. Fix, all randomizer.ts:
+  randHue split into 8 finer families — green span [75,165] w 0.35 (5.7%
+  share, was 12.4%), teal [168,205] w 0.7, cyan/blue [205,250] w 1.15,
+  indigo/violet [250,290] w 0.4, purple/magenta [290,330] w 0.45 (violet+
+  purple now ~15%, was ~30%+), rose/pink w 0.75, crimson/red w 0.9,
+  orange/gold w 1.05; trimVivid gives the green span a TIGHTER luminance
+  cap (0.46 vs the 0.55 window — green always saturates the cap, so
+  without this every green pinned at the brightest allowed spot; measured
+  green vivid lum max 0.46, was 0.55); the Neon Split ramp pick holds
+  violet + uv (the two purple ramps) at half weight alongside acid, and
+  the Gradient Map's ramp library does the same for uv — violet/uv blanket
+  the frame in mauve, acid in green; paleColor pushed to WHITE VARIATIONS
+  (sat 0.12-0.45, L 0.76-0.90 — low sat lands a milky near-white with a
+  whisper of hue, top lands soft pastel; measured 100% of pale rolls now
+  classify near-white, e.g. #dfe6e9 #dcd4e3 #e8dcdc — was 0%); vividColor
+  roles rebalanced 55/25/20 vivid/pale/dark (was 60/20/20); rollVividStops
+  pale branch 30% (was 25%) with the same white-variation band, vivid 45%,
+  deep 25%; NEW background mood 'pale' (15% of rolls — deep 25 / mid 35 /
+  bright 25 reshared): solid sat 0.08-0.25 L 0.86-0.94, gradient topL
+  0.9-0.95 / deepL 0.68-0.78 — a near-white wall, so whites join the
+  scene's largest surface; the gradient map's no-media vivid ramp bright
+  end extends to 0.55-0.83 (can reach near-white at the highlight end).
+  VERIFIED — 200k-roll sim: green 5.7%, violet+purple/magenta 14.7%,
+  green vivid lum capped 0.46, paleColor 100% white-variation, pale
+  solids #dfe6e9/#dcd4e3/#e8dcdc; lint 0 errors (27 pre-existing);
+  browser 40 driven rolls total (20 after the final trims): white scenes
+  common (wht 55-95% in 4 rolls, incl. avg 222,223,225 near-white canvas),
+  green 2/20 (a mint pastel pale ramp + one vivid green — both at the
+  designed ~6% hue share), true violet reads 4/20 (my pixel classifier
+  also flags Sunset's pink stops as purple — actual violet share matches
+  the sim), warm/deep/bright/pale moods all rotating; console clean, page
+  errors none, dev log compiles clean.

@@ -47,11 +47,13 @@
  * thermal camera's ramp follows its landed sensor into the mode's own
  * factory ramp, half the rolls recolored into one coordinated custom
  * temperature ramp — deep dark cold, vivid mid, bright hot) — and the
- * brightness dimension rolls WITH them: the hue wheel is weighted so the
- * green span lands half as often, every vivid roll is trimmed into a
+ * brightness dimension rolls WITH them: the hue wheel is weighted (the
+ * green and violet/purple spans roll RARE — both read loud and dominated
+ * the montage — warm and cyan-blue lead), every vivid roll is trimmed into a
  * shared perceived-brightness window (green lands emerald, blue lands
- * electric — no hue shouts over the others), and one roll in five lands
- * pale and one in five rich-dark so the lighter and darker shades are in
+ * electric — no hue shouts over the others), a quarter of rolls land pale
+ * — WHITE VARIATIONS and pastels — and one in five lands rich-dark, so the
+ * lighter and darker shades are in
  * the equation too. The gradient
  * map's ramp roll can also land
  * CUSTOM colors: fresh editable stops sampled from the loaded background
@@ -66,8 +68,9 @@
  * palette) — shape flips linear/radial and Cycle colors flips on/off,
  * each 50/50. The BACKDROP rolls too: every roll sets it to a Solid or a
  * Gradient (50/50 — the mode itself joins the roll) and lands fresh colors
- * in one of three brightness moods — deep, mid or bright — so it stops
- * reading as always-dark. An uploaded image or video playing AS the backdrop
+ * in one of four brightness moods — deep, mid, bright or pale (a near-white
+ * wall) — so it stops reading as always-dark and whites join the scene. An
+ * uploaded image or video playing AS the backdrop
  * is the one exception — the dice never yank the scene off the user's media,
  * so the mode stays on its tab and the toast says "Background image/video
  * kept" — and while the media stays, the invert-over-media look flips on
@@ -259,20 +262,25 @@ function hslHex(h: number, s: number, l: number): string {
 }
 
 /**
- * The weighted hue wheel. A uniform roll landed the green span (roughly
- * 65°–165°, yellow-green through green-teal) a third of the time — and
- * because green also READS the brightest hue at equal HSL lightness
- * (Rec.709 weights the green channel ~72% of perceived luminance), those
- * rolls drowned every montage: green seemed far too dominant. The green
- * span rolls at half weight; the rest of the wheel keeps full weight.
+ * The weighted hue wheel, in finer families. Two earlier lessons: a
+ * uniform wheel landed green a third of the time (and green READS the
+ * brightest hue at equal HSL lightness — Rec.709 puts the green channel
+ * at ~72% of perceived luminance), and the violet→magenta half-wheel
+ * carried ~43% of rolls, so purple dominated the montage too. The green
+ * span now rolls RARE (~5%) and the violet/purple/rose block runs well
+ * under the warm and cyan-blue families; the rest of the wheel splits
+ * finer so no single family crowds the scene.
  */
 function randHue(): number {
   const families: readonly (readonly [number, number, number])[] = [
-    [0, 65, 1.0], // red → orange → gold
-    [65, 165, 0.55], // the green span — half weight
-    [165, 255, 1.0], // teal → cyan → blue
-    [255, 320, 0.9], // violet → purple
-    [320, 360, 1.0], // magenta → rose
+    [0, 40, 0.9], // crimson → red
+    [40, 75, 1.05], // orange → gold
+    [75, 165, 0.35], // the green span — RARE
+    [168, 205, 0.7], // teal → spring cyan
+    [205, 250, 1.15], // cyan → azure → blue
+    [250, 290, 0.4], // indigo → violet
+    [290, 330, 0.45], // purple → magenta
+    [330, 360, 0.75], // rose → pink
   ]
   const total = families.reduce((s, f) => s + f[2], 0)
   let r = Math.random() * total
@@ -299,11 +307,16 @@ const VIVID_LUM_HI = 0.55
 
 /** Trim a vivid roll's lightness until its perceived luminance sits in the
  *  window. Luminance is monotonic in L for a fixed hue/sat, so a bisection
- *  on L finds the trim in ~14 steps; rolls already inside pass through. */
+ *  on L finds the trim in ~14 steps; rolls already inside pass through.
+ *  The green span gets a TIGHTER ceiling: green always saturates the window
+ *  cap (its natural luminance overshoots it), so without this every green
+ *  would pin at the brightest allowed spot and still read dominant. */
 function trimVivid(h: number, s: number, l: number): string {
+  const hue = ((h % 360) + 360) % 360
+  const hi = hue >= 70 && hue < 175 ? 0.46 : VIVID_LUM_HI
   const start = lumOf(h, s, l)
-  if (start >= VIVID_LUM_LO && start <= VIVID_LUM_HI) return hslHex(h, s, l)
-  const edge = start > VIVID_LUM_HI ? VIVID_LUM_HI : VIVID_LUM_LO
+  if (start >= VIVID_LUM_LO && start <= hi) return hslHex(h, s, l)
+  const edge = start > hi ? hi : VIVID_LUM_LO
   let a = 0.03
   let b = 0.97
   for (let i = 0; i < 14; i++) {
@@ -314,9 +327,12 @@ function trimVivid(h: number, s: number, l: number): string {
   return hslHex(h, s, (a + b) / 2)
 }
 
-/** Pale roll — the lighter side of the dice: pastel ink, milky glow. */
+/** Pale roll — the lighter side of the dice, pushed to WHITE VARIATIONS:
+ *  the bottom of the saturation band lands a milky near-white carrying
+ *  only a whisper of the hue, the top lands a soft pastel. Whites join
+ *  the roll instead of every light roll landing a tinted color. */
 function paleColor(): string {
-  return hslHex(randHue(), 0.3 + Math.random() * 0.3, 0.74 + Math.random() * 0.14)
+  return hslHex(randHue(), 0.12 + Math.random() * 0.33, 0.76 + Math.random() * 0.14)
 }
 
 /** Dark roll — the darker side: a rich, still-readable dark tone (well
@@ -327,12 +343,13 @@ function darkColor(): string {
 
 /** Vivid glow — the ink/glow/tint role. Any hue (weighted wheel), and the
  *  brightness role joins the dice too: vivid (trimmed into the shared
- *  brightness window), pale or dark — so the lighter and darker shades are
- *  in the equation on every roll instead of one locked mid band. */
+ *  brightness window), pale — white variations and pastels — or dark:
+ *  55/25/20, so the lighter and darker shades are in the equation on every
+ *  roll instead of one locked mid band. */
 function vividColor(): string {
   const role = Math.random()
-  if (role < 0.2) return paleColor()
-  if (role < 0.4) return darkColor()
+  if (role < 0.25) return paleColor()
+  if (role < 0.45) return darkColor()
   return trimVivid(randHue(), 0.72 + Math.random() * 0.23, 0.52 + Math.random() * 0.14)
 }
 
@@ -384,8 +401,10 @@ function shadowTint(): string {
  * stops as one coordinated palette — one base hue drifting 40–110° along
  * the ramp, in a BRIGHTNESS ROLE rolled per roll: vivid (each stop trimmed
  * into the shared perceived-brightness window, so green lands emerald and
- * blue lands electric — no hue shouts over the others), pale (pastel ramp,
- * the lighter side) or deep (rich dark ramp, the darker side). The
+ * blue lands electric — no hue shouts over the others; the green span gets
+ * a tighter cap), pale (white variations — milky, tinted near-whites — and
+ * soft pastels, the lighter side) or deep (rich dark ramp, the darker
+ * side). The
  * visualizer draws its colors from this palette, so it rolls bright where
  * the backdrop rolls deep. Shape flips linear/radial and the Cycle colors
  * toggle flips on/off, each 50/50; angle, cycle speed and the stop layout
@@ -405,18 +424,18 @@ function rollVividStops(stops: ColorStop[]): ColorStop[] {
   const sat = 0.72 + Math.random() * 0.23 // glow brightness — the vivid role
   const lowL = 0.46 + Math.random() * 0.08
   const highL = lowL + 0.08 + Math.random() * 0.1
-  const pSat = 0.3 + Math.random() * 0.25 // pastel — soft saturation
-  const pLowL = 0.72 + Math.random() * 0.05
+  const pSat = 0.14 + Math.random() * 0.3 // white variations → soft pastel
+  const pLowL = 0.76 + Math.random() * 0.05
   const pHighL = pLowL + 0.06 + Math.random() * 0.08
   const dSat = 0.5 + Math.random() * 0.25 // rich dark — still readable
   const dLowL = 0.18 + Math.random() * 0.05
   const dHighL = dLowL + 0.1 + Math.random() * 0.08
-  vividStopsTone = role < 0.55 ? '' : role < 0.8 ? 'pale ramp' : 'deep ramp'
+  vividStopsTone = role < 0.45 ? '' : role < 0.75 ? 'pale ramp' : 'deep ramp'
   return stops.map((stop) => {
     const t = Math.min(1, Math.max(0, stop.position / 100))
     const hue = baseHue + drift * t
-    if (role < 0.55) return { ...stop, color: trimVivid(hue, sat, lowL + (highL - lowL) * t) }
-    if (role < 0.8) return { ...stop, color: hslHex(hue, pSat, pLowL + (pHighL - pLowL) * t) }
+    if (role < 0.45) return { ...stop, color: trimVivid(hue, sat, lowL + (highL - lowL) * t) }
+    if (role < 0.75) return { ...stop, color: hslHex(hue, pSat, pLowL + (pHighL - pLowL) * t) }
     return { ...stop, color: hslHex(hue, dSat, dLowL + (dHighL - dLowL) * t) }
   })
 }
@@ -425,11 +444,13 @@ function rollVividStops(stops: ColorStop[]): ColorStop[] {
 
 /**
  * The backdrop's roll — every roll SETS the mode (solid or gradient, 50/50)
- * and lands fresh colors in one of three brightness moods, so the backdrop
- * stops reading as always-dark:
- *  - deep — the classic near-black, hue-tinted backing (30% of rolls),
- *  - mid — a confident colored wall, still behind the vivid visualizer (40%),
- *  - bright — a loud, saturated backdrop (30%).
+ * and lands fresh colors in one of four brightness moods, so the backdrop
+ * stops reading as always-dark (and whites join the scene's largest
+ * surface):
+ *  - deep — the classic near-black, hue-tinted backing (25% of rolls),
+ *  - mid — a confident colored wall, still behind the vivid visualizer (35%),
+ *  - bright — a loud, saturated backdrop (25%),
+ *  - pale — a near-white wall carrying only a whisper of hue (15%).
  *
  * Solid paints one color in the mood's band. Gradient recolors the EXISTING
  * stops as one coordinated palette: one base hue drifting along the ramp
@@ -442,40 +463,51 @@ function rollVividStops(stops: ColorStop[]): ColorStop[] {
  * dice never pull the scene off the user's media; the roll reports
  * "Background image kept" / "Background video kept" and moves on.
  */
-type BackgroundMood = 'deep' | 'mid' | 'bright'
+type BackgroundMood = 'deep' | 'mid' | 'bright' | 'pale'
 
 function rollBackgroundMood(): BackgroundMood {
   const r = Math.random()
-  return r < 0.3 ? 'deep' : r < 0.7 ? 'mid' : 'bright'
+  return r < 0.25 ? 'deep' : r < 0.6 ? 'mid' : r < 0.85 ? 'bright' : 'pale'
 }
 
 function rollSolidBackground(mood: BackgroundMood): string {
-  const sat = mood === 'deep' ? 0.55 + Math.random() * 0.35 : 0.45 + Math.random() * 0.4
+  const sat =
+    mood === 'deep'
+      ? 0.55 + Math.random() * 0.35
+      : mood === 'pale'
+        ? 0.08 + Math.random() * 0.17 // a whisper of hue over white
+        : 0.45 + Math.random() * 0.4
   const light =
     mood === 'deep'
       ? 0.06 + Math.random() * 0.1
-      : mood === 'mid'
-        ? 0.2 + Math.random() * 0.25
-        : 0.5 + Math.random() * 0.22
+      : mood === 'pale'
+        ? 0.86 + Math.random() * 0.08
+        : mood === 'mid'
+          ? 0.2 + Math.random() * 0.25
+          : 0.5 + Math.random() * 0.22
   return hslHex(randHue(), sat, light)
 }
 
 function rollBackgroundStops(stops: ColorStop[], mood: BackgroundMood): ColorStop[] {
   const baseHue = randHue()
   const drift = (Math.random() < 0.5 ? -1 : 1) * (40 + Math.random() * 70) // ±40–110° along the ramp
-  const sat = 0.5 + Math.random() * 0.35
+  const sat = mood === 'pale' ? 0.1 + Math.random() * 0.2 : 0.5 + Math.random() * 0.35
   const topL =
     mood === 'deep'
       ? 0.16 + Math.random() * 0.14 // brightest stop — still deep enough to dress the scene
-      : mood === 'mid'
-        ? 0.32 + Math.random() * 0.18
-        : 0.55 + Math.random() * 0.17
+      : mood === 'pale'
+        ? 0.9 + Math.random() * 0.05 // near-white at the bright end
+        : mood === 'mid'
+          ? 0.32 + Math.random() * 0.18
+          : 0.55 + Math.random() * 0.17
   const deepL =
     mood === 'deep'
       ? 0.05 + Math.random() * 0.05 // near-black at the far end
-      : mood === 'mid'
-        ? 0.12 + Math.random() * 0.13
-        : 0.28 + Math.random() * 0.22
+      : mood === 'pale'
+        ? 0.68 + Math.random() * 0.1 // the far end stays a pale tone, not a wall
+        : mood === 'mid'
+          ? 0.12 + Math.random() * 0.13
+          : 0.28 + Math.random() * 0.22
   return stops.map((stop) => {
     const t = Math.min(1, Math.max(0, stop.position / 100))
     return { ...stop, color: hslHex(baseHue + drift * t, sat, topL + (deepL - topL) * t) }
@@ -668,7 +700,7 @@ function rollVividRampStops(count: number): { t: number; c: string }[] {
   const drift = (Math.random() < 0.5 ? -1 : 1) * (50 + Math.random() * 90)
   const sat = 0.62 + Math.random() * 0.3
   const deepL = 0.1 + Math.random() * 0.08
-  const brightL = 0.52 + Math.random() * 0.14
+  const brightL = 0.55 + Math.random() * 0.28 // the bright end can reach near-white
   return Array.from({ length: n }, (_, i) => {
     const t = i / (n - 1)
     return { t, c: hslHex(baseHue + drift * t, sat, deepL + (brightL - deepL) * t) }
@@ -1974,8 +2006,9 @@ const COLOR_EFFECTS: RandomEffect[] = [
         key: 'ramp',
         options: ['violet', 'uv', 'acid', 'ember', 'ice'],
         names: { violet: 'Violet neon', uv: 'UV', acid: 'Acid', ember: 'Ember', ice: 'Ice' },
-        // The green-family ramp rolls at half weight (see randHue).
-        weight: (id) => (id === 'acid' ? 0.5 : 1),
+        // The green- AND purple-family ramps roll at half weight (see
+        // randHue) — violet/uv blanket the frame in mauve, acid in green.
+        weight: (id) => (id === 'acid' || id === 'violet' || id === 'uv' ? 0.5 : 1),
         // The UI's ramp chips load their stops into the editable gradient
         // map — the roll does exactly that, so the editor and the look agree.
         extra: (id) => {
@@ -2074,8 +2107,9 @@ const COLOR_EFFECTS: RandomEffect[] = [
         // when one is up (dominant colors, luminance-sorted), vivid rolls
         // when there isn't. Exactly like the editor's Custom tab.
         options: ['neon', 'uv', 'acid', 'ember', 'ice', 'sunset', 'magma', 'gold', 'rose', 'mono', 'custom'],
-        // The green-family ramp rolls at half weight (see randHue).
-        weight: (id) => (id === 'acid' ? 0.5 : 1),
+        // The green- and purple-family ramps roll at half weight (see
+        // randHue).
+        weight: (id) => (id === 'acid' || id === 'uv' ? 0.5 : 1),
         names: {
           neon: 'Neon',
           uv: 'UV',
@@ -2299,8 +2333,9 @@ export function randomizeLook(): RandomizeSummary {
 
   // Background: the mode itself joins the roll — every press sets the
   // backdrop to a Solid or a Gradient (50/50) with fresh colors in one of
-  // three brightness moods (deep / mid / bright), so it stops reading as
-  // always-dark. The gradient's geometry (stop layout, angle, shape,
+  // four brightness moods (deep / mid / bright / pale — pale is the
+  // near-white wall), so it stops reading as always-dark and whites join
+  // the scene. The gradient's geometry (stop layout, angle, shape,
   // cycling) stays exactly as the user set them; only the colors roll.
   // The one exception: an uploaded image or video IS the backdrop — the
   // dice never yank the scene off the user's media, so this roll is skipped
