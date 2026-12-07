@@ -45,14 +45,25 @@
  * full-frame filter.
  *
  * React to beat (Spectra's shared filter-punch pattern, `beatAmount`):
- * when on, every kick pushes the effective Clip Limit PAST the dial —
- * less clamping while the low end hits, so the equalization stretches
- * harder on the beat and rests exactly at the dialed clip between kicks.
- * The swing is ADDITIVE (up to +400% of clip headroom on a full punch at
- * strength 1.0 — the published 250% rides to 650%, a gentle 100% to 500%),
- * so even a near-natural clip visibly pumps; the same clamp ceiling
- * (800%) still applies. With the switch off the beat term is exactly 0 —
- * pixel-identical to the filter without the feature.
+ * when on, every kick drives the equalization harder, two ways:
+ *   1. the effective Clip Limit OPENS from the dialed value toward Vayce's
+ *      800% ceiling, proportional to the remaining headroom — a full punch
+ *      reaches the ceiling from ANY dial (250% rides to 800%, 700% to
+ *      800%, a gentle 100% to 800%), so the mapping always has somewhere
+ *      to go,
+ *   2. the Strength-mixed equalized luma EXPANDS around the frame's own
+ *      mean brightness by up to CONTRAST_PUNCH (+60% at a full punch):
+ *      bright shapes flare further above the mean, dark tones sink further
+ *      below — the part that makes the pump READ on the visualizer's
+ *      dark-and-shapes frames, where the clip dial alone moves only a few
+ *      luma steps across its whole published range (measured: 100→800
+ *      lifts this app's frames ~9 luma of average brightness total).
+ *      Pivoting on the frame's mean (not mid-gray) keeps the exposure
+ *      put — only the spread widens, which is exactly what "the
+ *      equalization punches" should mean.
+ * Between kicks — and with the switch off, where the beat term is
+ * exactly 0 — the look rests byte-exactly at the dialed clip and
+ * contrast.
  */
 import type { AdaptiveEqFilterConfig, AudioFrame, RenderContext } from './types'
 import { beatAmount, getWork, resetWork } from './filter-utils'
@@ -145,11 +156,15 @@ function ensureBins(G: number): { hist: Float32Array; luts: Uint8Array } {
 
 /* --------------------------------- the pass --------------------------------- */
 
-/** Beat punch swing — the clip headroom a FULL kick at strength 1.0 rides
- *  past the dial, in Vayce percentage points (+400%: the published 250%
- *  clip peaks at 650%, a gentle 100% at 500%). Additive, so even a
- *  near-natural dial visibly pumps; the 1..8 clamp still ceilings it. */
-const CLIP_PUNCH = 4
+/** Beat punch contrast swing — how far the Strength-mixed equalized luma
+ *  expands around the frame's own mean at a FULL kick (strength 1.0):
+ *  +0.6 = bright shapes flare 60% further above the mean, dark tones sink
+ *  60% further below. Exposure stays put (the pivot is the frame's own
+ *  mean, not mid-gray); only the spread widens. This carries the visible
+ *  pump — the clip dial alone moves this app's dark-and-shapes frames
+ *  only ~9 luma across its whole 100→800% range, so a clip-only punch
+ *  would never read. */
+const CONTRAST_PUNCH = 0.6
 
 export function drawAdaptiveEqFilter(
   rc: RenderContext,
@@ -164,11 +179,15 @@ export function drawAdaptiveEqFilter(
   const strength = Math.min(100, Math.max(0, cfg.strength ?? 100)) / 100
   if (strength <= 0.001) return
   const G = Math.min(16, Math.max(1, Math.round(cfg.tiles ?? 8)))
-  // Clip limit — dialed headroom, pushed PAST the dial on every kick when
-  // React to beat is on (additive CLIP_PUNCH swing; exactly 0 with the
-  // switch off). The 1..8 clamp (Vayce's 100..800%) still holds at both
-  // ends, so a punch never carries the stretch past the published range.
-  const clipFactor = Math.min(8, Math.max(1, (cfg.clip ?? 250) / 100 + beatAmount(cfg, frame.bass) * CLIP_PUNCH))
+  // React to beat — the shared gated additive punch (exactly 0 with the
+  // switch off, up to beatStrength × bass on a kick).
+  const beat = beatAmount(cfg, frame.bass)
+  // Clip limit — the dialed headroom, OPENED toward Vayce's 800% ceiling
+  // on every kick proportional to the remaining headroom: at a full punch
+  // (beat 1) ANY dial reaches 8; between kicks and with the switch off
+  // (beat 0) it is exactly the dialed clip.
+  const dialed = Math.min(8, Math.max(1, (cfg.clip ?? 250) / 100))
+  const clipFactor = dialed + (8 - dialed) * beat
   const chroma = Math.min(2, Math.max(0, (cfg.chroma ?? 100) / 100))
 
   ensureGeometry(W, H, G)
@@ -182,15 +201,19 @@ export function drawAdaptiveEqFilter(
   const d = img.data
 
   /* ---- pass 1: per-tile luma histograms (Rec.601, gamma-space 8-bit —
-            the space every classic 8-bit CLAHE implementation works in) */
+            the space every classic 8-bit CLAHE implementation works in);
+            also the frame's mean luma, the beat punch's contrast pivot */
+  let lumaSum = 0
   for (let y = 0; y < H; y++) {
     const trow = tileOfY![y]
     let p = y * W * 4
     for (let x = 0; x < W; x++, p += 4) {
       const luma = (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2] + 0.5) | 0
+      lumaSum += luma
       hist[(trow * G + tileOfX![x]) * 256 + luma]++
     }
   }
+  const meanLuma = lumaSum / (W * H)
 
   /* ---- per tile: clip the stretch, redistribute the excess evenly across
           the other bins (the contrast-limiting move that keeps the boost
@@ -231,6 +254,10 @@ export function drawAdaptiveEqFilter(
           deltas from the ORIGINAL color (so hue stays put while the
           brightness re-stretches) ---- */
   const mix = strength
+  // Beat punch — the equalized luma's expansion factor around the frame's
+  // own mean. Exactly 1 with the switch off / between kicks (beat 0), so
+  // the branch below never fires and the look is byte-identical.
+  const punch = 1 + beat * CONTRAST_PUNCH
   for (let y = 0; y < H; y++) {
     const y0 = latY0![y]
     const y1 = latY1![y]
@@ -257,7 +284,12 @@ export function drawAdaptiveEqFilter(
         (luts[bIdx] * (1 - wx) + luts[dIdx] * wx) * wy
 
       // Strength — how much of the equalized brightness lands.
-      const newY = luma + (mapped - luma) * mix
+      let newY = luma + (mapped - luma) * mix
+      // Beat punch — expand around the frame's own mean: bright shapes
+      // flare further up, dark tones sink further down, exposure fixed.
+      // Skipped entirely at rest (punch === 1) so the rest look is
+      // bit-exact the dialed one.
+      if (punch !== 1) newY = meanLuma + (newY - meanLuma) * punch
 
       // Chroma deltas from the ORIGINAL pixel (Rec.601 YCbCr, centered),
       // scaled by the Chroma dial, recombined with the equalized luma.

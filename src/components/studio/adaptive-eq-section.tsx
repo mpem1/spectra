@@ -67,8 +67,11 @@ export function AdaptiveEqSection() {
             corners, hazy distances, crushed blacks — without the blown noise
             of one global equalization. Every frame equalizes from its own
             histograms, so the contrast pumps with the music; React to
-            beat pushes the Clip Limit past the dial on every kick, the
-            Chroma dial decides how much color survives the rebuild. It
+            beat drives the equalization harder on every kick — the Clip
+            Limit opens toward its ceiling and the stretch expands around
+            the frame&apos;s own mean (bright shapes flare, dark tones
+            sink) — resting back between beats. The Chroma dial decides
+            how much color survives the rebuild. It
             runs first in the color stage, so every look beneath grades
             from the recovered tones, and it bakes into every export.
           </p>

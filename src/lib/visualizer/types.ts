@@ -2141,17 +2141,20 @@ export interface AdaptiveEqFilterConfig {
    *  the frame to grayscale, 200 pushes saturation). Absent in old
    *  saves → 100. */
   chroma: number
-  /** React to beat — every kick pushes the effective Clip Limit PAST the
-   *  dial (additive, up to +400% on a full punch), so the equalization
-   *  stretches harder while the song's low end hits; between beats the
-   *  look rests exactly at the dialed clip. Off = the plain, steady
-   *  equalization (pixel-identical to the filter without the feature).
-   *  Absent in old saves → false. */
+  /** React to beat — every kick drives the equalization harder, two ways:
+   *  the effective Clip Limit opens from the dialed value toward Vayce's
+   *  800% ceiling (headroom-proportional — a full punch reaches the
+   *  ceiling from any dial), and the equalized luma expands around the
+   *  frame's own mean brightness by up to +60% (bright shapes flare, dark
+   *  tones sink, exposure stays put). Between beats the look rests
+   *  exactly as dialed; off = pixel-identical to the filter without the
+   *  feature. Absent in old saves → false. */
   beatReactive: boolean
   /** How hard the beat punch hits, 0..1 — only matters while beatReactive
-   *  is on (a full kick at 1.0 rides the clip 400 points past the dial,
-   *  100% lands at 500%, the published 250% at 650%). Absent in old
-   *  saves → 0.5. */
+   *  is on. Defaults to 1.0 here (unlike the other filters' 0.5): the
+   *  clip dial alone moves this app's frames only a few luma steps across
+   *  its whole published range, so the punch starts at full and gets
+   *  dialed back rather than dialed up. Absent in old saves → 1.0. */
   beatStrength: number
 }
 
@@ -3187,7 +3190,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     clip: 250,
     chroma: 100,
     beatReactive: false,
-    beatStrength: 0.5,
+    beatStrength: 1,
   },
   neonSplitFilter: {
     enabled: false,
