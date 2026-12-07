@@ -115,6 +115,7 @@ import {
   DEFAULT_STUDIO_CONFIG,
   GRADIENT_PRESETS,
   type AnaglyphFilterConfig,
+  type AdaptiveEqFilterConfig,
   type CamcorderFilterConfig,
   type ColorGradeFilterConfig,
   type ColorStop,
@@ -1986,6 +1987,20 @@ const FILTER_EFFECTS: RandomEffect[] = [
 
 /** The Color tab tools. */
 const COLOR_EFFECTS: RandomEffect[] = [
+  makeEffect<AdaptiveEqFilterConfig>({
+    label: 'Adaptive EQ',
+    get: (c) => c.adaptiveEqFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.adaptiveEqFilter,
+    patch: (p) => useStudioStore.getState().patchAdaptiveEqFilter(p),
+    params: [
+      // The published look rides at full strength — the jitter band under
+      // it (75-100%) keeps every roll at a real, readable equalization.
+      { ...param<AdaptiveEqFilterConfig>('strength', 0, 100, 1), label: 'Strength' },
+      { ...param<AdaptiveEqFilterConfig>('tiles', 1, 16, 1), label: 'Tile grid' },
+      { ...param<AdaptiveEqFilterConfig>('clip', 100, 800, 10), label: 'Clip limit' },
+      { ...param<AdaptiveEqFilterConfig>('chroma', 0, 200, 1), label: 'Chroma' },
+    ],
+  }),
   makeEffect<NeonSplitFilterConfig>({
     label: 'Neon Split',
     get: (c) => c.neonSplitFilter,

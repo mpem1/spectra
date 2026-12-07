@@ -2099,6 +2099,51 @@ export interface HalationFilterConfig {
 }
 
 /**
+ * Adaptive Equalizer — Vayce's "Adaptive Equalization" picture step (their
+ * CLAHE video tool, VID-017 — the "Dive Footage Fix" workflow's second
+ * picture stage), rebuilt as a Spectra color stage. CLAHE — Contrast
+ * Limited Adaptive Histogram Equalization — pulls detail out of footage
+ * where it is present but buried: dark corners, hazy distances, backlit
+ * subjects, crushed neon blacks. Rather than one histogram for the whole
+ * frame (which blows the bright side out trying to lift the dark side),
+ * the frame splits into a grid of tiles, each tile's brightness histogram
+ * is equalized on its own, the stretch any single tone may receive is
+ * capped by the clip limit (low stays natural, high turns dramatic and
+ * brings noise up), and neighboring tiles' mappings blend bilinearly so
+ * no seams show. Each frame equalizes from its OWN histograms — Vayce's
+ * "per-frame equalization" — which in Spectra means the contrast pumps
+ * with the music: the visualizer's own bright shapes re-shape the
+ * mapping every frame. Equalization runs on the luma channel only, and
+ * the Chroma dial decides how much color survives the rebuild (100% =
+ * untouched chroma, 0% = grayscale, 200% = doubled). Strength mixes the
+ * equalized brightness back over the original. Runs FIRST in the color
+ * stage — the buried-detail recovery every look beneath grades from —
+ * and is skipped on transparent backgrounds like every full-frame filter.
+ */
+export interface AdaptiveEqFilterConfig {
+  enabled: boolean
+  /** Effect strength 0..100 (%) — how much of the equalized brightness
+   *  lands on the frame (Vayce's Effect Strength; 100 = the published
+   *  look). Absent in old saves → 100. */
+  strength: number
+  /** Tile grid 1..16 — how many tiles the frame splits into along each
+   *  side (Vayce's Tile Grid; 1 equalizes the whole frame from a single
+   *  histogram, 8 is the published default). Absent in old saves → 8. */
+  tiles: number
+  /** Clip limit 100..800 (%) — how far any single tone may stretch past
+   *  the uniform histogram level before its excess redistributes evenly
+   *  across the other bins (Vayce's Clip Limit; low stays natural, high
+   *  looks dramatic and brings noise up; 250 = the published default).
+   *  Absent in old saves → 250. */
+  clip: number
+  /** Chroma 0..200 (%) — how much color survives the brightness rebuild
+   *  (Vayce's Chroma; 100 keeps the original chroma untouched, 0 drains
+   *  the frame to grayscale, 200 pushes saturation). Absent in old
+   *  saves → 100. */
+  chroma: number
+}
+
+/**
  * Exposure filter — effect.app's "Instant Film" effect over the whole
  * finished picture (renamed Exposure in Spectra): the frame is graded
  * through a real instant-film stock LUT (Polaroid 600/669/690 and expired
@@ -2394,6 +2439,9 @@ export interface StudioConfig {
   glitchFilter: GlitchFilterConfig
   /** Full-frame anaglyph post-pass (red/cyan 3D-glasses re-projection) */
   anaglyphFilter: AnaglyphFilterConfig
+  /** Full-frame adaptive equalizer (Vayce's CLAHE "Adaptive Equalization"
+   *  step — per-tile clip-limited brightness equalization, per frame) */
+  adaptiveEqFilter: AdaptiveEqFilterConfig
   /** Full-frame neon post-pass (gradient map + bloom + film grain — the
    *  effect.app "neon split" preset look) */
   neonSplitFilter: NeonSplitFilterConfig
@@ -3117,6 +3165,15 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     strength: 1,
     leftColors: ['#ff0000'],
     rightColors: ['#00ffff'],
+  },
+  adaptiveEqFilter: {
+    enabled: false,
+    // Vayce's published CLAHE defaults — the published look at full
+    // strength, 8×8 tiles, 250% clip headroom, chroma kept at 100%
+    strength: 100,
+    tiles: 8,
+    clip: 250,
+    chroma: 100,
   },
   neonSplitFilter: {
     enabled: false,

@@ -46,6 +46,7 @@ import type { LookSection, LookTimelineConfig, StudioConfig, TimelineSection } f
 export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof StudioConfig)[]> = {
   style: ['visualizer'],
   color: [
+    'adaptiveEqFilter',
     'neonSplitFilter',
     'colorGradeFilter',
     'gradientMapFilter',

@@ -34,6 +34,7 @@ import { drawGlitchFilter } from './glitch-filter'
 import { drawAnaglyphFilter } from './anaglyph-filter'
 import { drawNeonSplitFilter } from './neon-split'
 import { drawColorGradeFilter } from './color-grade'
+import { drawAdaptiveEqFilter } from './adaptive-eq-filter'
 import { drawGradientMapFilter } from './gradient-map-filter'
 import { drawHalationFilter } from './halation-filter'
 import { drawExposureFilter } from './exposure-filter'
@@ -327,6 +328,13 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
   // slices around a center point, spinning slowly. Also re-projection:
   // before the color stages, which grade the mirrored print.
   drawKaleidoscopeFilter(rc, config.kaleidoscopeFilter, frame, transparent)
+  // Adaptive equalizer — Vayce's "Adaptive Equalization" step (their CLAHE
+  // video tool): the frame splits into tiles, each tile's brightness
+  // histogram equalizes clip-limited and per frame, so buried detail comes
+  // back and the contrast pumps with the music. First in the color stage —
+  // the buried-detail recovery every look beneath (neon split, grade,
+  // gradient map, film stock, halation) grades from.
+  drawAdaptiveEqFilter(rc, config.adaptiveEqFilter, frame, transparent)
   // Neon split — recolors the whole finished picture through the neon ramp
   // (gradient map + film grain + bloom). Before the color grade, which tones
   // whatever sits beneath it, so the two stack.
