@@ -3373,3 +3373,50 @@ Work Log:
   also flags Sunset's pink stops as purple — actual violet share matches
   the sim), warm/deep/bright/pale moods all rotating; console clean, page
   errors none, dev log compiles clean.
+
+## Randomizer dice round 3: pink, light blues and yellows join the roll — user: 'is it cause green is larger on the slider i dont see much pink light blues or yellows in any of the randomize'
+
+Answer to the question first: no — green is the SMALLEST slice of the dice
+(~6% of hue rolls since round 2; there is no hue slider in the UI either,
+the picker is a native color input + hex + alpha). What actually hid the
+three asked-for colors, measured on the pre-round-3 dice: (1) the shared
+perceived-brightness window (Rec.709 lum <= 0.55) crushed every vivid gold
+into dark mustard — vivid golds landed lum 0.55 avg with 0% above 0.70,
+samples #94960d/#919716/#b88b16 = olive/brown; yellow is the self-luminous
+hue (pure gold ~0.75-0.93 Rec.709), so the window built to stop green's
+dominance hit yellow hardest of all; (2) the hueless gray Mono preset ate
+25% of the gradient-preset picks — a quarter of preset gradients carry no
+hue at all; (3) pink rolled (14.9% hue share) but the vivid L band
+0.52-0.66 biased it deep rose, and the pale band capped sat at 0.45 so
+'light blue' came out milky gray (#bcbfce), never baby blue.
+
+Fix (randomizer.ts only): randHue — pink/rose widened to [320,360] at FULL
+weight 1.0 (16.5% share, was 13%), warm family narrows to [40,70] w 1.1
+(gold/lemon 18.2%; the chartreuse tail 70-75 moves back into green),
+purple/magenta [290,320], everything else unchanged (green still ~6%,
+violet/purple block ~14%); trimVivid — per-band ceilings: green keeps its
+tight 0.46 cap, the NEW gold/lemon band [38,70) rides a LOOSER ceiling
+VIVID_LUM_GOLD 0.78 (rich gold and lemon stay yellow instead of collapsing
+to mustard), the general window lifts 0.55 -> 0.58 (pinks land rose, blues
+land sky, reds land coral); vividColor L roll band 0.52-0.66 -> 0.55-0.70
+(the light side of the window); paleColor + rollVividStops pale branch sat
+tops widened 0.45/0.44 -> 0.55/0.52 (clear pastels — baby blue #aec2e4,
+not tinted gray) while keeping the white-variation floor; rollVividStops
+vivid band lowL 0.5-0.58 / highL +0.1-0.22; gradient preset dice now
+WEIGHTED — Sunset (the pink one, mid stop #ec4899) 1.2 -> 33.8% of preset
+picks, Ember (amber bright stop) 1.0 -> 28.3%, hueless Mono 0.55 -> 15.4%
+(was 25%), green-family Aurora/Neon 0.4 -> 11.3% each (was 12.5%).
+VERIFIED — 200k-roll sim (per-family x per-role conditionals, hue passed
+explicitly so labels match colors; v1 of the sim double-called presetPick
+inside Map.set and labeled vividColor's independent internal hue draw with
+a separate family draw — both bugs fixed before trusting numbers): vivid
+golds lum 0.78, 100% > 0.70 (was 0.55/0%), samples #f1c55c #e4d013
+#e7cd31; family shares gold 18.2 / pink 16.5 / blue 19.0 / green 5.8;
+preset dice sunset 33.8 / ember 28.3 / mono 15.4 / aurora 11.2 / neon
+11.3; lint 0 errors (27 pre-existing); browser 30 driven rolls: pink
+present >=5% in 9/30 (one 86% hot-pink scene), light blue/teal 7+/30,
+white scenes 8/30 (one 58% near-white wall), green occasional only,
+yellow in 3/30 canvases + gold-family hue share 18.2% keeps it in every
+multi-roll session (Ember amber + Sunset pink lead the preset picks);
+mobile 390x844 no horizontal overflow; console clean, page errors none,
+dev log compiles clean.

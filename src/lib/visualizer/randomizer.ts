@@ -49,11 +49,14 @@
  * temperature ramp — deep dark cold, vivid mid, bright hot) — and the
  * brightness dimension rolls WITH them: the hue wheel is weighted (the
  * green and violet/purple spans roll RARE — both read loud and dominated
- * the montage — warm and cyan-blue lead), every vivid roll is trimmed into a
- * shared perceived-brightness window (green lands emerald, blue lands
- * electric — no hue shouts over the others), a quarter of rolls land pale
- * — WHITE VARIATIONS and pastels — and one in five lands rich-dark, so the
- * lighter and darker shades are in
+ * the montage — warm, cyan-blue and PINK lead), every vivid roll is trimmed
+ * into a perceived-brightness window with per-band ceilings (green lands
+ * emerald under a tight cap, blue lands electric, and the gold/lemon span
+ * rides a LOOSER cap — yellow is the self-luminous hue, and the shared
+ * window would crush every gold into mustard brown, the reason yellows
+ * never showed), a quarter of rolls land pale — WHITE VARIATIONS through
+ * CLEAR PASTELS (baby blue, bubblegum, lemon) — and one in five lands
+ * rich-dark, so the lighter and darker shades are in
  * the equation too. The gradient
  * map's ramp roll can also land
  * CUSTOM colors: fresh editable stops sampled from the loaded background
@@ -262,25 +265,29 @@ function hslHex(h: number, s: number, l: number): string {
 }
 
 /**
- * The weighted hue wheel, in finer families. Two earlier lessons: a
+ * The weighted hue wheel, in finer families. Three earlier lessons: a
  * uniform wheel landed green a third of the time (and green READS the
  * brightest hue at equal HSL lightness — Rec.709 puts the green channel
- * at ~72% of perceived luminance), and the violet→magenta half-wheel
- * carried ~43% of rolls, so purple dominated the montage too. The green
- * span now rolls RARE (~5%) and the violet/purple/rose block runs well
- * under the warm and cyan-blue families; the rest of the wheel splits
- * finer so no single family crowds the scene.
+ * at ~72% of perceived luminance), the violet→magenta half-wheel carried
+ * ~43% of rolls so purple dominated the montage too, and a third round
+ * taught the pink lesson — rose/pink rolled a modest share and often as
+ * deep rose, so the user never met it. The green span rolls RARE (~6%),
+ * the violet/purple block stays rare, and the families the user kept
+ * asking for lead: pink/rose widened to 320–360 at full weight, and the
+ * gold/lemon span (its own family now — the chartreuse tail moved back
+ * into green) rides just under the cyan-blue family. No single family
+ * crowds the scene; every named color shows up.
  */
 function randHue(): number {
   const families: readonly (readonly [number, number, number])[] = [
     [0, 40, 0.9], // crimson → red
-    [40, 75, 1.05], // orange → gold
-    [75, 165, 0.35], // the green span — RARE
+    [40, 70, 1.1], // orange → gold → lemon
+    [70, 165, 0.35], // the green span — RARE
     [168, 205, 0.7], // teal → spring cyan
     [205, 250, 1.15], // cyan → azure → blue
     [250, 290, 0.4], // indigo → violet
-    [290, 330, 0.45], // purple → magenta
-    [330, 360, 0.75], // rose → pink
+    [290, 320, 0.45], // purple → magenta
+    [320, 360, 1.0], // magenta → rose → pink
   ]
   const total = families.reduce((s, f) => s + f[2], 0)
   let r = Math.random() * total
@@ -296,24 +303,32 @@ function lumOf(h: number, s: number, l: number): number {
   return hexLuminance(hslHex(h, s, l)) / 255
 }
 
-/** The perceived-brightness window a vivid roll must land inside. HSL
+/** The perceived-brightness windows a vivid roll must land inside. HSL
  *  lightness is NOT perceived brightness: at the same L a pure green reads
  *  ~10× brighter than a pure blue (0.72 vs 0.07 Rec.709 luminance) — the
  *  heart of the 'green is far too dominant' complaint. Bright hues land in
- *  the window by going DARKER (emerald, not lime), quiet hues by going
- *  LIGHTER (electric, not navy); hue and saturation keep their character. */
+ *  their band's window by going DARKER (emerald, not lime), quiet hues by
+ *  going LIGHTER (electric, not navy); hue and saturation keep their
+ *  character. The GOLD span carries its own LOOSER ceiling: yellow is the
+ *  self-luminous hue (pure gold ~0.75+ Rec.709) — the shared window would
+ *  crush every gold into dark mustard that reads brown, which is exactly
+ *  why yellows never showed up in the roll. */
 const VIVID_LUM_LO = 0.26
-const VIVID_LUM_HI = 0.55
+const VIVID_LUM_HI = 0.58
+const VIVID_LUM_GOLD = 0.78
 
-/** Trim a vivid roll's lightness until its perceived luminance sits in the
- *  window. Luminance is monotonic in L for a fixed hue/sat, so a bisection
- *  on L finds the trim in ~14 steps; rolls already inside pass through.
- *  The green span gets a TIGHTER ceiling: green always saturates the window
- *  cap (its natural luminance overshoots it), so without this every green
- *  would pin at the brightest allowed spot and still read dominant. */
+/** Trim a vivid roll's lightness until its perceived luminance sits in its
+ *  band's window. Luminance is monotonic in L for a fixed hue/sat, so a
+ *  bisection on L finds the trim in ~14 steps; rolls already inside pass
+ *  through. Two spans carry their own ceilings: the green span a TIGHTER
+ *  one (green always saturates the cap — its natural luminance overshoots
+ *  it — so without this every green would pin at the brightest allowed spot
+ *  and still read dominant), and the gold/lemon span a LOOSER one (see
+ *  VIVID_LUM_GOLD — without it yellows land mustard and the user never
+ *  sees yellow). */
 function trimVivid(h: number, s: number, l: number): string {
   const hue = ((h % 360) + 360) % 360
-  const hi = hue >= 70 && hue < 175 ? 0.46 : VIVID_LUM_HI
+  const hi = hue >= 70 && hue < 175 ? 0.46 : hue >= 38 && hue < 70 ? VIVID_LUM_GOLD : VIVID_LUM_HI
   const start = lumOf(h, s, l)
   if (start >= VIVID_LUM_LO && start <= hi) return hslHex(h, s, l)
   const edge = start > hi ? hi : VIVID_LUM_LO
@@ -329,10 +344,12 @@ function trimVivid(h: number, s: number, l: number): string {
 
 /** Pale roll — the lighter side of the dice, pushed to WHITE VARIATIONS:
  *  the bottom of the saturation band lands a milky near-white carrying
- *  only a whisper of the hue, the top lands a soft pastel. Whites join
- *  the roll instead of every light roll landing a tinted color. */
+ *  only a whisper of the hue, the top lands a CLEAR pastel — baby blue,
+ *  bubblegum, lemon — not just a tinted gray. Whites join the roll instead
+ *  of every light roll landing a tinted color, and the pastels the user
+ *  kept asking for (light blue, pink) actually read as their color. */
 function paleColor(): string {
-  return hslHex(randHue(), 0.12 + Math.random() * 0.33, 0.76 + Math.random() * 0.14)
+  return hslHex(randHue(), 0.12 + Math.random() * 0.43, 0.76 + Math.random() * 0.14)
 }
 
 /** Dark roll — the darker side: a rich, still-readable dark tone (well
@@ -342,15 +359,16 @@ function darkColor(): string {
 }
 
 /** Vivid glow — the ink/glow/tint role. Any hue (weighted wheel), and the
- *  brightness role joins the dice too: vivid (trimmed into the shared
- *  brightness window), pale — white variations and pastels — or dark:
- *  55/25/20, so the lighter and darker shades are in the equation on every
- *  roll instead of one locked mid band. */
+ *  brightness role joins the dice too: vivid (trimmed into its band's
+ *  brightness window — the light side of the roll band, so pinks land rose
+ *  and blues land sky, not just deep electric), pale — white variations
+ *  and pastels — or dark: 55/25/20, so the lighter and darker shades are
+ *  in the equation on every roll instead of one locked mid band. */
 function vividColor(): string {
   const role = Math.random()
   if (role < 0.25) return paleColor()
   if (role < 0.45) return darkColor()
-  return trimVivid(randHue(), 0.72 + Math.random() * 0.23, 0.52 + Math.random() * 0.14)
+  return trimVivid(randHue(), 0.72 + Math.random() * 0.23, 0.55 + Math.random() * 0.15)
 }
 
 /** Deep backing — the tube/paper-behind-the-glow role: dark, hue-tinted. */
@@ -396,15 +414,16 @@ function shadowTint(): string {
  *
  * Colors: half the rolls land one of the editor's five preset ramps (the
  * pills swap the stops and keep every other field — the roll does the
- * same, so pill highlighting agrees; the two green-family presets land at
- * half weight — see randomizeLook), the other half recolor the EXISTING
- * stops as one coordinated palette — one base hue drifting 40–110° along
- * the ramp, in a BRIGHTNESS ROLE rolled per roll: vivid (each stop trimmed
- * into the shared perceived-brightness window, so green lands emerald and
- * blue lands electric — no hue shouts over the others; the green span gets
- * a tighter cap), pale (white variations — milky, tinted near-whites — and
- * soft pastels, the lighter side) or deep (rich dark ramp, the darker
- * side). The
+ * same, so pill highlighting agrees; the pick is WEIGHTED — Sunset, the
+ * pink one, leads; Ember follows; the hueless gray Mono and the
+ * green-family pair Aurora/Neon roll RARE — see randomizeLook), the other
+ * half recolor the EXISTING stops as one coordinated palette — one base
+ * hue drifting 40–110° along the ramp, in a BRIGHTNESS ROLE rolled per
+ * roll: vivid (each stop trimmed into its band's perceived-brightness
+ * window, so green lands emerald, blue lands electric and gold lands
+ * GOLD — the gold span's looser cap keeps yellow yellow), pale (white
+ * variations — milky near-whites — through clear pastels, the lighter
+ * side) or deep (rich dark ramp, the darker side). The
  * visualizer draws its colors from this palette, so it rolls bright where
  * the backdrop rolls deep. Shape flips linear/radial and the Cycle colors
  * toggle flips on/off, each 50/50; angle, cycle speed and the stop layout
@@ -422,9 +441,9 @@ function rollVividStops(stops: ColorStop[]): ColorStop[] {
   // join the dice — the lighter and darker palettes are in the equation.
   const role = Math.random()
   const sat = 0.72 + Math.random() * 0.23 // glow brightness — the vivid role
-  const lowL = 0.46 + Math.random() * 0.08
-  const highL = lowL + 0.08 + Math.random() * 0.1
-  const pSat = 0.14 + Math.random() * 0.3 // white variations → soft pastel
+  const lowL = 0.5 + Math.random() * 0.08
+  const highL = lowL + 0.1 + Math.random() * 0.12
+  const pSat = 0.14 + Math.random() * 0.38 // white variations → clear pastel
   const pLowL = 0.76 + Math.random() * 0.05
   const pHighL = pLowL + 0.06 + Math.random() * 0.08
   const dSat = 0.5 + Math.random() * 0.25 // rich dark — still readable
@@ -2294,9 +2313,11 @@ export function randomizeLook(): RandomizeSummary {
   // when the freshly switched style still shows it (every style except
   // perspective — mirrored from the tab; perspective's own two-color split
   // rolled with the shape & motion above). Colors land fresh each roll:
-  // half the rolls one of the editor's preset ramps — the two green-family
-  // presets (Aurora, Neon) at HALF WEIGHT, green already reads the loudest
-  // hue and the dice shouldn't double down on it — half a coordinated
+  // half the rolls one of the editor's preset ramps, WEIGHTED so every
+  // family gets its turn — Sunset (the pink one) leads, warm Ember
+  // follows, and the hueless gray Mono plus the green-family pair
+  // (Aurora, Neon) roll RARE: gray carries none of the colors the roll
+  // promises, and green already reads the loudest hue — half a coordinated
   // recolor of the existing stops in a rolled brightness role (vivid / pale
   // / deep, see rollVividStops). Shape flips linear/radial and Cycle colors
   // flips on/off, each 50/50 — angle, cycle speed and the stop layout
@@ -2307,9 +2328,13 @@ export function randomizeLook(): RandomizeSummary {
     const gradient = { ...vizAfter.gradient }
     if (Math.random() < 0.5) {
       const presetIds = Object.keys(GRADIENT_PRESETS) as GradientPresetId[]
-      // Green-family presets at half weight (see the rollVividStops doc):
-      // the weighted wheel already pulls the vivid branch off green.
-      const weights = presetIds.map((id) => (id === 'aurora' || id === 'neon' ? 0.5 : 1))
+      // Weighted preset dice: pink's Sunset leads, warm Ember follows, and
+      // the hueless Mono plus the green-family pair roll RARE — gray carries
+      // none of the colors the roll promises, and green already reads the
+      // loudest hue (see randHue).
+      const weights = presetIds.map((id) =>
+        id === 'sunset' ? 1.2 : id === 'mono' ? 0.55 : id === 'aurora' || id === 'neon' ? 0.4 : 1,
+      )
       const id = weightedPick(presetIds, weights)
       if (id) {
         // The editor's preset pills swap the stops and keep every other
