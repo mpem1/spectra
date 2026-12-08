@@ -37,6 +37,7 @@ import { drawColorGradeFilter } from './color-grade'
 import { drawAdaptiveEqFilter } from './adaptive-eq-filter'
 import { drawRetinexFilter } from './retinex-filter'
 import { drawThresholdFilter } from './threshold-filter'
+import { drawPosterizeFilter } from './posterize-filter'
 import { drawGradientMapFilter } from './gradient-map-filter'
 import { drawHalationFilter } from './halation-filter'
 import { drawExposureFilter } from './exposure-filter'
@@ -389,6 +390,16 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
   // stencil — and before the poster layers (texture / phosphor / contour /
   // dither), which re-materialize the stencil print.
   drawThresholdFilter(rc, config.thresholdFilter, frame, transparent)
+  // Posterize — Vayce's "Comic Book Effect" tool (labeled Posterize here):
+  // the finished picture re-materializes as a printed comic page — a
+  // Kuwahara smooth flattens regions into cel-shaded blocks, the look's
+  // palette grades them, every channel posterizes to the look's level
+  // count, ink outlines trace the edges, halftone dots and paper grain
+  // print over the result. Directly after the threshold — the ink, poster
+  // color and dots re-materialize the stencil print (and every graded look
+  // beneath); the texture / phosphor / contour / dither layers that follow
+  // stay the outermost print.
+  drawPosterizeFilter(rc, config.posterizeFilter, transparent)
   // Texture — the finished picture printed onto a physical material (film
   // grain, paper, canvas, concrete, glass, crumpled foil, rust, dirt): the
   // surface's bumps DISPLACE the picture (the flaws warp it), shade it like

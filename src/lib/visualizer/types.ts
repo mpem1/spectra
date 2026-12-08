@@ -2269,6 +2269,56 @@ export interface ThresholdFilterConfig {
 }
 
 /**
+ * Posterize — Vayce's "Comic Book Effect" tool (IMG-022), rebuilt as a
+ * Spectra color stage under the name the user gave it. The picture reads
+ * as a printed comic page, built the site's own way: a variance-minimizing
+ * Kuwahara smooth flattens regions into cel-shaded blocks while edges stay
+ * put, the look's palette grades the tones, every channel posterizes to
+ * the look's level count, ink outlines trace the Sobel edges of the
+ * smoothed tones (plus every near-black region), halftone dots print over
+ * the result and the paper texture grains it.
+ *
+ * Vayce publishes three controls — the Comic look select (six presets,
+ * each setting colors/ink/dots/print feel automatically), Effect Strength
+ * (0..100%, default 86 — "Lower keeps more of the photo. Higher makes it
+ * more illustrated.") and Printed Texture (0..100%, default 58 —
+ * "Controls halftone dots, paper grain, and slight print offset."). Every
+ * internal dial derives from those three by the site's own scaling; the
+ * texture seed the site re-rolls per session ("Refresh texture") is
+ * pinned so preview and export agree frame-exactly.
+ *
+ * Position: directly after the Threshold stencil — the ink, poster color
+ * and halftone re-materialize the stencil print (and any graded look
+ * beneath) into a printed comic page; the texture / phosphor / contour /
+ * dither layers that follow stay the outermost print. Skipped on
+ * transparent backgrounds like every full-frame filter.
+ */
+export type PosterizeLook =
+  | 'classic-comic'
+  | 'pop-art'
+  | 'manga-ink'
+  | 'sunday-print'
+  | 'noir-pulp'
+  | 'neon-hero'
+
+export interface PosterizeFilterConfig {
+  enabled: boolean
+  /** Comic look — Vayce's six-look select; each preset carries its own
+   *  poster levels, ink, dots, palette and print feel. Absent in old
+   *  saves → 'classic-comic'. */
+  look: PosterizeLook
+  /** Effect strength 0..100 (%) — how hard the comic processing pushes
+   *  (Vayce's Effect strength; 86 = the published default; low keeps more
+   *  of the photo, high makes it more illustrated). Absent in old saves
+   *  → 86. */
+  strength: number
+  /** Printed texture 0..100 (%) — halftone dots, paper grain and slight
+   *  print offset (Vayce's Printed texture; 58 = the published default;
+   *  ≤2% prints no dots or grain at all). Absent in old saves → 58. */
+  texture: number
+}
+
+/**
  * Exposure filter — effect.app's "Instant Film" effect over the whole
  * finished picture (renamed Exposure in Spectra): the frame is graded
  * through a real instant-film stock LUT (Polaroid 600/669/690 and expired
@@ -2574,6 +2624,9 @@ export interface StudioConfig {
   /** Full-frame threshold stencil (Vayce's "Image Threshold" tool — the
    *  frame cut to two tones at one luminance cutoff, per frame) */
   thresholdFilter: ThresholdFilterConfig
+  /** Full-frame posterize print (Vayce's "Comic Book Effect" tool — ink
+   *  outlines + cel-shaded poster color + halftone dots, per frame) */
+  posterizeFilter: PosterizeFilterConfig
   /** Full-frame neon post-pass (gradient map + bloom + film grain — the
    *  effect.app "neon split" preset look) */
   neonSplitFilter: NeonSplitFilterConfig
@@ -3330,6 +3383,14 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     mix: 100,
     beatReactive: false,
     beatStrength: 0.5,
+  },
+  posterizeFilter: {
+    enabled: false,
+    // Vayce's published defaults — the Classic Comic Ink look at strength
+    // 86 with the print texture at 58
+    look: 'classic-comic',
+    strength: 86,
+    texture: 58,
   },
   neonSplitFilter: {
     enabled: false,

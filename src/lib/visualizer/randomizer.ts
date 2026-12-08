@@ -131,6 +131,7 @@ import {
   type HalationFilterConfig,
   type RetinexFilterConfig,
   type ThresholdFilterConfig,
+  type PosterizeFilterConfig,
   type HalftoneFilterConfig,
   type KaleidoscopeFilterConfig,
   type NeonSplitFilterConfig,
@@ -2264,6 +2265,41 @@ const COLOR_EFFECTS: RandomEffect[] = [
         label: 'Beat flash',
         when: (f) => f.beatReactive,
       },
+    ],
+  }),
+  makeEffect<PosterizeFilterConfig>({
+    label: 'Posterize',
+    get: (c) => c.posterizeFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.posterizeFilter,
+    patch: (p) => useStudioStore.getState().patchPosterizeFilter(p),
+    presets: [
+      {
+        label: 'Look',
+        key: 'look',
+        options: [
+          'classic-comic',
+          'pop-art',
+          'manga-ink',
+          'sunday-print',
+          'noir-pulp',
+          'neon-hero',
+        ],
+        names: {
+          'classic-comic': 'Classic ink',
+          'pop-art': 'Pop art',
+          'manga-ink': 'Manga',
+          'sunday-print': 'Sunday print',
+          'noir-pulp': 'Noir pulp',
+          'neon-hero': 'Neon hero',
+        },
+      },
+    ],
+    params: [
+      // The site's own "Surprise me" windows: strength 72-100, texture
+      // 28-82 — every roll lands illustrated (never the near-photo low
+      // end) with a real print texture.
+      { ...param<PosterizeFilterConfig>('strength', 72, 100, 1), label: 'Strength' },
+      { ...param<PosterizeFilterConfig>('texture', 28, 82, 1), label: 'Texture' },
     ],
   }),
 ]
