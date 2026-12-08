@@ -35,6 +35,7 @@ import { drawAnaglyphFilter } from './anaglyph-filter'
 import { drawNeonSplitFilter } from './neon-split'
 import { drawColorGradeFilter } from './color-grade'
 import { drawAdaptiveEqFilter } from './adaptive-eq-filter'
+import { drawRetinexFilter } from './retinex-filter'
 import { drawGradientMapFilter } from './gradient-map-filter'
 import { drawHalationFilter } from './halation-filter'
 import { drawExposureFilter } from './exposure-filter'
@@ -335,6 +336,14 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
   // the buried-detail recovery every look beneath (neon split, grade,
   // gradient map, film stock, halation) grades from.
   drawAdaptiveEqFilter(rc, config.adaptiveEqFilter, frame, transparent)
+  // Retinex — Vayce's "Retinex Filter (Multiscale Retinex)" picture tool:
+  // the lighting divided out of the frame at three blur sizes (surfaces vs
+  // light — dark areas come up, bright surroundings come down), kept in the
+  // original colours or pulled toward neutral, per frame. Second in the
+  // color stage, right after the adaptive equalizer — both are Vayce's
+  // recovery steps, and every look beneath (neon split, grade, gradient
+  // map, film stock, halation) grades from the recovered tones.
+  drawRetinexFilter(rc, config.retinexFilter, transparent)
   // Neon split — recolors the whole finished picture through the neon ramp
   // (gradient map + film grain + bloom). Before the color grade, which tones
   // whatever sits beneath it, so the two stack.

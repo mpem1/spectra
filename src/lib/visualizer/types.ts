@@ -2159,6 +2159,58 @@ export interface AdaptiveEqFilterConfig {
 }
 
 /**
+ * Retinex — Vayce's "Retinex Filter (Multiscale Retinex)" picture tool
+ * (IMG-146), rebuilt as a Spectra color stage. Retinex reads the picture as
+ * surfaces × light: the light changes slowly across the frame, the surfaces
+ * change quickly, so dividing each pixel by a blurred copy of its
+ * surroundings removes most of the light and keeps the surfaces — dark
+ * areas come up, areas brighter than their surroundings come down, local
+ * detail gains contrast. Multiscale Retinex does the comparison at three
+ * blur sizes (the classic Jobson scale set, the largest sized by the Scale
+ * dial as a share of the frame's short side) and averages the results.
+ *
+ * Two colour modes, the tool page's own select: "Keep original colours"
+ * (the MSRCP intensity variant — one capped gain per pixel, so hue and
+ * saturation survive) and "Correct colour cast" (the classic MSRCR form —
+ * each channel judged against its own surroundings with the Jobson
+ * color-restoration term, pulling a tinted scene toward neutral at the
+ * known cost of single-colour areas drifting gray). Strength mixes the
+ * original back in; Contrast sets how tight the re-normalization window
+ * around the response mean is (low soft, high clips both ends). Each frame
+ * measures its OWN lighting — per-frame equalization — so in Spectra the
+ * recovery rides the music: bright shapes crossing the frame re-shape the
+ * division every frame. Runs second in the color stage, directly after the
+ * Adaptive Equalizer (both are Vayce's recovery steps), and is skipped on
+ * transparent backgrounds like every full-frame filter.
+ */
+export type RetinexMode = 'keep' | 'cast'
+
+export interface RetinexFilterConfig {
+  enabled: boolean
+  /** Colour mode — 'keep' = original colours (MSRCP, one capped gain per
+   *  pixel, hue survives), 'cast' = correct a colour cast (MSRCR, per
+   *  channel + the restoration term). Vayce's Colour select. Absent in old
+   *  saves → 'keep'. */
+  mode: RetinexMode
+  /** Strength 0..100 (%) — how far to move from the original to the full
+   *  Retinex result (Vayce's Strength; 80 = the published default, 0 =
+   *  untouched). Absent in old saves → 80. */
+  strength: number
+  /** Scale 2..40 (%) — the size of the largest blur neighbourhood as a
+   *  share of the frame's short side (Vayce's Scale; the two smaller
+   *  multiscale scales follow it at 6% and 32% of it; low pulls out
+   *  texture, high evens out lighting; 20 = the published default). Absent
+   *  in old saves → 20. */
+  scale: number
+  /** Contrast 0..100 (%) — how tightly the recovered values are stretched
+   *  back into view: a window of ±(3.2 − 2.4·contrast)·deviations around
+   *  their mean maps to black and white (Vayce's Contrast; low soft, high
+   *  clips the darkest and brightest areas; 50 = the published default).
+   *  Absent in old saves → 50. */
+  contrast: number
+}
+
+/**
  * Exposure filter — effect.app's "Instant Film" effect over the whole
  * finished picture (renamed Exposure in Spectra): the frame is graded
  * through a real instant-film stock LUT (Polaroid 600/669/690 and expired
@@ -2457,6 +2509,10 @@ export interface StudioConfig {
   /** Full-frame adaptive equalizer (Vayce's CLAHE "Adaptive Equalization"
    *  step — per-tile clip-limited brightness equalization, per frame) */
   adaptiveEqFilter: AdaptiveEqFilterConfig
+  /** Full-frame retinex pass (Vayce's "Retinex Filter (Multiscale
+   *  Retinex)" tool — lighting divided out at three blur scales, per
+   *  frame) */
+  retinexFilter: RetinexFilterConfig
   /** Full-frame neon post-pass (gradient map + bloom + film grain — the
    *  effect.app "neon split" preset look) */
   neonSplitFilter: NeonSplitFilterConfig
@@ -3191,6 +3247,15 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     chroma: 100,
     beatReactive: false,
     beatStrength: 1,
+  },
+  retinexFilter: {
+    enabled: false,
+    // Vayce's published Retinex defaults — original colours, strength 80,
+    // the largest neighbourhood at 20% of the short side, mid contrast
+    mode: 'keep',
+    strength: 80,
+    scale: 20,
+    contrast: 50,
   },
   neonSplitFilter: {
     enabled: false,

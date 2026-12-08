@@ -47,6 +47,7 @@ export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof Stud
   style: ['visualizer'],
   color: [
     'adaptiveEqFilter',
+    'retinexFilter',
     'neonSplitFilter',
     'colorGradeFilter',
     'gradientMapFilter',

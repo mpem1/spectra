@@ -1,6 +1,7 @@
 'use client'
 
 import { AdaptiveEqSection } from '@/components/studio/adaptive-eq-section'
+import { RetinexSection } from '@/components/studio/retinex-section'
 import { NeonSplitFilterSection } from '@/components/studio/neon-split-filter-section'
 import { ColorGradeSection } from '@/components/studio/color-grade-section'
 import { GradientMapSection } from '@/components/studio/gradient-map-section'
@@ -11,27 +12,30 @@ import { ExposureSection } from '@/components/studio/exposure-section'
  * Color tab — everything that recolors the whole finished picture, in one
  * place: the Adaptive Equalizer (Vayce's CLAHE "Adaptive Equalization"
  * step — per-tile clip-limited brightness equalization, per frame), the
- * Neon Split look (effect.app's preset with every parameter dialable), the
- * classic black & white / sepia grades, the Gradient Map stage (effect.app's
- * Gradient Map effect), the Exposure instant-film stock grade (effect.app's
- * Instant Film effect) and the Halation film glow (effect.app's Halation
- * effect). These are the color stage of the filter chain — the equalizer
- * recovers buried detail first, the color grade tones whatever is beneath
- * it, the gradient map re-reads it through a ramp, the film stock grades
- * over it, and the halation glows whatever is beneath it, so they stack in
- * that order.
+ * Retinex lighting recovery (Vayce's "Retinex Filter (Multiscale
+ * Retinex)" tool — the lighting divided out at three blur sizes, per
+ * frame), the Neon Split look (effect.app's preset with every parameter
+ * dialable), the classic black & white / sepia grades, the Gradient Map
+ * stage (effect.app's Gradient Map effect), the Exposure instant-film
+ * stock grade (effect.app's Instant Film effect) and the Halation film
+ * glow (effect.app's Halation effect). These are the color stage of the
+ * filter chain — the equalizer recovers buried detail first, the retinex
+ * evens the lighting, the color grade tones whatever is beneath it, the
+ * gradient map re-reads it through a ramp, the film stock grades over it,
+ * and the halation glows whatever is beneath it, so they stack in that
+ * order.
  */
 export function ColorTab() {
   return (
     <div className="space-y-5">
       <p className="px-1 text-xs leading-relaxed text-zinc-500">
         Color tools for the whole finished picture — the Adaptive Equalizer
-        from Vayce&apos;s workflows (per-tile clip-limited brightness
-        equalization that re-reads every frame), the Neon Split look from
-        effect.app with every parameter on a dial, the classic black &amp;
-        white and sepia grades, the Gradient Map stage, the Exposure
-        instant-film stock grade and the film Halation glow. Everything here
-        is baked into every export.
+        and Retinex from Vayce&apos;s tools (per-tile brightness equalization
+        and multiscale lighting recovery that both re-read every frame), the
+        Neon Split look from effect.app with every parameter on a dial, the
+        classic black &amp; white and sepia grades, the Gradient Map stage,
+        the Exposure instant-film stock grade and the film Halation glow.
+        Everything here is baked into every export.
       </p>
 
       {/* Adaptive equalizer — Vayce's "Adaptive Equalization" step (their
@@ -39,6 +43,11 @@ export function ColorTab() {
           re-equalized every frame, first so every look beneath grades from
           the recovered tones */}
       <AdaptiveEqSection />
+
+      {/* Retinex — Vayce's "Retinex Filter (Multiscale Retinex)" tool:
+          the lighting divided out at three blur sizes, per frame, second
+          so the equalized tones even out before the looks beneath grade */}
+      <RetinexSection />
 
       {/* Neon split — the effect.app preset: gradient map + bloom + film
           grain, all parameters dialable */}

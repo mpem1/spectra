@@ -129,6 +129,7 @@ import {
   type GradientMapFilterConfig,
   type GradientPresetId,
   type HalationFilterConfig,
+  type RetinexFilterConfig,
   type HalftoneFilterConfig,
   type KaleidoscopeFilterConfig,
   type NeonSplitFilterConfig,
@@ -2001,6 +2002,27 @@ const COLOR_EFFECTS: RandomEffect[] = [
       { ...param<AdaptiveEqFilterConfig>('clip', 100, 800, 10), label: 'Clip limit' },
       { ...param<AdaptiveEqFilterConfig>('chroma', 0, 200, 1), label: 'Chroma' },
       { ...param<AdaptiveEqFilterConfig>('beatStrength', 0, 1, 0.05), label: 'Clip pop', when: (f) => f.beatReactive },
+    ],
+  }),
+  makeEffect<RetinexFilterConfig>({
+    label: 'Retinex',
+    get: (c) => c.retinexFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.retinexFilter,
+    patch: (p) => useStudioStore.getState().patchRetinexFilter(p),
+    presets: [
+      {
+        label: 'Colour',
+        key: 'mode',
+        options: ['keep', 'cast'],
+        names: { keep: 'Original colours', cast: 'Colour cast fix' },
+      },
+    ],
+    params: [
+      // Jitters around the published 80 — rolls land a real recovery, not
+      // the untouched 0 end of the track.
+      { ...param<RetinexFilterConfig>('strength', 0, 100, 1), label: 'Strength' },
+      { ...param<RetinexFilterConfig>('scale', 2, 40, 1), label: 'Scale' },
+      { ...param<RetinexFilterConfig>('contrast', 0, 100, 1), label: 'Contrast' },
     ],
   }),
   makeEffect<NeonSplitFilterConfig>({
