@@ -53,6 +53,7 @@ export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof Stud
     'gradientMapFilter',
     'exposureFilter',
     'halationFilter',
+    'thresholdFilter',
   ],
   filters: [
     'screenFilter',

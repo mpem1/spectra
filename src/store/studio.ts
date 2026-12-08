@@ -29,6 +29,7 @@ import {
   type AnaglyphFilterConfig,
   type AdaptiveEqFilterConfig,
   type RetinexFilterConfig,
+  type ThresholdFilterConfig,
   type NeonSplitFilterConfig,
   type ColorGradeFilterConfig,
   type GradientMapFilterConfig,
@@ -148,6 +149,8 @@ type StudioState = {
   patchAdaptiveEqFilter: (partial: Partial<AdaptiveEqFilterConfig>) => void
   /** Patches config.retinexFilter (Vayce's multiscale Retinex) */
   patchRetinexFilter: (partial: Partial<RetinexFilterConfig>) => void
+  /** Patches config.thresholdFilter (Vayce's image threshold stencil) */
+  patchThresholdFilter: (partial: Partial<ThresholdFilterConfig>) => void
   /** Patches config.halationFilter */
   patchHalationFilter: (partial: Partial<HalationFilterConfig>) => void
   /** Patches config.exposureFilter (the instant-film stock grade) */
@@ -291,6 +294,7 @@ const LOOK_KEYS = [
   'gradientMapFilter',
   'exposureFilter',
   'halationFilter',
+  'thresholdFilter',
   // Filters tab effects
   'screenFilter',
   'vhsFilter',
@@ -441,6 +445,11 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
   patchRetinexFilter: (partial) =>
     set((s) => ({
       config: { ...s.config, retinexFilter: { ...s.config.retinexFilter, ...partial } },
+    })),
+
+  patchThresholdFilter: (partial) =>
+    set((s) => ({
+      config: { ...s.config, thresholdFilter: { ...s.config.thresholdFilter, ...partial } },
     })),
 
   patchHalationFilter: (partial) =>
@@ -821,6 +830,7 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         anaglyphFilter: { ...DEFAULT_STUDIO_CONFIG.anaglyphFilter, ...config.anaglyphFilter },
         adaptiveEqFilter: { ...DEFAULT_STUDIO_CONFIG.adaptiveEqFilter, ...config.adaptiveEqFilter },
         retinexFilter: { ...DEFAULT_STUDIO_CONFIG.retinexFilter, ...config.retinexFilter },
+        thresholdFilter: { ...DEFAULT_STUDIO_CONFIG.thresholdFilter, ...config.thresholdFilter },
         neonSplitFilter: { ...DEFAULT_STUDIO_CONFIG.neonSplitFilter, ...config.neonSplitFilter },
         colorGradeFilter: { ...DEFAULT_STUDIO_CONFIG.colorGradeFilter, ...config.colorGradeFilter },
         gradientMapFilter: { ...DEFAULT_STUDIO_CONFIG.gradientMapFilter, ...config.gradientMapFilter },

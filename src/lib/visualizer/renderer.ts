@@ -36,6 +36,7 @@ import { drawNeonSplitFilter } from './neon-split'
 import { drawColorGradeFilter } from './color-grade'
 import { drawAdaptiveEqFilter } from './adaptive-eq-filter'
 import { drawRetinexFilter } from './retinex-filter'
+import { drawThresholdFilter } from './threshold-filter'
 import { drawGradientMapFilter } from './gradient-map-filter'
 import { drawHalationFilter } from './halation-filter'
 import { drawExposureFilter } from './exposure-filter'
@@ -379,6 +380,15 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
   // color stage so the glow lands on the finished tones, before the
   // re-materialized poster layers (phosphor / contour / dither).
   drawHalationFilter(rc, config.halationFilter, frame, transparent)
+  // Threshold — Vayce's "Image Threshold" picture tool: the finished picture
+  // cut to a hard two-tone stencil at one perceptual-luminance cutoff
+  // (above white, below black), softened edges dialable, invertible, with
+  // the cutoff sweeping toward the white side on every kick when React to
+  // beat is on. Last in the color stage — every grading look beneath it
+  // (neon split, grade, gradient map, film stock, halation) gets cut to the
+  // stencil — and before the poster layers (texture / phosphor / contour /
+  // dither), which re-materialize the stencil print.
+  drawThresholdFilter(rc, config.thresholdFilter, frame, transparent)
   // Texture — the finished picture printed onto a physical material (film
   // grain, paper, canvas, concrete, glass, crumpled foil, rust, dirt): the
   // surface's bumps DISPLACE the picture (the flaws warp it), shade it like

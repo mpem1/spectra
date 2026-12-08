@@ -130,6 +130,7 @@ import {
   type GradientPresetId,
   type HalationFilterConfig,
   type RetinexFilterConfig,
+  type ThresholdFilterConfig,
   type HalftoneFilterConfig,
   type KaleidoscopeFilterConfig,
   type NeonSplitFilterConfig,
@@ -2240,6 +2241,29 @@ const COLOR_EFFECTS: RandomEffect[] = [
     ],
     colors: [
       { label: 'Halo tint', keys: ['tint'], roll: () => ({ tint: vividColor() }) },
+    ],
+  }),
+  makeEffect<ThresholdFilterConfig>({
+    label: 'Threshold',
+    get: (c) => c.thresholdFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.thresholdFilter,
+    patch: (p) => useStudioStore.getState().patchThresholdFilter(p),
+    switches: [
+      { label: 'beat flash', key: 'beatReactive' },
+      { label: 'inverted', key: 'invert' },
+    ],
+    params: [
+      // The published look cuts at the full stencil — the mix jitters 85-100%
+      // so every roll lands a real, readable cut (a low-mix roll would read
+      // as a broken look).
+      { ...param<ThresholdFilterConfig>('mix', 85, 100, 1), label: 'Mix' },
+      { ...param<ThresholdFilterConfig>('level', 0, 255, 1), label: 'Cutoff' },
+      { ...param<ThresholdFilterConfig>('softness', 0, 64, 1), label: 'Softness' },
+      {
+        ...param<ThresholdFilterConfig>('beatStrength', 0, 1, 0.05),
+        label: 'Beat flash',
+        when: (f) => f.beatReactive,
+      },
     ],
   }),
 ]

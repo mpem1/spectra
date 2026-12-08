@@ -2211,6 +2211,64 @@ export interface RetinexFilterConfig {
 }
 
 /**
+ * Threshold — Vayce's "Image Threshold" tool (IMG-096), rebuilt as a Spectra
+ * color stage. The frame reduces to a hard two-tone stencil: every pixel's
+ * luminance compares against ONE cutoff value — lighter turns white, darker
+ * turns black — the fastest route from a picture to a silhouette, a
+ * stencil, a mask. The comparison uses perceptual luminance (the site's own
+ * pixelMath Rec.709 coefficient set), so a saturated color and a dark gray
+ * of equal lightness land on the same side of the cut and shapes stay
+ * coherent in colorful frames.
+ *
+ * Vayce publishes the cutoff (0..255, default 128 — "splits the tonal range
+ * in the middle"), Edge Softness (0..64, default 0 — a band of gray blended
+ * around the cutoff so jagged stair-step edges stay smooth; at 0 the result
+ * is strictly binary) and Invert (default off — the mapping flips so dark
+ * areas become white). Spectra adds the two studio dials every filter card
+ * shares: Mix (how much of the stencil lands over the original, 0 =
+ * untouched) and React to beat — on every kick the cutoff sweeps toward the
+ * white side of the cut (down from the dialed level normally, up when
+ * inverted — the punch always floods white), so the stencil boundary
+ * breathes with the music and bright shapes bloom into the cut, resting
+ * back exactly at the dialed level between kicks.
+ *
+ * Position: last in the color stage, after every grading look — the
+ * stencil cuts the finished picture, and the poster layers that follow
+ * re-materialize the stencil print. Skipped on transparent backgrounds
+ * like every full-frame filter; pixels with alpha 0 pass untouched.
+ */
+export interface ThresholdFilterConfig {
+  enabled: boolean
+  /** Cutoff level 0..255 — every pixel's luminance compares against it:
+   *  above turns white, below turns black (Vayce's Threshold; 128 = the
+   *  published default, the middle of the tonal range). Absent in old
+   *  saves → 128. */
+  level: number
+  /** Edge softness 0..64 — the width of the gray band blended around the
+   *  cutoff (Vayce's Edge Softness: outlines stay smooth, 0 = strictly
+   *  binary pixels, the published default). The band runs level ± softness
+   *  wide, centered on the cutoff. Absent in old saves → 0. */
+  softness: number
+  /** Invert — flips the mapping so dark areas become white (Vayce's
+   *  Invert; off = the published default). Absent in old saves → false. */
+  invert: boolean
+  /** Mix 0..100 (%) — how much of the two-tone stencil lands over the
+   *  original picture (0 = untouched). Absent in old saves → 100. */
+  mix: number
+  /** React to beat — every kick sweeps the cutoff toward the white side
+   *  of the cut (down from the dialed level normally, up when inverted —
+   *  the punch always floods white), so the stencil boundary breathes
+   *  with the music and bright shapes bloom into the cut. Between beats
+   *  the look rests exactly as dialed; off = pixel-identical to the
+   *  filter without the feature. Absent in old saves → false. */
+  beatReactive: boolean
+  /** How hard the beat punch hits, 0..1 — only matters while beatReactive
+   *  is on. 0.5 = the house default per-unit punch knob. Absent in old
+   *  saves → 0.5. */
+  beatStrength: number
+}
+
+/**
  * Exposure filter — effect.app's "Instant Film" effect over the whole
  * finished picture (renamed Exposure in Spectra): the frame is graded
  * through a real instant-film stock LUT (Polaroid 600/669/690 and expired
@@ -2513,6 +2571,9 @@ export interface StudioConfig {
    *  Retinex)" tool — lighting divided out at three blur scales, per
    *  frame) */
   retinexFilter: RetinexFilterConfig
+  /** Full-frame threshold stencil (Vayce's "Image Threshold" tool — the
+   *  frame cut to two tones at one luminance cutoff, per frame) */
+  thresholdFilter: ThresholdFilterConfig
   /** Full-frame neon post-pass (gradient map + bloom + film grain — the
    *  effect.app "neon split" preset look) */
   neonSplitFilter: NeonSplitFilterConfig
@@ -3256,6 +3317,19 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     strength: 80,
     scale: 20,
     contrast: 50,
+  },
+  thresholdFilter: {
+    enabled: false,
+    // Vayce's published Threshold defaults — the cutoff at the middle of
+    // the tonal range, strictly binary edges, the normal mapping; Spectra's
+    // studio dials start at the full published look (mix 100) with the
+    // house beat punch knob at its per-unit default
+    level: 128,
+    softness: 0,
+    invert: false,
+    mix: 100,
+    beatReactive: false,
+    beatStrength: 0.5,
   },
   neonSplitFilter: {
     enabled: false,

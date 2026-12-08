@@ -6,6 +6,7 @@ import { NeonSplitFilterSection } from '@/components/studio/neon-split-filter-se
 import { ColorGradeSection } from '@/components/studio/color-grade-section'
 import { GradientMapSection } from '@/components/studio/gradient-map-section'
 import { HalationSection } from '@/components/studio/halation-section'
+import { ThresholdSection } from '@/components/studio/threshold-section'
 import { ExposureSection } from '@/components/studio/exposure-section'
 
 /**
@@ -17,13 +18,15 @@ import { ExposureSection } from '@/components/studio/exposure-section'
  * frame), the Neon Split look (effect.app's preset with every parameter
  * dialable), the classic black & white / sepia grades, the Gradient Map
  * stage (effect.app's Gradient Map effect), the Exposure instant-film
- * stock grade (effect.app's Instant Film effect) and the Halation film
- * glow (effect.app's Halation effect). These are the color stage of the
- * filter chain — the equalizer recovers buried detail first, the retinex
- * evens the lighting, the color grade tones whatever is beneath it, the
- * gradient map re-reads it through a ramp, the film stock grades over it,
- * and the halation glows whatever is beneath it, so they stack in that
- * order.
+ * stock grade (effect.app's Instant Film effect), the Halation film
+ * glow (effect.app's Halation effect) and the Threshold stencil cut
+ * (Vayce's "Image Threshold" tool — the finished picture cut to two tones
+ * at one luminance cutoff). These are the color stage of the filter chain
+ * — the equalizer recovers buried detail first, the retinex evens the
+ * lighting, the color grade tones whatever is beneath it, the gradient map
+ * re-reads it through a ramp, the film stock grades over it, the halation
+ * glows whatever is beneath it, and the threshold cuts it all to a
+ * stencil, so they stack in that order.
  */
 export function ColorTab() {
   return (
@@ -34,8 +37,9 @@ export function ColorTab() {
         and multiscale lighting recovery that both re-read every frame), the
         Neon Split look from effect.app with every parameter on a dial, the
         classic black &amp; white and sepia grades, the Gradient Map stage,
-        the Exposure instant-film stock grade and the film Halation glow.
-        Everything here is baked into every export.
+        the Exposure instant-film stock grade, the film Halation glow and
+        the Threshold stencil cut (Vayce&apos;s Image Threshold). Everything
+        here is baked into every export.
       </p>
 
       {/* Adaptive equalizer — Vayce's "Adaptive Equalization" step (their
@@ -71,6 +75,11 @@ export function ColorTab() {
       {/* Halation — the film highlight-bleed glow (effect.app's Halation
           effect), glowing the finished tones beneath it */}
       <HalationSection />
+
+      {/* Threshold — Vayce's "Image Threshold" tool: the finished picture
+          cut to two tones at one luminance cutoff, last so every graded
+          look beneath it gets cut to the stencil */}
+      <ThresholdSection />
     </div>
   )
 }
