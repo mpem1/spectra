@@ -27,10 +27,18 @@
  *    random deep color vs. a deep color matched to the Neon dot ramp) /
  *    beat swell, and the Image card's inner visualizer, switches, glow &
  *    bolt color modes,
- *  - 0–2 color tools (the Color tab effects),
+ *  - 0–2 color tools (the Color tab effects — the two stencil looks,
+ *    Threshold and Sketch, never land in the same roll and both switch
+ *    on for only a quarter of the rolls that pick them, see below),
  *  - 0–2 filters (the Filters tab effects),
  *
- * switching each picked effect on. Every picked effect also re-rolls its
+ * switching each picked effect on. A picked effect may also carry its own
+ * ACTIVATION RATE — Threshold and Sketch switch on for only 25% of the
+ * rolls that pick them (statement looks, not defaults; the clean slate
+ * already swept them off, so a skipped pick stays off) — and the stencil
+ * pair is mutually exclusive besides: when the dice pick Threshold and
+ * Sketch together, one of them (coin flip) goes back on the shelf, so a
+ * hard two-tone cut never fights a pencil drawing over the same frame. Every picked effect also re-rolls its
  * COLOR options: preset selectors (Neon Split's ramp, the color grade's
  * look, the gradient map's ramp library and its shift motion, the
  * instant-film stock, the dither palette, the kaleidoscope's segment
@@ -83,7 +91,8 @@
  *
  * A few dials carry hard TASTE CEILINGS: the roll never lands them above the
  * ceiling (the color grade's Strength ≤ 45%, the contour threads ≤ 46 lines
- * and ≤ 46% strength, the phosphor tube ≤ 30% strength). Their factory
+ * and ≤ 46% strength, the phosphor tube ≤ 30% strength, Threshold's Cutoff
+ * ≤ 145 — a higher cut floods the stencil black). Their factory
  * defaults sit above the ceiling, so instead of jittering around the default
  * (which would pin every roll to the cap) a capped dial rolls in the quarter
  * of its slider track just under the ceiling — always present, never
@@ -94,9 +103,13 @@
  * default sits): Neon Split's gradient shift only drifts within ±0.11 and
  * its repeat lands x1 or x2, its film grain rolls Preset → +15% and its
  * grain size fine (0.5px) → 1.2px, the gradient map's shift rolls
- * anywhere from -100% to 90%, and the dither's MacPaint Bitmap width and
+ * anywhere from -100% to 90%, the dither's MacPaint Bitmap width and
  * Threshold roll anywhere on their full slider tracks (32..4096 cells,
- * 0..100%).
+ * 0..100%), Threshold's Mix varies across 65–100% so every roll lands a
+ * real cut (the Sketch mix mirrors the window), and the Sketch pencil rolls
+ * its tone DARK — brightness −25..0, contrast −40..0 — so a rolled sketch
+ * sits in the house's dark palette instead of flooding the frame with
+ * bright paper.
  *
  * The React-to-beat toggles roll too: every picked effect that owns one
  * flips it 50/50, and when it lands on, that effect's punch dial (beat pop,
@@ -824,6 +837,11 @@ interface EffectSwitch<C> {
 /** A color tool / filter the randomizer may switch on and re-dial. */
 interface RandomEffect {
   label: string
+  /** Probability the effect actually switches on when picked, 0..1
+   *  (absent = always). The rare guests only — Threshold and Sketch land
+   *  at 0.25: statement looks, not defaults. A skipped pick stays off —
+   *  the clean slate already swept the effect. */
+  activation?: number
   /** Returns the toast label, or null when nothing could be randomized. */
   apply: () => string | null
   /** Switch the effect off and return every dial it owns to factory default. */
@@ -1282,6 +1300,9 @@ function rollShapeMotion(): string {
  */
 function makeEffect<C extends { enabled: boolean }>(spec: {
   label: string
+  /** Probability the effect actually switches on when picked (0..1;
+   *  absent = always) — see RandomEffect.activation. */
+  activation?: number
   get: (config: StudioConfig) => C
   defaults: C
   patch: (partial: Partial<C>) => void
@@ -1298,6 +1319,7 @@ function makeEffect<C extends { enabled: boolean }>(spec: {
 
   return {
     label: spec.label,
+    activation: spec.activation,
     reset: () => {
       // Off + factory dials, colors and presets, unconditionally — writing a
       // default into a field the current sub-mode hides is a no-op visually
@@ -2247,6 +2269,10 @@ const COLOR_EFFECTS: RandomEffect[] = [
   }),
   makeEffect<ThresholdFilterConfig>({
     label: 'Threshold',
+    // Rare guest — the stencil lands on only a quarter of the rolls that
+    // pick it (statement look, not default), and it never shares a roll
+    // with Sketch (the other stencil look — see the color-tools roll).
+    activation: 0.25,
     get: (c) => c.thresholdFilter,
     defaults: DEFAULT_STUDIO_CONFIG.thresholdFilter,
     patch: (p) => useStudioStore.getState().patchThresholdFilter(p),
@@ -2255,11 +2281,12 @@ const COLOR_EFFECTS: RandomEffect[] = [
       { label: 'inverted', key: 'invert' },
     ],
     params: [
-      // The published look cuts at the full stencil — the mix jitters 85-100%
-      // so every roll lands a real, readable cut (a low-mix roll would read
-      // as a broken look).
-      { ...param<ThresholdFilterConfig>('mix', 85, 100, 1), label: 'Mix' },
-      { ...param<ThresholdFilterConfig>('level', 0, 255, 1), label: 'Cutoff' },
+      // Mix varies across 65–100% (the user's window) — every roll lands
+      // a real, readable cut, never a ghost of one.
+      { ...param<ThresholdFilterConfig>('mix', 65, 100, 1), label: 'Mix', uniform: true },
+      // Taste ceiling (the user's): the cutoff never rolls past 145 — a
+      // higher cut floods the stencil black.
+      { ...param<ThresholdFilterConfig>('level', 0, 255, 1), label: 'Cutoff', cap: 145 },
       { ...param<ThresholdFilterConfig>('softness', 0, 64, 1), label: 'Softness' },
       {
         ...param<ThresholdFilterConfig>('beatStrength', 0, 1, 0.05),
@@ -2305,6 +2332,10 @@ const COLOR_EFFECTS: RandomEffect[] = [
   }),
   makeEffect<SketchFilterConfig>({
     label: 'Sketch',
+    // Rare guest — the pencil lands on only a quarter of the rolls that
+    // pick it (statement look, not default), and it never shares a roll
+    // with Threshold (the other stencil look — see the color-tools roll).
+    activation: 0.25,
     get: (c) => c.sketchFilter,
     defaults: DEFAULT_STUDIO_CONFIG.sketchFilter,
     patch: (p) => useStudioStore.getState().patchSketchFilter(p),
@@ -2316,9 +2347,15 @@ const COLOR_EFFECTS: RandomEffect[] = [
       { ...param<SketchFilterConfig>('contours', 60, 100, 1), label: 'Contours', uniform: true },
       { ...param<SketchFilterConfig>('softness', 0, 12, 1), label: 'Softness' },
       { ...param<SketchFilterConfig>('texture', 30, 100, 1), label: 'Texture', uniform: true },
-      { ...param<SketchFilterConfig>('brightness', -10, 30, 1), label: 'Brightness', uniform: true },
-      { ...param<SketchFilterConfig>('contrast', 0, 50, 1), label: 'Contrast', uniform: true },
+      // The pencil rolls DARK (the user's windows): brightness −25..0 and
+      // contrast −40..0 — a rolled sketch sits in the house's dark palette
+      // instead of flooding the frame with bright paper.
+      { ...param<SketchFilterConfig>('brightness', -25, 0, 1), label: 'Brightness', uniform: true },
+      { ...param<SketchFilterConfig>('contrast', -40, 0, 1), label: 'Contrast', uniform: true },
       { ...param<SketchFilterConfig>('paperMix', 20, 80, 1), label: 'Paper mix', uniform: true },
+      // The output dial mirrors Threshold's window (65–100%) — every
+      // rolled sketch still lands a real drawing, never a ghost.
+      { ...param<SketchFilterConfig>('mix', 65, 100, 1), label: 'Mix', uniform: true },
     ],
     colors: [
       // The paper tint rolls fresh in its own role — pale paper tints
@@ -2328,6 +2365,20 @@ const COLOR_EFFECTS: RandomEffect[] = [
     ],
   }),
 ]
+
+/**
+ * Applies a picked set of effects, honoring each one's own activation
+ * rate — a rare guest (Threshold, Sketch) only switches on its fraction
+ * of the picks; a skipped pick stays off (the clean slate already swept
+ * the effect), so the toast never mentions it either.
+ */
+function applyPicks(picked: RandomEffect[], changed: string[]): void {
+  for (const effect of picked) {
+    if (effect.activation !== undefined && Math.random() >= effect.activation) continue
+    const label = effect.apply()
+    if (label) changed.push(label)
+  }
+}
 
 /* --------------------------------- the entry --------------------------------- */
 
@@ -2489,19 +2540,28 @@ export function randomizeLook(): RandomizeSummary {
 
   // Color tools: 0–2. (The gradient map's Ramp roll may land 'custom' —
   // fresh editable stops sampled from the loaded background image / video,
-  // vivid rolls without one — see rollCustomRampStops.)
+  // vivid rolls without one — see rollCustomRampStops.) The two stencil
+  // looks never share a roll: Threshold cuts the whole frame to a hard
+  // two-tone print and Sketch draws the whole frame over as a pencil
+  // picture — landed together they'd fight over the same pixels (the
+  // pencil painting over the stencil or vice versa), so when the dice
+  // pick the pair one of them (coin flip) goes back on the shelf. Both
+  // also carry a 25% activation rate (see applyPicks) — statement looks,
+  // not defaults.
   const colorCount = Math.floor(Math.random() * 3)
-  for (const effect of pickRandom(COLOR_EFFECTS, colorCount)) {
-    const label = effect.apply()
-    if (label) changed.push(label)
-  }
+  const colorPicks = pickRandom(COLOR_EFFECTS, colorCount)
+  const cutAt = colorPicks.findIndex((e) => e.label === 'Threshold')
+  const pencilAt = colorPicks.findIndex((e) => e.label === 'Sketch')
+  applyPicks(
+    cutAt >= 0 && pencilAt >= 0
+      ? colorPicks.filter((_, i) => i !== (Math.random() < 0.5 ? cutAt : pencilAt))
+      : colorPicks,
+    changed,
+  )
 
   // Filters: 0–2.
   const filterCount = Math.floor(Math.random() * 3)
-  for (const effect of pickRandom(FILTER_EFFECTS, filterCount)) {
-    const label = effect.apply()
-    if (label) changed.push(label)
-  }
+  applyPicks(pickRandom(FILTER_EFFECTS, filterCount), changed)
 
   return { changed }
 }

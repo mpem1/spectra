@@ -38,6 +38,11 @@
  * own factory 1, so preview and export agree pixel-exactly — the house
  * determinism rule.
  *
+ * Spectra adds the studio output dial every filter card shares:
+ *   · Mix 0..100% — how much of the finished drawing lands over the
+ *     original picture (0 = untouched, byte-identical to the pass being
+ *     skipped). The factory 100 is the published look.
+ *
  * Position: directly after the Posterize print, the last color stage —
  * the pencil draws over the finished print (and every look beneath);
  * the texture / phosphor / contour / dither layers that follow stay the
@@ -238,6 +243,7 @@ interface Scratch {
   noise: Uint8Array // the site's seeded noise field
   hatch: Uint8Array // the site's j — the noise averaged along the diagonal
   fieldsReady: boolean // noise + hatch built for this size + seed
+  orig: Uint8Array // the untouched snapshot (RGBA) — the Mix lerp's source
   toneLut: Uint8Array // brightness/contrast table
   lutKey: number // (contrast + 50)·101 + (brightness + 50) when built
   combineLut: Float64Array // 255 + (e−255)·shading, per dodge byte
@@ -266,6 +272,7 @@ function getScratch(w: number, h: number): Scratch {
       noise: new Uint8Array(n),
       hatch: new Uint8Array(n),
       fieldsReady: false,
+      orig: new Uint8Array(n * 4),
       toneLut: new Uint8Array(256),
       lutKey: -1,
       combineLut: new Float64Array(256),
@@ -361,6 +368,11 @@ export function drawSketchFilter(
   const paperMix = clamp(cfg.paperMix ?? 30, 0, 100) / 100
   const paper = parsePaper(cfg.paperColor ?? '#f7f3e8')
 
+  // Mix — how much of the finished drawing lands over the original.
+  // 0 = untouched, byte-identical to the pass being skipped.
+  const mix = Math.min(100, Math.max(0, cfg.mix ?? 100)) / 100
+  if (mix <= 0.001) return
+
   // snapshot → sketch → draw back (the house pattern)
   const work = getWork('sketch:base', W, H)
   const wctx = resetWork(work.getContext('2d', { willReadFrequently: true })!)
@@ -369,7 +381,8 @@ export function drawSketchFilter(
   const d = img.data
 
   const s = getScratch(W, H)
-  const { luma, alpha, inv, blurTmp, dodge, blur1, blur4 } = s
+  const { luma, alpha, inv, blurTmp, dodge, blur1, blur4, orig } = s
+  orig.set(d) // the untouched picture — the Mix lerp's source
   const n = W * H
 
   // 1. luma + alpha — the site's Rec.601 gamma coefficients, |0 per byte
@@ -420,9 +433,14 @@ export function drawSketchFilter(
     tone = lut[tone | 0]! // the tone pass at the byte (the site's |0)
     // the paper tint scaled by the tone, blended in by the mix dial —
     // the site's float lerp truncated to the byte
-    d[p] = (tone + (paperR[tone]! - tone) * paperMix) | 0
-    d[p + 1] = (tone + (paperG[tone]! - tone) * paperMix) | 0
-    d[p + 2] = (tone + (paperB[tone]! - tone) * paperMix) | 0
+    const r = (tone + (paperR[tone]! - tone) * paperMix) | 0
+    const g = (tone + (paperG[tone]! - tone) * paperMix) | 0
+    const b = (tone + (paperB[tone]! - tone) * paperMix) | 0
+    // Mix — the finished drawing lands over the original as a plain lerp
+    // (the house output dial; at the factory 100 the bytes are unchanged)
+    d[p] = orig[p]! + (r - orig[p]!) * mix
+    d[p + 1] = orig[p + 1]! + (g - orig[p + 1]!) * mix
+    d[p + 2] = orig[p + 2]! + (b - orig[p + 2]!) * mix
     d[p + 3] = alpha[i]!
   }
 

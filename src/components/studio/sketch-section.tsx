@@ -31,9 +31,9 @@ const signed = (v: number) => (v > 0 ? `+${Math.round(v)}` : `${Math.round(v)}`)
  * color-dodge graphite shading, contour lines, a 45° hatching grain and
  * a paper tint the drawing lands on. The site's own dials — Shading,
  * Contours, Softness, Texture, Brightness, Contrast, Paper Tint and
- * Paper Mix — are the card's dial set. Like the other filter cards, the
- * card collapses to one line while the switch is off; flipping it on
- * opens the dial set.
+ * Paper Mix — are the card's dial set, with the studio Mix output dial
+ * under them. Like the other filter cards, the card collapses to one
+ * line while the switch is off; flipping it on opens the dial set.
  */
 export function SketchSection() {
   const filter = useStudioStore((s) => s.config.sketchFilter)
@@ -71,9 +71,11 @@ export function SketchSection() {
             prominence, Softness smudges the graphite (higher = softer
             pencil, lower = crisp ink) and Texture the hatching grain;
             Brightness and Contrast finish the tones, and Paper Tint +
-            Paper Mix blend the drawing onto a colored paper. It runs
-            directly after the Posterize print — the pencil draws over the
-            finished print — and it bakes into every export.
+            Paper Mix blend the drawing onto a colored paper. Mix sets
+            how much of the finished drawing lands over the picture
+            (0 = untouched). It runs directly after the Posterize print —
+            the pencil draws over the finished print — and it bakes into
+            every export.
           </p>
 
           <div className="space-y-3">
@@ -153,6 +155,16 @@ export function SketchSection() {
               step={1}
               onChange={set('paperMix')}
               format={(v) => (v <= 0.5 ? 'Digital white' : pct(v))}
+            />
+            <Group>Output</Group>
+            <SliderRow
+              label="Mix"
+              value={filter.mix ?? 100}
+              min={0}
+              max={100}
+              step={1}
+              onChange={set('mix')}
+              format={(v) => (v <= 0.5 ? 'Untouched' : pct(v))}
             />
           </div>
         </>

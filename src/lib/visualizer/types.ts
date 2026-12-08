@@ -2349,6 +2349,11 @@ export interface PosterizeFilterConfig {
  * outermost print. Skipped on transparent backgrounds like every
  * full-frame filter; alpha-0 pixels pass untouched; deterministic:
  * same (frame, config) → same pixels.
+ *
+ * Spectra adds the studio output dial every filter card shares: Mix
+ * 0..100% — how much of the finished drawing lands over the original
+ * (0 = untouched, byte-identical to the pass being skipped; the factory
+ * 100 is the published look).
  */
 export interface SketchFilterConfig {
   enabled: boolean
@@ -2385,6 +2390,11 @@ export interface SketchFilterConfig {
    *  whites (Vayce's Paper Mix; 30 = the published default; 0 keeps the
    *  drawing's digital gray). Absent in old saves → 30. */
   paperMix: number
+  /** Mix 0..100 (%) — how much of the finished pencil drawing lands over
+   *  the original picture (0 = untouched, byte-identical to the pass
+   *  being skipped). Spectra's studio output dial — the published tool
+   *  has no mix. Absent in old saves → 100. */
+  mix: number
 }
 
 /**
@@ -3470,7 +3480,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     // Vayce's published Sketch defaults — shading 75, contours 85, a soft
     // graphite (softness 3) with the hatching grain at 60, the tone pass
     // at +10/+20, and the drawing on the published warm paper (#f7f3e8)
-    // mixed at 30; the site's re-rolled texture seed is pinned at 1
+    // mixed at 30; the site's re-rolled texture seed is pinned at 1.
+    // The studio output dial starts at the full drawing (mix 100)
     shading: 75,
     contours: 85,
     softness: 3,
@@ -3479,6 +3490,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     contrast: 20,
     paperColor: '#f7f3e8',
     paperMix: 30,
+    mix: 100,
   },
   neonSplitFilter: {
     enabled: false,
