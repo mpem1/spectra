@@ -10,6 +10,7 @@ import { GlitchFilterSection } from '@/components/studio/glitch-filter-section'
 import { AnaglyphFilterSection } from '@/components/studio/anaglyph-filter-section'
 import { WaveWarpFilterSection } from '@/components/studio/wave-warp-filter-section'
 import { KaleidoscopeFilterSection } from '@/components/studio/kaleidoscope-filter-section'
+import { FisheyeFilterSection } from '@/components/studio/fisheye-filter-section'
 import { PhosphorFilterSection } from '@/components/studio/phosphor-section'
 import { ContourFilterSection } from '@/components/studio/contour-filter-section'
 import { CubifyFilterSection } from '@/components/studio/cubify-filter-section'
@@ -71,6 +72,11 @@ export function FiltersTab() {
 
       {/* Kaleidoscope — the picture mirrored through radial wedge slices */}
       <KaleidoscopeFilterSection />
+
+      {/* Fish-eye — vayce's Fisheye Video Effect: the lens bulge (curvature
+          + zoom inside the lens), circular lens keeping the same background
+          around the centered circle, beat-reactive bulge punch */}
+      <FisheyeFilterSection />
 
       {/* Phosphor monitor — the lo-fi sci-fi video tube: columns of glowing
           dashes on a dark tube, shade ladder recolorable */}

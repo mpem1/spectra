@@ -1320,6 +1320,45 @@ export interface KaleidoscopeFilterConfig {
 }
 
 /**
+ * Fish-eye filter — vayce's "Fisheye Video Effect" tool (VID-045) as a
+ * full-frame re-projection: the picture shot through a fisheye lens, the
+ * center swelling toward the viewer while straight lines bow outward (the
+ * 1990s skate-video look). The published dials: Curvature (the bulge
+ * strength) and Zoom (rescales the picture inside the lens — above 100%
+ * crops in past the stretched rim, below pulls back to show more of the
+ * curve), plus the Circular Lens toggle. The house divergence: where the
+ * site paints everything outside a centered circle black, this stage keeps
+ * the same background in the background — the warp lives inside the lens
+ * circle and the untouched frame stays around it (lens size dials the
+ * circle's reach). Deterministic (the only motion is the opt-in beat punch,
+ * driven by frame.bass), so exports match the preview frame-exactly.
+ * Skipped on transparent backgrounds.
+ */
+export interface FisheyeFilterConfig {
+  enabled: boolean
+  /** Curvature — the bulge strength, 0..100 (vayce's dial; 0 = a flat
+   *  pass-through lens, 100 = the strongest balloon) */
+  curvature: number
+  /** Zoom — rescales the picture inside the lens, 50..200 % (vayce's dial;
+   *  above 100 crops in and hides the most stretched edge pixels, below
+   *  pulls back to show more of the curve) */
+  zoom: number
+  /** Circular lens — the warp lives inside a centered circle and the same
+   *  background stays in the background around it (vayce paints the outside
+   *  black instead) */
+  circularLens: boolean
+  /** Lens size — the centered circle's diameter as a share of the frame's
+   *  smaller side, 30..100 % (only matters when circularLens is on) */
+  lensSize: number
+  /** React to beat — the bulge punches deeper on every kick (the lens
+   *  balloons with the song's low end, resting exactly at the dialed look
+   *  between kicks; driven by frame.bass) */
+  beatReactive: boolean
+  /** How hard the beat punch hits, 0..1 (only matters when beatReactive) */
+  beatStrength: number
+}
+
+/**
  * Water wave filter — the whole picture ripples like a reflection on
  * water: the frame is redrawn in thin horizontal strips, every strip
  * shifted sideways by a sine whose phase rolls down the frame and drifts
@@ -2746,6 +2785,9 @@ export interface StudioConfig {
   /** Full-frame kaleidoscope post-pass (radial mirror wedges around a
    *  center point) */
   kaleidoscopeFilter: KaleidoscopeFilterConfig
+  /** Full-frame fish-eye post-pass (vayce's Fisheye Video Effect — the
+   *  lens bulge, circular lens keeping the same background around it) */
+  fisheyeFilter: FisheyeFilterConfig
   /** Full-frame water-wave post-pass (thin-strip sine ripple) */
   waveWarpFilter: WaveWarpFilterConfig
   /** Full-frame vignette post-pass (elliptical lens falloff at the edges) */
@@ -3707,6 +3749,17 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     centerX: 50,
     centerY: 50,
     blend: 1,
+    beatReactive: false,
+    beatStrength: 0.5,
+  },
+  fisheyeFilter: {
+    enabled: false,
+    // vayce's published factory dials (the tool page ships Curvature 80,
+    // Zoom 100, Circular Lens off)
+    curvature: 80,
+    zoom: 100,
+    circularLens: false,
+    lensSize: 100,
     beatReactive: false,
     beatStrength: 0.5,
   },

@@ -52,6 +52,7 @@ import { drawContourFilter } from './contour-filter'
 import { drawCubifyFilter } from './cubify-filter'
 import { drawPixelateFilter } from './pixelate-filter'
 import { drawKaleidoscopeFilter } from './kaleidoscope-filter'
+import { drawFisheyeFilter } from './fisheye-filter'
 import { drawWaveWarpFilter } from './wave-warp-filter'
 import { drawVignetteFilter } from './vignette-filter'
 import { drawShakeFilter } from './shake-filter'
@@ -332,6 +333,13 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
   // slices around a center point, spinning slowly. Also re-projection:
   // before the color stages, which grade the mirrored print.
   drawKaleidoscopeFilter(rc, config.kaleidoscopeFilter, frame, transparent)
+  // Fish-eye — vayce's "Fisheye Video Effect" tool (VID-045): the picture
+  // shot through a fisheye lens, the center swelling toward the viewer and
+  // straight lines bowing outward. A re-projection stage like the wave
+  // warp and kaleidoscope: before the color stages, which grade the bent
+  // picture. With the circular lens on, the warp lives inside a centered
+  // circle and the same background stays in the background around it.
+  drawFisheyeFilter(rc, config.fisheyeFilter, frame, transparent)
   // Adaptive equalizer — Vayce's "Adaptive Equalization" step (their CLAHE
   // video tool): the frame splits into tiles, each tile's brightness
   // histogram equalizes clip-limited and per frame, so buried detail comes

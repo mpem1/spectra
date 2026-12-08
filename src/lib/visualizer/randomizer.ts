@@ -148,6 +148,7 @@ import {
   type SketchFilterConfig,
   type HalftoneFilterConfig,
   type KaleidoscopeFilterConfig,
+  type FisheyeFilterConfig,
   type NeonSplitFilterConfig,
   type PhosphorFilterConfig,
   type PixelateFilterConfig,
@@ -1878,6 +1879,30 @@ const FILTER_EFFECTS: RandomEffect[] = [
       { ...param<KaleidoscopeFilterConfig>('centerY', 0, 100, 1), label: 'Center Y' },
       { ...param<KaleidoscopeFilterConfig>('blend', 0, 1, 0.05), label: 'Mix' },
       { ...param<KaleidoscopeFilterConfig>('beatStrength', 0, 1, 0.05), label: 'Beat kick', when: (f) => f.beatReactive },
+    ],
+  }),
+  makeEffect<FisheyeFilterConfig>({
+    label: 'Fish-eye',
+    get: (c) => c.fisheyeFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.fisheyeFilter,
+    patch: (p) => useStudioStore.getState().patchFisheyeFilter(p),
+    switches: [
+      { label: 'circular lens', key: 'circularLens' },
+      { label: 'beat bulge', key: 'beatReactive' },
+    ],
+    params: [
+      // The roll never lands a flat lens — 30..100 keeps every pick a real
+      // bulge (the curvature-0 identity is a dead pick).
+      { ...param<FisheyeFilterConfig>('curvature', 30, 100, 1), label: 'Curvature' },
+      // Zoom rolls inside a taste window of the site's 50..200 track — the
+      // deep pull-backs smear the frame edge, the deep crop-ins repeat the
+      // picture's own center, so 80..150 keeps every pick a real lens.
+      { ...param<FisheyeFilterConfig>('zoom', 80, 150, 1), label: 'Zoom' },
+      // Lens size only reads while the circular lens is on (the same
+      // background stays around the circle — the roll keeps it big enough
+      // to be a lens, small enough to leave background).
+      { ...param<FisheyeFilterConfig>('lensSize', 45, 100, 1), label: 'Lens size', when: (f) => f.circularLens },
+      { ...param<FisheyeFilterConfig>('beatStrength', 0, 1, 0.05), label: 'Beat bulge', when: (f) => f.beatReactive },
     ],
   }),
   makeEffect<VignetteFilterConfig>({

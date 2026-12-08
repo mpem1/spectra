@@ -45,6 +45,7 @@ import {
   type ContourFilterConfig,
   type CubifyFilterConfig,
   type KaleidoscopeFilterConfig,
+  type FisheyeFilterConfig,
   type WaveWarpFilterConfig,
   type VignetteFilterConfig,
   type ShakeFilterConfig,
@@ -176,6 +177,8 @@ type StudioState = {
   patchCubifyFilter: (partial: Partial<CubifyFilterConfig>) => void
   /** Patches config.kaleidoscopeFilter (the radial mirror wedges) */
   patchKaleidoscopeFilter: (partial: Partial<KaleidoscopeFilterConfig>) => void
+  /** Patches config.fisheyeFilter (the vayce lens bulge) */
+  patchFisheyeFilter: (partial: Partial<FisheyeFilterConfig>) => void
   /** Patches config.waveWarpFilter (the water-ripple strip warp) */
   patchWaveWarpFilter: (partial: Partial<WaveWarpFilterConfig>) => void
   /** Patches config.vignetteFilter (the lens edge falloff) */
@@ -318,6 +321,7 @@ const LOOK_KEYS = [
   'contourFilter',
   'cubifyFilter',
   'kaleidoscopeFilter',
+  'fisheyeFilter',
   'waveWarpFilter',
   'vignetteFilter',
   'shakeFilter',
@@ -518,6 +522,11 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
   patchKaleidoscopeFilter: (partial) =>
     set((s) => ({
       config: { ...s.config, kaleidoscopeFilter: { ...s.config.kaleidoscopeFilter, ...partial } },
+    })),
+
+  patchFisheyeFilter: (partial) =>
+    set((s) => ({
+      config: { ...s.config, fisheyeFilter: { ...s.config.fisheyeFilter, ...partial } },
     })),
 
   patchWaveWarpFilter: (partial) =>
@@ -864,6 +873,7 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         contourFilter: { ...DEFAULT_STUDIO_CONFIG.contourFilter, ...config.contourFilter },
         cubifyFilter: { ...DEFAULT_STUDIO_CONFIG.cubifyFilter, ...config.cubifyFilter },
         kaleidoscopeFilter: { ...DEFAULT_STUDIO_CONFIG.kaleidoscopeFilter, ...config.kaleidoscopeFilter },
+        fisheyeFilter: { ...DEFAULT_STUDIO_CONFIG.fisheyeFilter, ...config.fisheyeFilter },
         waveWarpFilter: { ...DEFAULT_STUDIO_CONFIG.waveWarpFilter, ...config.waveWarpFilter },
         vignetteFilter: { ...DEFAULT_STUDIO_CONFIG.vignetteFilter, ...config.vignetteFilter },
         shakeFilter: { ...DEFAULT_STUDIO_CONFIG.shakeFilter, ...config.shakeFilter },

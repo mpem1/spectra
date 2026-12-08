@@ -71,6 +71,7 @@ export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof Stud
     'contourFilter',
     'cubifyFilter',
     'kaleidoscopeFilter',
+    'fisheyeFilter',
     'waveWarpFilter',
     'vignetteFilter',
     'shakeFilter',
