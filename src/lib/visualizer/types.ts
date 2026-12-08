@@ -2319,6 +2319,75 @@ export interface PosterizeFilterConfig {
 }
 
 /**
+ * Sketch — Vayce's "Sketch Effect" tool (IMG-155), rebuilt as a Spectra
+ * color stage. The picture re-draws itself as a pencil sketch, the site's
+ * own pipeline: the Rec.601 luma inverts, a box blur (the Softness dial is
+ * the blur radius) feeds a color-dodge (256·tone/(255−blur)) that turns
+ * the tonal range into graphite shading; a difference-of-box-blurs
+ * (radius 1 vs 4, scaled by Contours/100·15) traces the contour lines;
+ * a seeded noise field averaged along the 45° diagonal (radius 8) lays
+ * the directional hatching grain, multiplied in proportionally to how
+ * dark each pixel already is (the pencil "catches" in the shading);
+ * Brightness/Contrast finish the tones and Paper Tint blends into the
+ * whites (tone-scaled — the paper colors the drawing without darkening
+ * it). Shading mixes the drawing over the original (its own FAQ:
+ * "Strength blends the sketch result with the original luminance").
+ *
+ * Vayce publishes the dials with the tool page's own ranges and defaults —
+ * Shading 0..100% default 75 ("Pencil tone density"), Contours 0..100%
+ * default 85 ("Edge line prominence"), Softness 0..12 default 3
+ * ("Sketch smoothing (higher = softer)"), Texture 0..100% default 60
+ * ("Hatching grain overlay"), Brightness −50..50 default 10, Contrast
+ * −50..50 default 20, Paper Tint #f7f3e8, Paper Mix 0..100% default 30
+ * ("Blend paper tone into whites"). The texture seed the site re-rolls
+ * ("New texture seed") is pinned, so every frame agrees pixel-exactly —
+ * the house determinism rule.
+ *
+ * Position: directly after the Posterize print, the last color stage —
+ * the pencil draws over the finished print (and every look beneath);
+ * the texture / phosphor / contour / dither layers that follow stay the
+ * outermost print. Skipped on transparent backgrounds like every
+ * full-frame filter; alpha-0 pixels pass untouched; deterministic:
+ * same (frame, config) → same pixels.
+ */
+export interface SketchFilterConfig {
+  enabled: boolean
+  /** Shading 0..100 (%) — how hard the drawing replaces the picture
+   *  (Vayce's Shading / "pencil tone density"; 75 = the published
+   *  default; 0 leaves the paper-white contour map only). Absent in old
+   *  saves → 75. */
+  shading: number
+  /** Contours 0..100 (%) — the edge line prominence (Vayce's Contours;
+   *  85 = the published default; the radius-1 minus radius-4 blur
+   *  difference scales by contours/100·15). Absent in old saves → 85. */
+  contours: number
+  /** Softness 0..12 — the sketch smoothing blur radius, higher = softer
+   *  (Vayce's Softness; 3 = the published default; the site's own
+   *  max(1, softness) floor applies). Absent in old saves → 3. */
+  softness: number
+  /** Texture 0..100 (%) — the 45° hatching grain overlay (Vayce's
+   *  Texture; 60 = the published default; 0 prints no grain). Absent in
+   *  old saves → 60. */
+  texture: number
+  /** Final brightness offset −50..50 (Vayce's Brightness; 10 = the
+   *  published default; the site's own ×2.55 scale). Absent in old
+   *  saves → 10. */
+  brightness: number
+  /** Final contrast adjustment −50..50 (Vayce's Contrast; 20 = the
+   *  published default; the site's own ×2 scale and 259-contrast
+   *  formula). Absent in old saves → 20. */
+  contrast: number
+  /** Paper tint '#rrggbb' — the paper the drawing lands on (Vayce's
+   *  Paper Tint; '#f7f3e8' = the published default). Absent in old
+   *  saves → '#f7f3e8'. */
+  paperColor: string
+  /** Paper mix 0..100 (%) — how far the paper tone blends into the
+   *  whites (Vayce's Paper Mix; 30 = the published default; 0 keeps the
+   *  drawing's digital gray). Absent in old saves → 30. */
+  paperMix: number
+}
+
+/**
  * Exposure filter — effect.app's "Instant Film" effect over the whole
  * finished picture (renamed Exposure in Spectra): the frame is graded
  * through a real instant-film stock LUT (Polaroid 600/669/690 and expired
@@ -2627,6 +2696,10 @@ export interface StudioConfig {
   /** Full-frame posterize print (Vayce's "Comic Book Effect" tool — ink
    *  outlines + cel-shaded poster color + halftone dots, per frame) */
   posterizeFilter: PosterizeFilterConfig
+  /** Full-frame pencil sketch (Vayce's "Sketch Effect" tool — color-dodge
+   *  graphite shading + contour lines + 45° hatching on a paper tint,
+   *  per frame) */
+  sketchFilter: SketchFilterConfig
   /** Full-frame neon post-pass (gradient map + bloom + film grain — the
    *  effect.app "neon split" preset look) */
   neonSplitFilter: NeonSplitFilterConfig
@@ -3391,6 +3464,21 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     look: 'classic-comic',
     strength: 86,
     texture: 58,
+  },
+  sketchFilter: {
+    enabled: false,
+    // Vayce's published Sketch defaults — shading 75, contours 85, a soft
+    // graphite (softness 3) with the hatching grain at 60, the tone pass
+    // at +10/+20, and the drawing on the published warm paper (#f7f3e8)
+    // mixed at 30; the site's re-rolled texture seed is pinned at 1
+    shading: 75,
+    contours: 85,
+    softness: 3,
+    texture: 60,
+    brightness: 10,
+    contrast: 20,
+    paperColor: '#f7f3e8',
+    paperMix: 30,
   },
   neonSplitFilter: {
     enabled: false,

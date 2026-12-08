@@ -38,6 +38,7 @@ import { drawAdaptiveEqFilter } from './adaptive-eq-filter'
 import { drawRetinexFilter } from './retinex-filter'
 import { drawThresholdFilter } from './threshold-filter'
 import { drawPosterizeFilter } from './posterize-filter'
+import { drawSketchFilter } from './sketch-filter'
 import { drawGradientMapFilter } from './gradient-map-filter'
 import { drawHalationFilter } from './halation-filter'
 import { drawExposureFilter } from './exposure-filter'
@@ -400,6 +401,15 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
   // beneath); the texture / phosphor / contour / dither layers that follow
   // stay the outermost print.
   drawPosterizeFilter(rc, config.posterizeFilter, transparent)
+  // Sketch — Vayce's "Sketch Effect" picture tool: the finished picture
+  // re-draws itself as a pencil sketch — the inverted tones color-dodge
+  // into graphite shading, a difference-of-box-blurs traces the contour
+  // lines, a seeded 45° hatching grain reads as pencil strokes, and the
+  // whole drawing lands on a paper tint. Directly after the posterize
+  // print, the last color stage — the pencil draws over the finished
+  // print (and every look beneath); the texture / phosphor / contour /
+  // dither layers that follow stay the outermost print.
+  drawSketchFilter(rc, config.sketchFilter, transparent)
   // Texture — the finished picture printed onto a physical material (film
   // grain, paper, canvas, concrete, glass, crumpled foil, rust, dirt): the
   // surface's bumps DISPLACE the picture (the flaws warp it), shade it like

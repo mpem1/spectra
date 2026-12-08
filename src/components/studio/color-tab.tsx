@@ -8,6 +8,7 @@ import { GradientMapSection } from '@/components/studio/gradient-map-section'
 import { HalationSection } from '@/components/studio/halation-section'
 import { ThresholdSection } from '@/components/studio/threshold-section'
 import { PosterizeSection } from '@/components/studio/posterize-section'
+import { SketchSection } from '@/components/studio/sketch-section'
 import { ExposureSection } from '@/components/studio/exposure-section'
 
 /**
@@ -21,14 +22,15 @@ import { ExposureSection } from '@/components/studio/exposure-section'
  * stage (effect.app's Gradient Map effect), the Exposure instant-film
  * stock grade (effect.app's Instant Film effect), the Halation film
  * glow (effect.app's Halation effect), the Threshold stencil cut
- * (Vayce's "Image Threshold" tool) and the Posterize print (Vayce's
- * "Comic Book Effect" tool). These are the color stage of the filter
+ * (Vayce's "Image Threshold" tool), the Posterize print (Vayce's
+ * "Comic Book Effect" tool) and the Sketch pencil drawing (Vayce's
+ * "Sketch Effect" tool). These are the color stage of the filter
  * chain — the equalizer recovers buried detail first, the retinex evens
  * the lighting, the color grade tones whatever is beneath it, the gradient
  * map re-reads it through a ramp, the film stock grades over it, the
  * halation glows whatever is beneath it, the threshold cuts it all to a
- * stencil and the posterize re-inks the print, so they stack in that
- * order.
+ * stencil, the posterize re-inks the print and the sketch draws over it,
+ * so they stack in that order.
  */
 export function ColorTab() {
   return (
@@ -40,8 +42,9 @@ export function ColorTab() {
         Neon Split look from effect.app with every parameter on a dial, the
         classic black &amp; white and sepia grades, the Gradient Map stage,
         the Exposure instant-film stock grade, the film Halation glow,
-        the Threshold stencil cut and the Posterize print (Vayce&apos;s
-        Comic Book tool). Everything here is baked into every export.
+        the Threshold stencil cut, the Posterize print (Vayce&apos;s
+        Comic Book tool) and the Sketch pencil drawing (Vayce&apos;s
+        Sketch Effect tool). Everything here is baked into every export.
       </p>
 
       {/* Adaptive equalizer — Vayce's "Adaptive Equalization" step (their
@@ -87,6 +90,11 @@ export function ColorTab() {
           color + ink outlines + halftone dots + paper grain, directly
           after the stencil so it re-inks the print */}
       <PosterizeSection />
+
+      {/* Sketch — Vayce's "Sketch Effect" tool: the finished print
+          re-draws itself as a pencil sketch on a paper tint, last so the
+          pencil draws over everything beneath it */}
+      <SketchSection />
     </div>
   )
 }

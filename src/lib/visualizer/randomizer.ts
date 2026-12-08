@@ -132,6 +132,7 @@ import {
   type RetinexFilterConfig,
   type ThresholdFilterConfig,
   type PosterizeFilterConfig,
+  type SketchFilterConfig,
   type HalftoneFilterConfig,
   type KaleidoscopeFilterConfig,
   type NeonSplitFilterConfig,
@@ -2300,6 +2301,30 @@ const COLOR_EFFECTS: RandomEffect[] = [
       // end) with a real print texture.
       { ...param<PosterizeFilterConfig>('strength', 72, 100, 1), label: 'Strength' },
       { ...param<PosterizeFilterConfig>('texture', 28, 82, 1), label: 'Texture' },
+    ],
+  }),
+  makeEffect<SketchFilterConfig>({
+    label: 'Sketch',
+    get: (c) => c.sketchFilter,
+    defaults: DEFAULT_STUDIO_CONFIG.sketchFilter,
+    patch: (p) => useStudioStore.getState().patchSketchFilter(p),
+    params: [
+      // The published look reads as a drawing — shading and contours stay
+      // high, the grain lands real and the paper tints in, so every roll
+      // is a sketch (a low-shading roll would read as a broken look).
+      { ...param<SketchFilterConfig>('shading', 60, 100, 1), label: 'Shading', uniform: true },
+      { ...param<SketchFilterConfig>('contours', 60, 100, 1), label: 'Contours', uniform: true },
+      { ...param<SketchFilterConfig>('softness', 0, 12, 1), label: 'Softness' },
+      { ...param<SketchFilterConfig>('texture', 30, 100, 1), label: 'Texture', uniform: true },
+      { ...param<SketchFilterConfig>('brightness', -10, 30, 1), label: 'Brightness', uniform: true },
+      { ...param<SketchFilterConfig>('contrast', 0, 50, 1), label: 'Contrast', uniform: true },
+      { ...param<SketchFilterConfig>('paperMix', 20, 80, 1), label: 'Paper mix', uniform: true },
+    ],
+    colors: [
+      // The paper tint rolls fresh in its own role — pale paper tints
+      // (white variations through clear pastels), never dark or neon —
+      // the paper colors the drawing without ever reading as a glow.
+      { label: 'Paper tint', keys: ['paperColor'], roll: () => ({ paperColor: paleColor() }) },
     ],
   }),
 ]
