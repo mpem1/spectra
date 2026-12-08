@@ -75,7 +75,8 @@ export function FiltersTab() {
 
       {/* Fish-eye — vayce's Fisheye Video Effect: the lens bulge (curvature
           + zoom inside the lens), circular lens keeping the same background
-          around the centered circle, beat-reactive bulge punch */}
+          around a movable circle (Position X/Y) whose picture pans inside
+          (Pan X/Y), beat-reactive bulge punch */}
       <FisheyeFilterSection />
 
       {/* Phosphor monitor — the lo-fi sci-fi video tube: columns of glowing

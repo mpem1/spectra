@@ -1902,6 +1902,15 @@ const FILTER_EFFECTS: RandomEffect[] = [
       // background stays around the circle — the roll keeps it big enough
       // to be a lens, small enough to leave background).
       { ...param<FisheyeFilterConfig>('lensSize', 45, 100, 1), label: 'Lens size', when: (f) => f.circularLens },
+      // The circle parks anywhere on the frame — the roll keeps it mostly
+      // in frame (25..75%) so every pick still reads as a lens sitting on
+      // the untouched background.
+      { ...param<FisheyeFilterConfig>('lensX', 25, 75, 1), label: 'Lens X', when: (f) => f.circularLens },
+      { ...param<FisheyeFilterConfig>('lensY', 25, 75, 1), label: 'Lens Y', when: (f) => f.circularLens },
+      // The picture inside the lens pans — gentle windows (half a radius
+      // either way) so the panned content still fills the circle.
+      { ...param<FisheyeFilterConfig>('panX', -50, 50, 1), label: 'Pan X', when: (f) => f.circularLens },
+      { ...param<FisheyeFilterConfig>('panY', -50, 50, 1), label: 'Pan Y', when: (f) => f.circularLens },
       { ...param<FisheyeFilterConfig>('beatStrength', 0, 1, 0.05), label: 'Beat bulge', when: (f) => f.beatReactive },
     ],
   }),

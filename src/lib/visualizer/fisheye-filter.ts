@@ -26,6 +26,16 @@
  * (30..100% of the smaller frame side) sets the circle's reach; at 100 it
  * inscribes the frame like the site's crop.
  *
+ * The house extensions (the user's asks): the circle is no longer bolted
+ * to the frame center — Position X/Y park the lens anywhere on the frame
+ * (a share of the frame width/height; 50/50 is the site's centered
+ * circle), and the picture inside it pans: Pan X/Y slide the source the
+ * lens samples horizontally and vertically, ±100% of the lens radius.
+ * The background around the moved circle still never moves — the same
+ * untouched frame, just around a circle you placed. Full-frame mode (the
+ * action-camera fill) ignores position and pan; the warp is radial about
+ * the frame center there by design.
+ *
  * The math — a per-pixel INVERSE map, radial about the frame center:
  * an output pixel at normalized lens radius t = d/R samples the source at
  * radius (t / zoom)^(1 + curvature/100) · R along the same direction. The
@@ -52,9 +62,10 @@
  * deterministic AudioFrame field the background's beat features use) — no
  * clock, no hashing, no randomness. Same (frame, config) → same bytes, so
  * the preview and every export agree frame-exactly. The per-pixel distance
- * plane and the source-radius LUT are cached per size / per (curvature,
- * zoom) pair (zero alloc after warm-up). Skipped on transparent
- * backgrounds like every full-frame filter, so alpha recordings stay clean.
+ * plane and the source-radius LUT are cached per size (the plane rebuilt
+ * only when the lens center moves) / per (curvature, zoom) pair (zero
+ * alloc after warm-up). Skipped on transparent backgrounds like every
+ * full-frame filter, so alpha recordings stay clean.
  */
 import type { AudioFrame, FisheyeFilterConfig, RenderContext } from './types'
 import { beatAmount, clamp01, getWork, resetWork } from './filter-utils'
@@ -79,9 +90,16 @@ const RIM_FEATHER_PX = 1.5
 interface Scratch {
   w: number
   h: number
-  /** Pixel distance from the frame center (px), per pixel — the sqrt is
-   *  size-only work, hoisted out of the per-frame loop. */
+  /** Pixel distance from the lens center (px), per pixel — the sqrt is
+   *  geometry work, hoisted out of the per-frame loop. The plane is
+   *  rebuilt only when the lens center moves (the Position dials): a
+   *  parked config builds exactly once per size, then the steady frame
+   *  loop pays no sqrt at all. */
   dist: Float32Array
+  /** The center the dist plane was built for (NaN until first build —
+   *  NaN !== anything, so the first draw always fills it). */
+  distCx: number
+  distCy: number
   /** Source-radius table over normalized lens radius t (rebuilt only when
    *  the effective curvature or zoom moves — key-packed below). */
   lut: Float32Array
@@ -103,18 +121,11 @@ function getScratch(w: number, h: number): Scratch {
       w,
       h,
       dist: new Float32Array(n),
+      distCx: NaN,
+      distCy: NaN,
       lut: new Float32Array(LUT_SIZE),
       lutKey: -1,
       orig: new Uint8ClampedArray(n * 4),
-    }
-    const cx = w / 2
-    const cy = h / 2
-    for (let y = 0, i = 0; y < h; y++) {
-      const dy = y + 0.5 - cy
-      for (let x = 0; x < w; x++, i++) {
-        const dx = x + 0.5 - cx
-        s.dist[i] = Math.sqrt(dx * dx + dy * dy)
-      }
     }
     scratches.set(key, s)
   }
@@ -140,12 +151,12 @@ export function drawFisheyeFilter(
   const k = curvature / 100
   const z = Math.min(200, Math.max(50, cfg.zoom ?? 100)) / 100
 
-  // The exact identity (flat lens, no punch) — skip byte-identically.
-  if (k <= 0.0005 && Math.abs(z - 1) <= 0.0005) return
-
-  // Lens geometry. Circular: a centered circle, lensSize × the inscribed
-  // diameter (100 = the site's crop, touching the smaller frame side).
-  // Full frame: the half-diagonal, so the warp fills the rectangle.
+  // Lens geometry. Circular: lensSize × the inscribed diameter (100 = the
+  // site's crop, touching the smaller frame side), centered wherever the
+  // Position dials park it (50/50 = the site's own centered circle; the
+  // background around the moved circle still never moves). Full frame: the
+  // half-diagonal about the frame center, so the warp fills the rectangle
+  // — position and pan are circular-lens dials by design.
   const circular = !!cfg.circularLens
   const lensSize = Math.min(100, Math.max(30, cfg.lensSize ?? 100)) / 100
   const R = circular
@@ -153,11 +164,38 @@ export function drawFisheyeFilter(
     : Math.hypot(W / 2, H / 2)
   const invR = 1 / R
   const featherT = (RIM_FEATHER_PX / R) * (circular ? 1 : 0)
+  const cx = circular ? (Math.min(100, Math.max(0, cfg.lensX ?? 50)) / 100) * W : W / 2
+  const cy = circular ? (Math.min(100, Math.max(0, cfg.lensY ?? 50)) / 100) * H : H / 2
+  // Pan — the picture inside the lens slides horizontally/vertically: the
+  // warp samples the source with a shifted center, ±100 % of the lens
+  // radius (the slide clamps at the frame edges like every sample — it
+  // smears, it never wraps).
+  const panX = circular ? (Math.min(100, Math.max(-100, cfg.panX ?? 0)) / 100) * R : 0
+  const panY = circular ? (Math.min(100, Math.max(-100, cfg.panY ?? 0)) / 100) * R : 0
+
+  // The exact identity (flat lens, no punch, no pan) — skip
+  // byte-identically. Pan is 0 outside circular mode, so the full-frame
+  // flat lens still qualifies.
+  if (k <= 0.0005 && Math.abs(z - 1) <= 0.0005 && panX === 0 && panY === 0) return
 
   // Source-radius LUT over t: srcNorm(t) = (t / z)^(1 + k) — rebuilt only
   // when the effective dials move (beat punch moves them per frame when on,
   // which is 1024 pow calls — noise).
   const s = getScratch(W, H)
+  // Distance plane — rebuilt only when the lens center moves (the Position
+  // dials drag it; every parked config builds exactly once per size, the
+  // sqrt pass stays out of the steady frame loop).
+  if (s.distCx !== cx || s.distCy !== cy) {
+    for (let y = 0, i = 0; y < H; y++) {
+      const dy = y + 0.5 - cy
+      for (let x = 0; x < W; x++, i++) {
+        const dx = x + 0.5 - cx
+        s.dist[i] = Math.sqrt(dx * dx + dy * dy)
+      }
+    }
+    s.distCx = cx
+    s.distCy = cy
+  }
   const lutKey = ((k * 4096) | 0) * 16384 + ((z * 4096) | 0)
   if (s.lutKey !== lutKey) {
     for (let i = 0; i < LUT_SIZE; i++) {
@@ -181,8 +219,6 @@ export function drawFisheyeFilter(
   const dist = s.dist
   s.orig.set(d) // the pristine snapshot — the warp samples this, never its own output
   const orig = s.orig
-  const cx = W / 2
-  const cy = H / 2
   const w1 = W - 1
   const h1 = H - 1
   for (let y = 0; y < H; y++) {
@@ -198,14 +234,16 @@ export function drawFisheyeFilter(
       // Coverage: 1 inside the lens, a linear ramp across the rim band.
       let cov = 1
       if (t > 1) cov = 1 - (t - 1) / featherT
-      // Inverse map: same direction, source radius from the LUT (t clamps
-      // to the rim across the feather band — the warp's rim content blends
-      // into the untouched background).
+      // Inverse map: same direction about the lens center, source radius
+      // from the LUT (t clamps to the rim across the feather band — the
+      // warp's rim content blends into the untouched background) — then
+      // the pan slides the sample: the picture inside the circle moves,
+      // the circle itself does not.
       const tc = t > 1 ? 1 : t
       const sn = lut[tc <= 0 ? 0 : (tc * maxIdx) | 0]!
       const ratio = t > 1e-6 ? sn / t : 0
-      const sx = cx + dx * ratio
-      const sy = cy + dy * ratio
+      const sx = cx + dx * ratio + panX
+      const sy = cy + dy * ratio + panY
       // Bilinear sample, clamped to the frame (below-100 zoom pulls the
       // sample past the rim — the frame edge smears, it never wraps).
       let fx = sx < 0 ? 0 : sx > w1 ? w1 : sx
@@ -261,6 +299,23 @@ export function fisheyeLensRadius(
   return cfg.circularLens
     ? Math.max(1, (Math.min(100, Math.max(30, cfg.lensSize ?? 100)) / 100) * Math.min(W, H)) / 2
     : Math.hypot(W / 2, H / 2)
+}
+
+/** Re-export for the harness — the lens center in one place (px for a
+ *  given config): the Position dials across/down the frame when the
+ *  circular lens is on, the frame center otherwise (full-frame mode's
+ *  warp is radial about the frame center by design). */
+export function fisheyeLensCenter(
+  cfg: Pick<FisheyeFilterConfig, 'circularLens' | 'lensX' | 'lensY'>,
+  W: number,
+  H: number,
+): { x: number; y: number } {
+  return cfg.circularLens
+    ? {
+        x: (Math.min(100, Math.max(0, cfg.lensX ?? 50)) / 100) * W,
+        y: (Math.min(100, Math.max(0, cfg.lensY ?? 50)) / 100) * H,
+      }
+    : { x: W / 2, y: H / 2 }
 }
 
 /** The beat-punched curvature — exported for the harness so tests can

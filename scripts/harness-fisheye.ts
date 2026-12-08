@@ -7,8 +7,9 @@
  *       return), byte for byte, circular and full-frame alike
  *   F3  the inverse map against an in-harness reference (direct Math.pow,
  *       no LUT): max per-channel diff ≤ 3 (the LUT's ≤ ~0.002R position
- *       error on a 255-range ramp + 8-bit rounding) across 6 configs —
- *       full-frame and circular, curvature 0..100, zoom 50..200
+ *       error on a 255-range ramp + 8-bit rounding) across 7 configs —
+ *       full-frame and circular, curvature 0..100, zoom 50..200, and the
+ *       NEW geometry: an off-center + panned circular lens
  *   F4  circular lens — THE user contract: outside the rim feather the
  *       bytes are EXACTLY the original (the same background stays in the
  *       background); inside the lens essentially everything moved; the
@@ -23,8 +24,19 @@
  *   F8  alpha stays 255 on an opaque frame (the warp resamples RGBA, the
  *       coverage never leaks); full-frame corners actually change
  *   F9  perf probe at the 960×540 preview size
+ *   F10 THE MOVABLE CIRCLE — an off-center circular lens (Position X/Y):
+ *       the warp runs about the PARKED center, and the background around
+ *       the moved circle is still EXACTLY the original (the same
+ *       background stays in the background around a circle you placed)
+ *   F11 THE INNER PAN — Pan X/Y slide the picture inside the circle: a
+ *       pan-only flat lens moves pixels inside vs the un-panned run, the
+ *       lens center samples the source at center + pan, and the background
+ *       outside never moves; with curvature on, pan rides the warp (F3)
+ *   F12 full-frame mode ignores position and pan — byte-equal to the same
+ *       config with the new dials parked at extremes
+ *   F13 determinism at an off-center + panned look
  */
-import { drawFisheyeFilter, fisheyeLensRadius } from '../src/lib/visualizer/fisheye-filter'
+import { drawFisheyeFilter, fisheyeLensCenter, fisheyeLensRadius } from '../src/lib/visualizer/fisheye-filter'
 import type { FisheyeFilterConfig } from '../src/lib/visualizer/types'
 
 /* ------------------------------- DOM shim -------------------------------- */
@@ -124,6 +136,25 @@ function paintFrame(buffer: Uint8ClampedArray, w: number, h: number): void {
   }
 }
 
+/** Full config from a partial — the house factory look as the base, so
+ *  each check spells only the dials it is about. */
+function C(p: Partial<FisheyeFilterConfig>): FisheyeFilterConfig {
+  return {
+    enabled: true,
+    curvature: 80,
+    zoom: 100,
+    circularLens: false,
+    lensSize: 100,
+    lensX: 50,
+    lensY: 50,
+    panX: 0,
+    panY: 0,
+    beatReactive: false,
+    beatStrength: 0.5,
+    ...p,
+  }
+}
+
 function runFilter(
   base: Uint8ClampedArray,
   cfg: FisheyeFilterConfig,
@@ -147,7 +178,8 @@ function runFilter(
  * Math.pow per pixel) — the port's own spec written out. Same feather,
  * same bilinear clamp, same coverage lerp; only the source-radius lookup
  * differs (table vs direct evaluation), which is the F3 tolerance's job to
- * absorb.
+ * absorb. Mirrors the NEW geometry too: the movable lens center
+ * (fisheyeLensCenter) and the inner pan offsets.
  */
 function refFisheye(base: Uint8ClampedArray, cfg: FisheyeFilterConfig, bass: number): Uint8ClampedArray {
   const out = new Uint8ClampedArray(base)
@@ -159,8 +191,11 @@ function refFisheye(base: Uint8ClampedArray, cfg: FisheyeFilterConfig, bass: num
   const circular = !!cfg.circularLens
   const R = fisheyeLensRadius(cfg, W, H)
   const featherT = circular ? 1.5 / R : 0
-  const cx = W / 2
-  const cy = H / 2
+  const lens = fisheyeLensCenter(cfg, W, H)
+  const cx = lens.x
+  const cy = lens.y
+  const panX = circular ? (Math.min(100, Math.max(-100, cfg.panX ?? 0)) / 100) * R : 0
+  const panY = circular ? (Math.min(100, Math.max(-100, cfg.panY ?? 0)) / 100) * R : 0
   const w1 = W - 1
   const h1 = H - 1
   for (let y = 0; y < H; y++) {
@@ -174,8 +209,8 @@ function refFisheye(base: Uint8ClampedArray, cfg: FisheyeFilterConfig, bass: num
       const tc = t > 1 ? 1 : t
       const sn = Math.pow(tc / z, 1 + k)
       const ratio = t > 1e-6 ? sn / t : 0
-      const sx = cx + dx * ratio
-      const sy = cy + dy * ratio
+      const sx = cx + dx * ratio + panX
+      const sy = cy + dy * ratio + panY
       const fxr = sx < 0 ? 0 : sx > w1 ? w1 : sx
       const fyr = sy < 0 ? 0 : sy > h1 ? h1 : sy
       const x0 = fxr | 0
@@ -221,61 +256,16 @@ const bytesDiff = (a: Uint8ClampedArray, b: Uint8ClampedArray): number => {
   return n
 }
 
-// F1 — disabled and transparent are the skipped pass
-{
-  const off = runFilter(base, { enabled: false, curvature: 80, zoom: 100, circularLens: true, lensSize: 70, beatReactive: false, beatStrength: 0.5 }, 0)
-  assert(bytesDiff(off, base) === 0, 'F1 disabled = byte-identical skip', `${bytesDiff(off, base)} bytes differ`)
-}
-
-// F2 — the flat lens (curvature 0, zoom 100) is the identity, both modes
-{
-  const idC = runFilter(base, { enabled: true, curvature: 0, zoom: 100, circularLens: true, lensSize: 100, beatReactive: false, beatStrength: 0.5 }, 0)
-  const idF = runFilter(base, { enabled: true, curvature: 0, zoom: 100, circularLens: false, lensSize: 100, beatReactive: false, beatStrength: 0.5 }, 0)
-  assert(bytesDiff(idC, base) === 0, 'F2 flat lens (circular) = identity', `${bytesDiff(idC, base)} bytes differ`)
-  assert(bytesDiff(idF, base) === 0, 'F2 flat lens (full-frame) = identity', `${bytesDiff(idF, base)} bytes differ`)
-}
-
-// F3 — the inverse map matches the direct-pow reference within LUT noise
-const F3_CONFIGS: Array<[string, FisheyeFilterConfig]> = [
-  ['curv 60 / zoom 115 / full', { enabled: true, curvature: 60, zoom: 115, circularLens: false, lensSize: 100, beatReactive: false, beatStrength: 0.5 }],
-  ['curv 60 / zoom 115 / circular', { enabled: true, curvature: 60, zoom: 115, circularLens: true, lensSize: 100, beatReactive: false, beatStrength: 0.5 }],
-  ['curv 100 / zoom 50 / circular 70', { enabled: true, curvature: 100, zoom: 50, circularLens: true, lensSize: 70, beatReactive: false, beatStrength: 0.5 }],
-  ['curv 30 / zoom 200 / full', { enabled: true, curvature: 30, zoom: 200, circularLens: false, lensSize: 100, beatReactive: false, beatStrength: 0.5 }],
-  ['curv 0 / zoom 115 / circular (zoom-only crop)', { enabled: true, curvature: 0, zoom: 115, circularLens: true, lensSize: 100, beatReactive: false, beatStrength: 0.5 }],
-  ['curv 80 / zoom 100 / circular 45', { enabled: true, curvature: 80, zoom: 100, circularLens: true, lensSize: 45, beatReactive: false, beatStrength: 0.5 }],
-]
-for (const [name, cfg] of F3_CONFIGS) {
-  const got = runFilter(base, cfg, 0)
-  const ref = refFisheye(base, cfg, 0)
-  let maxDiff = 0
-  let inLensMoved = 0
-  const R = fisheyeLensRadius(cfg, W, H)
-  const cx = W / 2
-  const cy = H / 2
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const p = (y * W + x) * 4
-      for (let c = 0; c < 3; c++) {
-        const dd = Math.abs((got[p + c] as number) - (ref[p + c] as number))
-        if (dd > maxDiff) maxDiff = dd
-      }
-      const inLens = !cfg.circularLens || Math.hypot(x + 0.5 - cx, y + 0.5 - cy) < R - 2
-      if (inLens && (got[p] !== base[p] || got[p + 1] !== base[p + 1] || got[p + 2] !== base[p + 2])) inLensMoved++
-    }
-  }
-  assert(maxDiff <= 3, `F3 map matches reference — ${name}`, `max channel diff ${maxDiff}`)
-  assert(inLensMoved > 0, `F3 lens actually warps — ${name}`, `${inLensMoved} px moved`)
-}
-
-// F4 — the circular lens keeps the same background: outside the rim the
-// bytes are EXACTLY the original; inside essentially everything moved; the
-// band between blends (no hard edge, no warp leak)
-{
-  const cfg: FisheyeFilterConfig = { enabled: true, curvature: 80, zoom: 100, circularLens: true, lensSize: 70, beatReactive: false, beatStrength: 0.5 }
-  const got = runFilter(base, cfg, 0)
-  const R = fisheyeLensRadius(cfg, W, H)
-  const cx = W / 2
-  const cy = H / 2
+/** Outside/inside sweep about an arbitrary lens center — shared by F4
+ *  (centered) and F10 (parked): counts bytes differing from the ORIGINAL
+ *  frame outside the rim feather (must be 0 — the same-background
+ *  contract) and pixels moved inside the lens (must be ~all). */
+function sweepLensRegion(
+  got: Uint8ClampedArray,
+  cx: number,
+  cy: number,
+  R: number,
+): { outsideDiff: number; outsideChecked: number; insideMoved: number; insideChecked: number; bandBlend: number } {
   const feather = 1.5 / R
   let outsideDiff = 0
   let outsideChecked = 0
@@ -297,6 +287,64 @@ for (const [name, cfg] of F3_CONFIGS) {
       }
     }
   }
+  return { outsideDiff, outsideChecked, insideMoved, insideChecked, bandBlend }
+}
+
+// F1 — disabled and transparent are the skipped pass
+{
+  const off = runFilter(base, C({ enabled: false, circularLens: true, lensSize: 70 }), 0)
+  assert(bytesDiff(off, base) === 0, 'F1 disabled = byte-identical skip', `${bytesDiff(off, base)} bytes differ`)
+}
+
+// F2 — the flat lens (curvature 0, zoom 100, no pan) is the identity, both modes
+{
+  const idC = runFilter(base, C({ curvature: 0, zoom: 100, circularLens: true, lensSize: 100 }), 0)
+  const idF = runFilter(base, C({ curvature: 0, zoom: 100, circularLens: false }), 0)
+  assert(bytesDiff(idC, base) === 0, 'F2 flat lens (circular) = identity', `${bytesDiff(idC, base)} bytes differ`)
+  assert(bytesDiff(idF, base) === 0, 'F2 flat lens (full-frame) = identity', `${bytesDiff(idF, base)} bytes differ`)
+}
+
+// F3 — the inverse map matches the direct-pow reference within LUT noise
+const F3_CONFIGS: Array<[string, FisheyeFilterConfig]> = [
+  ['curv 60 / zoom 115 / full', C({ curvature: 60, zoom: 115, circularLens: false })],
+  ['curv 60 / zoom 115 / circular', C({ curvature: 60, zoom: 115, circularLens: true })],
+  ['curv 100 / zoom 50 / circular 70', C({ curvature: 100, zoom: 50, circularLens: true, lensSize: 70 })],
+  ['curv 30 / zoom 200 / full', C({ curvature: 30, zoom: 200, circularLens: false })],
+  ['curv 0 / zoom 115 / circular (zoom-only crop)', C({ curvature: 0, zoom: 115, circularLens: true })],
+  ['curv 80 / zoom 100 / circular 45', C({ curvature: 80, zoom: 100, circularLens: true, lensSize: 45 })],
+  ['curv 80 / circular 60 parked 25/70 + pan 40/-30', C({ curvature: 80, zoom: 100, circularLens: true, lensSize: 60, lensX: 25, lensY: 70, panX: 40, panY: -30 })],
+]
+for (const [name, cfg] of F3_CONFIGS) {
+  const got = runFilter(base, cfg, 0)
+  const ref = refFisheye(base, cfg, 0)
+  let maxDiff = 0
+  let inLensMoved = 0
+  const R = fisheyeLensRadius(cfg, W, H)
+  const lens = fisheyeLensCenter(cfg, W, H)
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = (y * W + x) * 4
+      for (let c = 0; c < 3; c++) {
+        const dd = Math.abs((got[p + c] as number) - (ref[p + c] as number))
+        if (dd > maxDiff) maxDiff = dd
+      }
+      const inLens = !cfg.circularLens || Math.hypot(x + 0.5 - lens.x, y + 0.5 - lens.y) < R - 2
+      if (inLens && (got[p] !== base[p] || got[p + 1] !== base[p + 1] || got[p + 2] !== base[p + 2])) inLensMoved++
+    }
+  }
+  assert(maxDiff <= 3, `F3 map matches reference — ${name}`, `max channel diff ${maxDiff}`)
+  assert(inLensMoved > 0, `F3 lens actually warps — ${name}`, `${inLensMoved} px moved`)
+}
+
+// F4 — the circular lens keeps the same background: outside the rim the
+// bytes are EXACTLY the original; inside essentially everything moved; the
+// band between blends (no hard edge, no warp leak)
+{
+  const cfg = C({ curvature: 80, zoom: 100, circularLens: true, lensSize: 70 })
+  const got = runFilter(base, cfg, 0)
+  const R = fisheyeLensRadius(cfg, W, H)
+  const lens = fisheyeLensCenter(cfg, W, H)
+  const { outsideDiff, outsideChecked, insideMoved, insideChecked, bandBlend } = sweepLensRegion(got, lens.x, lens.y, R)
   assert(outsideDiff === 0, 'F4 circular: outside = EXACT original background', `${outsideDiff}/${outsideChecked} bytes differ`)
   assert(insideMoved > insideChecked * 0.9, 'F4 circular: inside = the warp', `${insideMoved}/${insideChecked} px moved`)
   assert(bandBlend > 0, 'F4 circular: rim feather band exists', `${bandBlend} px`)
@@ -306,7 +354,7 @@ for (const [name, cfg] of F3_CONFIGS) {
 // frame corners can no longer show the source corners (the rim of the warp
 // samples source radius (1/z)^(1+k) < 1)
 {
-  const cfg: FisheyeFilterConfig = { enabled: true, curvature: 0, zoom: 200, circularLens: false, lensSize: 100, beatReactive: false, beatStrength: 0.5 }
+  const cfg = C({ curvature: 0, zoom: 200, circularLens: false })
   const got = runFilter(base, cfg, 0)
   // the corner pixel's value must come from source radius t/2 — the corner
   // radius in the ramp's scale
@@ -321,8 +369,8 @@ for (const [name, cfg] of F3_CONFIGS) {
 
 // F6 — the beat contract
 {
-  const dialed: FisheyeFilterConfig = { enabled: true, curvature: 45, zoom: 100, circularLens: false, lensSize: 100, beatReactive: false, beatStrength: 0.5 }
-  const beatOn: FisheyeFilterConfig = { ...dialed, beatReactive: true, beatStrength: 1 }
+  const dialed = C({ curvature: 45, zoom: 100, circularLens: false })
+  const beatOn = C({ curvature: 45, zoom: 100, circularLens: false, beatReactive: true, beatStrength: 1 })
   const rest = runFilter(base, beatOn, 0)
   const quiet = runFilter(base, dialed, 0)
   const kicked = runFilter(base, beatOn, 1)
@@ -336,7 +384,7 @@ for (const [name, cfg] of F3_CONFIGS) {
 
 // F7 — determinism at the factory look
 {
-  const cfg: FisheyeFilterConfig = { enabled: true, curvature: 80, zoom: 100, circularLens: false, lensSize: 100, beatReactive: false, beatStrength: 0.5 }
+  const cfg = C({ curvature: 80, zoom: 100, circularLens: false })
   const a = runFilter(base, cfg, 0)
   const b = runFilter(base, cfg, 0)
   assert(bytesDiff(a, b) === 0, 'F7 determinism (factory dials, full-frame)', `${bytesDiff(a, b)} bytes differ`)
@@ -344,7 +392,7 @@ for (const [name, cfg] of F3_CONFIGS) {
 
 // F8 — alpha: an opaque frame stays opaque everywhere the warp writes
 {
-  const cfg: FisheyeFilterConfig = { enabled: true, curvature: 80, zoom: 115, circularLens: false, lensSize: 100, beatReactive: false, beatStrength: 0.5 }
+  const cfg = C({ curvature: 80, zoom: 115, circularLens: false })
   const got = runFilter(base, cfg, 0)
   let alphaBad = 0
   for (let i = 3; i < got.length; i += 4) if (got[i] !== 255) alphaBad++
@@ -352,6 +400,103 @@ for (const [name, cfg] of F3_CONFIGS) {
   // and the full-frame warp really fills the rectangle (corners move too)
   const cornerMoved = got[0] !== base[0] || got[1] !== base[1] || got[2] !== base[2]
   assert(cornerMoved, 'F8 full-frame warp fills the rectangle (corner moved)')
+}
+
+// F10 — THE MOVABLE CIRCLE: an off-center lens warps about the PARKED
+// center and the background around the moved circle is still EXACTLY the
+// original (the user's contract survives the move)
+{
+  const cfg = C({ curvature: 80, zoom: 100, circularLens: true, lensSize: 60, lensX: 25, lensY: 70 })
+  const got = runFilter(base, cfg, 0)
+  const ref = refFisheye(base, cfg, 0)
+  let maxDiff = 0
+  for (let i = 0; i < got.length; i++) {
+    const dd = Math.abs((got[i] as number) - (ref[i] as number))
+    if (dd > maxDiff) maxDiff = dd
+  }
+  assert(maxDiff <= 3, 'F10 parked lens matches reference', `max channel diff ${maxDiff}`)
+  const R = fisheyeLensRadius(cfg, W, H)
+  const lens = fisheyeLensCenter(cfg, W, H)
+  assert(lens.x === 0.25 * W && lens.y === 0.7 * H, 'F10 lens center is where Position put it', `center ${lens.x},${lens.y}`)
+  const { outsideDiff, outsideChecked, insideMoved, insideChecked } = sweepLensRegion(got, lens.x, lens.y, R)
+  assert(outsideDiff === 0, 'F10 parked lens: outside = EXACT original background', `${outsideDiff}/${outsideChecked} bytes differ`)
+  assert(insideMoved > insideChecked * 0.9, 'F10 parked lens: inside = the warp', `${insideMoved}/${insideChecked} px moved`)
+  // and the parked warp really differs from the centered warp's footprint:
+  // pixels near the OLD (frame) center but outside the parked circle must
+  // be untouched — the circle actually moved
+  const oldCenterP = ((H >> 1) * W + (W >> 1)) * 4
+  const oldCenterT = Math.hypot(W / 2 + 0.5 - lens.x, H / 2 + 0.5 - lens.y) / R
+  if (oldCenterT > 1.05) {
+    const untouched =
+      got[oldCenterP] === base[oldCenterP] && got[oldCenterP + 1] === base[oldCenterP + 1] && got[oldCenterP + 2] === base[oldCenterP + 2]
+    assert(untouched, 'F10 the frame center (outside the parked circle) is untouched')
+  }
+}
+
+// F11 — THE INNER PAN: Pan X/Y slide the picture inside the circle. A
+// pan-only flat lens (curvature 0, zoom 100) is no longer the identity —
+// the circle shows the picture slid by the pan — while the background
+// outside never moves, and the lens center samples the source at
+// center + pan.
+{
+  const panCfg = C({ curvature: 0, zoom: 100, circularLens: true, lensSize: 60, panX: 40, panY: -30 })
+  const got = runFilter(base, panCfg, 0)
+  const noPan = runFilter(base, C({ curvature: 0, zoom: 100, circularLens: true, lensSize: 60 }), 0)
+  const R = fisheyeLensRadius(panCfg, W, H)
+  const lens = fisheyeLensCenter(panCfg, W, H)
+  const { outsideDiff, outsideChecked } = sweepLensRegion(got, lens.x, lens.y, R)
+  assert(outsideDiff === 0, 'F11 pan: outside = EXACT original background', `${outsideDiff}/${outsideChecked} bytes differ`)
+  let insideMovedVsNoPan = 0
+  let insideChecked = 0
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const t = Math.hypot(x + 0.5 - lens.x, y + 0.5 - lens.y) / R
+      if (t <= 0.95) {
+        const p = (y * W + x) * 4
+        insideChecked++
+        if (got[p] !== noPan[p] || got[p + 1] !== noPan[p + 1] || got[p + 2] !== noPan[p + 2]) insideMovedVsNoPan++
+      }
+    }
+  }
+  assert(insideMovedVsNoPan > insideChecked * 0.8, 'F11 pan: the picture inside the circle moved', `${insideMovedVsNoPan}/${insideChecked} px differ from the un-panned run`)
+  // the lens center reads the source at center + pan (ratio ≈ 1 on the
+  // flat lens; LUT quantization keeps it sub-pixel) — direct bilinear read
+  const panPxX = (panCfg.panX / 100) * R
+  const panPxY = (panCfg.panY / 100) * R
+  const sx = Math.min(W - 1, Math.max(0, lens.x + panPxX))
+  const sy = Math.min(H - 1, Math.max(0, lens.y + panPxY))
+  const x0 = sx | 0
+  const y0 = sy | 0
+  const x1 = x0 < W - 1 ? x0 + 1 : x0
+  const y1 = y0 < H - 1 ? y0 + 1 : y0
+  const fx = sx - x0
+  const fy = sy - y0
+  const q = (xx: number, yy: number, c: number) => base[(yy * W + xx) * 4 + c] as number
+  const expR = (1 - fx) * (1 - fy) * q(x0, y0, 0) + fx * (1 - fy) * q(x1, y0, 0) + (1 - fx) * fy * q(x0, y1, 0) + fx * fy * q(x1, y1, 0)
+  const expG = (1 - fx) * (1 - fy) * q(x0, y0, 1) + fx * (1 - fy) * q(x1, y0, 1) + (1 - fx) * fy * q(x0, y1, 1) + fx * fy * q(x1, y1, 1)
+  // the nearest pixel to the lens center
+  const px = Math.round(lens.x) === W ? W - 1 : Math.round(lens.x)
+  const py = Math.round(lens.y) === H ? H - 1 : Math.round(lens.y)
+  const p = (py * W + px) * 4
+  const ddR = Math.abs((got[p] as number) - expR)
+  const ddG = Math.abs((got[p + 1] as number) - expG)
+  assert(ddR <= 3 && ddG <= 3, 'F11 pan: lens center samples source at center + pan', `R diff ${ddR}, G diff ${ddG}`)
+}
+
+// F12 — full-frame mode ignores position and pan: byte-equal to the same
+// config with the new dials parked at extremes
+{
+  const plain = runFilter(base, C({ curvature: 65, zoom: 120, circularLens: false }), 0)
+  const weird = runFilter(base, C({ curvature: 65, zoom: 120, circularLens: false, lensX: 5, lensY: 95, panX: 100, panY: -100 }), 0)
+  assert(bytesDiff(plain, weird) === 0, 'F12 full-frame ignores position/pan', `${bytesDiff(plain, weird)} bytes differ`)
+}
+
+// F13 — determinism at an off-center + panned look
+{
+  const cfg = C({ curvature: 75, zoom: 110, circularLens: true, lensSize: 55, lensX: 30, lensY: 65, panX: 25, panY: -15 })
+  const a = runFilter(base, cfg, 0)
+  const b = runFilter(base, cfg, 0)
+  assert(bytesDiff(a, b) === 0, 'F13 determinism (off-center + panned lens)', `${bytesDiff(a, b)} bytes differ`)
 }
 
 // F9 — perf probe at the preview size
@@ -363,12 +508,12 @@ for (const [name, cfg] of F3_CONFIGS) {
   const canvas = makeCanvas(PW, PH)
   canvas.buffer.set(pb)
   const rc = { ctx: canvas.getContext('2d') as unknown as CanvasRenderingContext2D, width: PW, height: PH } as never
-  const cfg: FisheyeFilterConfig = { enabled: true, curvature: 80, zoom: 115, circularLens: true, lensSize: 100, beatReactive: false, beatStrength: 0.5 }
+  const cfg = C({ curvature: 80, zoom: 115, circularLens: true, lensSize: 100, lensX: 30, lensY: 40, panX: 20 })
   drawFisheyeFilter(rc, cfg, { time: 0, styleTime: 0, bass: 0, freq: new Float32Array(8), wave: new Float32Array(8), rms: 0 } as never, false)
   const t0 = performance.now()
   drawFisheyeFilter(rc, cfg, { time: 0, styleTime: 0, bass: 0, freq: new Float32Array(8), wave: new Float32Array(8), rms: 0 } as never, false)
   const warm = performance.now() - t0
-  console.log(`F9 warm pass @960×540: ${warm.toFixed(1)}ms`)
+  console.log(`F9 warm pass @960×540 (parked + panned lens): ${warm.toFixed(1)}ms`)
 }
 
 console.log(fail === 0 ? '\nALL PASS' : `\n${fail} FAILURES`)

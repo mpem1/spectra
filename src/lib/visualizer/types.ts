@@ -1330,9 +1330,13 @@ export interface KaleidoscopeFilterConfig {
  * site paints everything outside a centered circle black, this stage keeps
  * the same background in the background — the warp lives inside the lens
  * circle and the untouched frame stays around it (lens size dials the
- * circle's reach). Deterministic (the only motion is the opt-in beat punch,
- * driven by frame.bass), so exports match the preview frame-exactly.
- * Skipped on transparent backgrounds.
+ * circle's reach). The house extensions: the circle itself is movable
+ * (Position X/Y park the lens anywhere on the frame — the background
+ * outside it still never moves) and the picture inside the lens pans
+ * horizontally and vertically (Pan X/Y slide the source the lens samples,
+ * ±100% of the lens radius). Deterministic (the only motion is the opt-in
+ * beat punch, driven by frame.bass), so exports match the preview
+ * frame-exactly. Skipped on transparent backgrounds.
  */
 export interface FisheyeFilterConfig {
   enabled: boolean
@@ -1343,13 +1347,30 @@ export interface FisheyeFilterConfig {
    *  above 100 crops in and hides the most stretched edge pixels, below
    *  pulls back to show more of the curve) */
   zoom: number
-  /** Circular lens — the warp lives inside a centered circle and the same
+  /** Circular lens — the warp lives inside a circle and the same
    *  background stays in the background around it (vayce paints the outside
-   *  black instead) */
+   *  black instead); the circle's center is movable via lensX/lensY */
   circularLens: boolean
-  /** Lens size — the centered circle's diameter as a share of the frame's
-   *  smaller side, 30..100 % (only matters when circularLens is on) */
+  /** Lens size — the circle's diameter as a share of the frame's smaller
+   *  side, 30..100 % (only matters when circularLens is on) */
   lensSize: number
+  /** Lens position X — the circle's center across the frame as a share of
+   *  the frame width, 0..100 % (50 = dead center; only matters when
+   *  circularLens is on — the circle parks anywhere and the background
+   *  outside it still stays exactly as painted) */
+  lensX: number
+  /** Lens position Y — the circle's center down the frame as a share of
+   *  the frame height, 0..100 % (50 = dead center; only matters when
+   *  circularLens is on) */
+  lensY: number
+  /** Pan X — slides the picture INSIDE the lens horizontally, ±100 % of
+   *  the lens radius (the warp re-samples the source with a shifted center;
+   *  the background outside the circle never moves; only matters when
+   *  circularLens is on) */
+  panX: number
+  /** Pan Y — slides the picture INSIDE the lens vertically, ±100 % of the
+   *  lens radius (only matters when circularLens is on) */
+  panY: number
   /** React to beat — the bulge punches deeper on every kick (the lens
    *  balloons with the song's low end, resting exactly at the dialed look
    *  between kicks; driven by frame.bass) */
@@ -3755,11 +3776,17 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   fisheyeFilter: {
     enabled: false,
     // vayce's published factory dials (the tool page ships Curvature 80,
-    // Zoom 100, Circular Lens off)
+    // Zoom 100, Circular Lens off); lensX/lensY 50/50 keeps the house
+    // circle dead center (the site's own centered circle), pan 0/0 keeps
+    // the picture inside it as shot
     curvature: 80,
     zoom: 100,
     circularLens: false,
     lensSize: 100,
+    lensX: 50,
+    lensY: 50,
+    panX: 0,
+    panY: 0,
     beatReactive: false,
     beatStrength: 0.5,
   },
