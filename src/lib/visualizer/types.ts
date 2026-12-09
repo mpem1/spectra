@@ -100,6 +100,28 @@ export interface VisualizerConfig {
    *  the visualizer paints normally. Inert on solid / gradient / transparent
    *  backdrops — there is nothing there to invert. */
   invertOverlap: boolean
+  /** "Show only on color" — the Layout section's key: when on, the ENTIRE
+   *  visualizer layer is clipped to the background pixels whose color is
+   *  (within the tolerance of) keyColor — pick the flat color the style
+   *  should live on (a black sky, a white poster panel) and the bars/wave
+   *  draw only there; everywhere else the backdrop stays bare. The key
+   *  reads the pristine background (the frame right after the backdrop
+   *  paints, before any layer or filter), so animated filters never
+   *  flicker the mask and the preview/exports stay deterministic. Off
+   *  (the factory value) the layer paints over everything like the
+   *  classic path. Inert on the transparent backdrop (alpha carries no
+   *  color to key against). */
+  keyColorEnabled: boolean
+  /** The key color — flat hex (the picker's value). The backdrop pixels
+   *  within keyTolerance of this color carry the visualizer. */
+  keyColor: string
+  /** The key tolerance 0..100 — how far a backdrop pixel may sit from the
+   *  key color (max per-channel RGB distance) and still carry the layer.
+   *  0 = exact match only (flat fills); higher values catch compressed
+   *  photos' noise and shallow gradients around the color. A fixed
+   *  24-level feather beyond the tolerance soft-edges the mask so the
+   *  boundary fades instead of hard-cutting. */
+  keyTolerance: number
   /** Perspective road flow speed 0..1 — how fast the 3D equalizer's bars
    *  stream past the camera (0 = the road stands still, 1 = rush). The
    *  terrain landscape reads it too (its hills roll toward the camera);
@@ -3176,6 +3198,13 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     // Factory off — the classic painted look. The invert-overlap stencil
     // opts in through the Style tab (or a roll that landed it over media).
     invertOverlap: false,
+    // Factory off — the classic paints-over-everything layer. The color
+    // key opts in through the Layout section; the factory key is black
+    // (the most common flat panel a style lives on) at a tolerance that
+    // catches compression noise without swallowing neighbors.
+    keyColorEnabled: false,
+    keyColor: '#000000',
+    keyTolerance: 10,
     flowSpeed: 0.5,
     perspUp: '#ff1f1f',
     perspDown: '#1e6bff',

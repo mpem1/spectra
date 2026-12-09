@@ -17,7 +17,7 @@ import { DotSphereStyleSection } from '@/components/studio/dot-sphere-style-sect
 import { VinylSection } from '@/components/studio/vinyl-section'
 import { WatermarkSection } from '@/components/studio/watermark-section'
 import { PulseImageSection } from '@/components/studio/pulse-image-section'
-import { MicroLabel, OptionCard, SECTION_ACCENT, SliderRow, ImageDropzone, sectionShell, type SectionAccent } from '@/components/studio/controls'
+import { MicroLabel, OptionCard, SECTION_ACCENT, SliderRow, ToggleRow, ImageDropzone, sectionShell, type SectionAccent } from '@/components/studio/controls'
 import { ColorPickerButton } from '@/components/studio/color-picker'
 
 const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] = [
@@ -1001,7 +1001,9 @@ export function StyleTab() {
         <p className="text-xs leading-relaxed text-zinc-500">
           Move &amp; resize the visualizer as one layer — e.g. shrink it into a spectrum column
           beside the spinning disc (pair it with Orientation&nbsp;→&nbsp;Vertical for a full-height
-          wall). 50 / 50 is the classic full-width layout.
+          wall). 50 / 50 is the classic full-width layout. Show only on color clips the whole
+          layer to the backdrop pixels matching a picked color — the style lives only on that
+          color and the rest of the backdrop stays bare.
         </p>
         <SliderRow
           label="Position X"
@@ -1030,6 +1032,44 @@ export function StyleTab() {
           onChange={(scale) => patchVisualizer({ scale })}
           format={(v) => `${Math.round(v * 100)}%`}
         />
+        {/* Show only on color — the Layout section's key: the style is
+            clipped to the backdrop pixels matching the picked color, so it
+            lives only on that color (a black sky, a white poster panel).
+            The mask reads the pristine backdrop, so animated filters never
+            flicker it, and it bakes into every export. */}
+        <ToggleRow
+          label="Show only on color"
+          checked={visualizer.keyColorEnabled}
+          onCheckedChange={(keyColorEnabled) => patchVisualizer({ keyColorEnabled })}
+        />
+        {visualizer.keyColorEnabled ? (
+          <>
+            <div className="flex h-5 items-center justify-between">
+              <MicroLabel>Key color</MicroLabel>
+              <ColorPickerButton
+                value={visualizer.keyColor}
+                onChange={(keyColor) => patchVisualizer({ keyColor })}
+                ariaLabel="Key color"
+                className="ml-1"
+              />
+            </div>
+            <SliderRow
+              label="Tolerance"
+              value={visualizer.keyTolerance}
+              min={0}
+              max={100}
+              step={1}
+              onChange={(keyTolerance) => patchVisualizer({ keyTolerance })}
+              format={(v) => (v <= 0.5 ? 'Exact match' : `±${Math.round(v)}`)}
+            />
+            {backgroundMode === 'transparent' ? (
+              <p className="text-[10px] leading-snug text-zinc-600">
+                Inert on the Alpha backdrop — alpha pixels carry no color to key
+                against, so the style paints unkeyed.
+              </p>
+            ) : null}
+          </>
+        ) : null}
       </section>
 
       {/* Background */}

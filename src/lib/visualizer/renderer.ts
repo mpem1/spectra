@@ -59,6 +59,11 @@ import { drawShakeFilter } from './shake-filter'
 import { drawStrobeFilter } from './strobe-filter'
 import { drawDotSphereStyle } from './dot-sphere-style'
 import { getWork, resetWork } from './filter-utils'
+import {
+  applyVizColorKey,
+  applyVizColorKeyRestore,
+  parseHexRGB,
+} from './viz-color-key'
 
 /* --------------------------------- Utilities -------------------------------- */
 
@@ -242,19 +247,39 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
     // overlay — so while the look is on the visualizer's target pins to the
     // frame. Every other layer keeps its own target, untouched.
     const vizTarget = invertOverlap ? rc : target
+    // The visualizer draw, keyed when "Show only on color" is on: the layer
+    // is clipped to the backdrop's key color before it lands on its target
+    // — the frame (classic path), the stayColored overlay and the
+    // bgUntouched lift all take the same background-defined mask.
+    const drawVizLayer = (): void => {
+      if (!vizKeyColor || !vizKeyBgCanvas) {
+        drawVisualizer(vizTarget, frame, config.visualizer, S, transparent, invertOverlap)
+        return
+      }
+      drawKeyedVisualizer(
+        vizTarget,
+        frame,
+        config.visualizer,
+        S,
+        transparent,
+        invertOverlap,
+        vizKeyBgCanvas,
+        vizKeyColor,
+      )
+    }
     // Pulse image behind everything except the background (pre-disc saves
     // merge layer='front', so this only runs when the user asks for it).
     if (config.pulseImage?.enabled && config.pulseImage.layer === 'back') {
       drawPulseImage(target, frame, config.pulseImage, config.visualizer.gradient, S)
     }
-    if (vizBehind) drawVisualizer(vizTarget, frame, config.visualizer, S, transparent, invertOverlap)
+    if (vizBehind) drawVizLayer()
     // Album art layer (square cover + spinning vinyl/CD) — above the
     // visualizer, below the text overlays. Optional chaining keeps very old
     // saves (pre-disc) renderable even before the store merge runs.
     if (config.disc?.enabled) {
       drawDisc(target, frame, config.disc)
     }
-    if (!vizBehind) drawVisualizer(vizTarget, frame, config.visualizer, S, transparent, invertOverlap)
+    if (!vizBehind) drawVizLayer()
     // Pulse image in front of the bars & vinyl (the default placement).
     if (config.pulseImage?.enabled && config.pulseImage.layer !== 'back') {
       drawPulseImage(target, frame, config.pulseImage, config.visualizer.gradient, S)
@@ -283,6 +308,26 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
     const safeCtx = resetWork(bgSafeCanvas.getContext('2d')!)
     safeCtx.clearRect(0, 0, rc.width, rc.height)
     safeCtx.drawImage(rc.ctx.canvas, 0, 0)
+  }
+  // "Show only on color" — the Layout section's key: the visualizer layer
+  // is clipped to the backdrop pixels matching the picked color. The
+  // pristine background snapshots NOW (right after the backdrop paints,
+  // before any layer or filter) — the mask reads this exact picture, so
+  // animated filters (grain, VHS noise, strobe) never flicker it and the
+  // preview and exports stay frame-exact. Inert on the transparent
+  // backdrop (alpha carries no color to key against); an unparsable key
+  // hex paints the layer unkeyed rather than erasing the whole style.
+  const vizKeyCfg = config.visualizer as VisualizerConfig | undefined
+  const vizKeyColor =
+    vizKeyCfg?.keyColorEnabled === true && !transparent
+      ? parseHexRGB(vizKeyCfg.keyColor ?? '')
+      : null
+  let vizKeyBgCanvas: HTMLCanvasElement | null = null
+  if (vizKeyColor) {
+    vizKeyBgCanvas = getWork('viz:keyBg', rc.width, rc.height)
+    const keyBgCtx = resetWork(vizKeyBgCanvas.getContext('2d')!)
+    keyBgCtx.clearRect(0, 0, rc.width, rc.height)
+    keyBgCtx.drawImage(rc.ctx.canvas, 0, 0)
   }
   drawMovingLayers(movingRc)
   drawTextOverlays(textRc)
@@ -1214,6 +1259,71 @@ function drawVisualizer(
   ctx.setTransform(entry.a, entry.b, entry.c, entry.d, entry.e, entry.f)
   ctx.drawImage(work, 0, 0)
   ctx.restore()
+}
+
+/**
+ * "Show only on color" — the visualizer layer keyed against the pristine
+ * background snapshot (see viz-color-key.ts for the mask math). The
+ * style's exact draws reach their target through two paths:
+ *
+ *  - normal: the layer draws into its own transparent work canvas (the
+ *    target is never touched mid-draw), keyed there pixel-by-pixel, and
+ *    the surviving keyed layer composites onto the target. The mask is
+ *    defined against the BACKGROUND snapshot — not against whatever
+ *    happens to sit under the layer — so the same mask applies on the
+ *    frame (classic path), the stayColored overlay and the bgUntouched
+ *    lift, and the filters still texture whatever the key let through.
+ *  - invert-overlap: the difference stencil must composite against the
+ *    LIVE frame (a stencil over a transparent canvas is a silent no-op —
+ *    see drawVisualizer), so the draw stays on the frame and the key runs
+ *    as a restore pass: the pre-stencil frame is snapshotted, the stencil
+ *    lands exactly like the unkeyed look, and every pixel whose backdrop
+ *    misses the key is written back — the stencil survives only over the
+ *    key color.
+ *
+ * Deterministic end to end: the mask is pure per-pixel math on the
+ * snapshotted background, so the preview and every export agree
+ * frame-exactly.
+ */
+function drawKeyedVisualizer(
+  target: RenderContext,
+  frame: AudioFrame,
+  cfg: VisualizerConfig,
+  S: number,
+  transparent: boolean,
+  invert: boolean,
+  keyBgCanvas: HTMLCanvasElement,
+  key: { r: number; g: number; b: number },
+): void {
+  const { ctx, width: W, height: H } = target
+  const tolerance = clamp(cfg.keyTolerance ?? 10, 0, 100)
+  if (invert) {
+    const pre = getWork('viz:keyPre', W, H)
+    const preCtx = resetWork(pre.getContext('2d')!)
+    preCtx.clearRect(0, 0, W, H)
+    preCtx.drawImage(ctx.canvas, 0, 0)
+    drawVisualizer(target, frame, cfg, S, transparent, invert)
+    const frameData = ctx.getImageData(0, 0, W, H)
+    const preData = preCtx.getImageData(0, 0, W, H)
+    const bgData = resetWork(keyBgCanvas.getContext('2d')!).getImageData(0, 0, W, H)
+    applyVizColorKeyRestore(frameData.data, preData.data, bgData.data, key, tolerance)
+    ctx.putImageData(frameData, 0, 0)
+    return
+  }
+  const work = getWork('viz:keyLayer', W, H)
+  const workCtx = resetWork(work.getContext('2d')!)
+  workCtx.clearRect(0, 0, W, H)
+  const workRc: RenderContext = { ...target, ctx: workCtx }
+  drawVisualizer(workRc, frame, cfg, S, transparent, false)
+  // The Image style records its artwork footprint on the rc it draws into
+  // — carry the record back so the camcorder's tape-frame anchor survives
+  // (the same carry the stencil path does inside drawVisualizer).
+  target.imageVizRect = workRc.imageVizRect
+  const vizData = workCtx.getImageData(0, 0, W, H)
+  const bgData = resetWork(keyBgCanvas.getContext('2d')!).getImageData(0, 0, W, H)
+  applyVizColorKey(vizData.data, bgData.data, key, tolerance)
+  workCtx.putImageData(vizData, 0, 0)
+  ctx.drawImage(work, 0, 0)
 }
 
 /** Shared bar-color sampler: gradient sampled at a canvas point (glow tints).
