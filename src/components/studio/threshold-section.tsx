@@ -121,6 +121,17 @@ export function ThresholdSection() {
               onChange={set('mix')}
               format={(v) => (v <= 0.5 ? 'Untouched' : pct(v))}
             />
+            {/* The beat-the-mix punch rides the Output Mix — it sits directly
+                under the dial it sweeps, its own channel beside the cutoff's
+                (either can run without the other). */}
+            <BeatPunchRow
+              on={filter.beatMix ?? false}
+              strength={filter.beatMixStrength ?? 0.5}
+              onToggle={(beatMix) => patch({ beatMix })}
+              onStrength={(beatMixStrength) => patch({ beatMixStrength })}
+              strengthLabel="Mix punch"
+              title="Mix reacts to beat"
+            />
             <ToggleRow
               label="Invert"
               checked={filter.invert}

@@ -38,6 +38,16 @@
  *     off the cutoff rests exactly at the dialed level — beat 0, the
  *     effective cut IS the dial, the rest look bit-exact.
  *
+ * Spectra adds a THIRD channel on top: beat the MIX — an independent
+ * gated punch (its own switch and strength) that sweeps the Output Mix UP
+ * from its dialed value on every kick, so more of the stencil floods the
+ * frame on the beat and pulls back exactly to the dial between kicks. It
+ * stacks with the cutoff punch (either alone, both together, both off);
+ * with the dialed mix at 0 it turns the stage into a beat strobe — the
+ * stencil exists only while the kick lasts. The early-return runs on the
+ * EFFECTIVE mix: at bass 0 a dialed-0 + beat-mix frame is still the
+ * byte-identical skip, on a kick it is a real transform.
+ *
  * Cost: one full-frame snapshot pass with per-pixel arithmetic only — the
  * lightest of the color stages (no histograms, no blurs, no lattices).
  * Skipped on transparent backgrounds like every full-frame filter; pixels
@@ -58,6 +68,14 @@ import { beatAmount, getWork, resetWork } from './filter-utils'
  *  boundary across whole shapes at once. */
 const PUNCH = 96
 
+/** Beat-the-mix sweep — how far a FULL kick (strength 1.0) pumps the
+ *  effective Output Mix up past the dialed value, in mix points (half the
+ *  0..100 track). Up only: more stencil on the beat, back to the dial
+ *  between kicks — the mix pump makes the STENCIL ITSELF breathe, which
+ *  reads even where the cutoff sweep does not (at mix 100 the cutoff punch
+ *  saturates, the mix pump cannot — it clamps at full). */
+const MIX_PUNCH = 50
+
 /** Rec.709 perceptual luminance — Vayce's own pixelMath coefficients (the
  *  site's threshold compares against exactly these weights). */
 function luma709(r: number, g: number, b: number): number {
@@ -76,8 +94,16 @@ export function drawThresholdFilter(
   const { ctx, width: W, height: H } = rc
   if (W < 8 || H < 8) return
 
-  // Mix — how much of the stencil lands over the original. 0 = untouched.
-  const mix = Math.min(100, Math.max(0, cfg.mix ?? 100)) / 100
+  // Mix — how much of the stencil lands over the original, swept UP from
+  // the dial on every kick by the independent beat-the-mix channel (the
+  // same gated additive punch keyed on its own switch + strength; exactly
+  // 0 with the switch off or at bass 0, so at rest the effective mix IS
+  // the dial). Clamped to the full track both ends.
+  const dialedMix = Math.min(100, Math.max(0, cfg.mix ?? 100))
+  const mixPunch =
+    beatAmount({ beatReactive: cfg.beatMix, beatStrength: cfg.beatMixStrength }, frame.bass) *
+    MIX_PUNCH
+  const mix = Math.min(100, Math.max(0, dialedMix + mixPunch)) / 100
   if (mix <= 0.001) return
 
   const invert = !!cfg.invert

@@ -256,6 +256,7 @@ export function BeatPunchRow({
   onToggle,
   onStrength,
   strengthLabel = 'Beat punch',
+  title = 'React to beat',
   disabled,
 }: {
   on: boolean
@@ -263,13 +264,17 @@ export function BeatPunchRow({
   onToggle: (on: boolean) => void
   onStrength: (v: number) => void
   strengthLabel?: string
+  /** Row title + the switch's aria-label — an effect can carry TWO beat
+   *  channels (Threshold's cutoff punch and mix pump) and the pair must
+   *  stay distinguishable on screen and to screen readers. */
+  title?: string
   disabled?: boolean
 }) {
   return (
     <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
       <div className="flex h-5 items-center justify-between">
-        <MicroLabel className="text-zinc-400">React to beat</MicroLabel>
-        <Switch aria-label="React to beat" checked={on} onCheckedChange={onToggle} disabled={disabled} />
+        <MicroLabel className="text-zinc-400">{title}</MicroLabel>
+        <Switch aria-label={title} checked={on} onCheckedChange={onToggle} disabled={disabled} />
       </div>
       {on ? (
         <>

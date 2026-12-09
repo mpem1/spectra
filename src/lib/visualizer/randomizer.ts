@@ -2324,6 +2324,7 @@ const COLOR_EFFECTS: RandomEffect[] = [
     patch: (p) => useStudioStore.getState().patchThresholdFilter(p),
     switches: [
       { label: 'beat flash', key: 'beatReactive' },
+      { label: 'mix beat', key: 'beatMix' },
       { label: 'inverted', key: 'invert' },
     ],
     params: [
@@ -2338,6 +2339,11 @@ const COLOR_EFFECTS: RandomEffect[] = [
         ...param<ThresholdFilterConfig>('beatStrength', 0, 1, 0.05),
         label: 'Beat flash',
         when: (f) => f.beatReactive,
+      },
+      {
+        ...param<ThresholdFilterConfig>('beatMixStrength', 0, 1, 0.05),
+        label: 'Mix punch',
+        when: (f) => !!f.beatMix,
       },
     ],
   }),

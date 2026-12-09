@@ -2326,6 +2326,18 @@ export interface ThresholdFilterConfig {
    *  is on. 0.5 = the house default per-unit punch knob. Absent in old
    *  saves → 0.5. */
   beatStrength: number
+  /** Beat the MIX — every kick sweeps the Output Mix UP from its dialed
+   *  value, so more of the stencil floods the frame on the beat and pulls
+   *  back exactly to the dial between beats. INDEPENDENT of beatReactive:
+   *  the cutoff punch and the mix pump each carry their own switch and
+   *  strength and can run together, either alone, or both off. With the
+   *  dialed mix at 0 this turns the stage into a beat strobe — the stencil
+   *  exists only while the kick lasts. Absent in old saves → false. */
+  beatMix?: boolean
+  /** How hard the mix pump hits, 0..1 — only matters while beatMix is on.
+   *  0.5 = the house default per-unit punch knob. Absent in old saves →
+   *  0.5. */
+  beatMixStrength?: number
 }
 
 /**
@@ -3521,14 +3533,16 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     enabled: false,
     // Vayce's published Threshold defaults — the cutoff at the middle of
     // the tonal range, strictly binary edges, the normal mapping; Spectra's
-    // studio dials start at the full published look (mix 100) with the
-    // house beat punch knob at its per-unit default
+    // studio dials start at the full published look (mix 100) with both
+    // house beat punch knobs at their per-unit default
     level: 128,
     softness: 0,
     invert: false,
     mix: 100,
     beatReactive: false,
     beatStrength: 0.5,
+    beatMix: false,
+    beatMixStrength: 0.5,
   },
   posterizeFilter: {
     enabled: false,
