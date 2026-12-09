@@ -101,8 +101,10 @@
  * with the ceiling enforced on picks that drift past. More dials carry
  * dedicated WINDOWS (uniform across the whole declared window, wherever the
  * default sits): Neon Split's gradient shift only drifts within ±0.11 and
- * its repeat lands x1 or x2, its film grain rolls Preset → +15% and its
- * grain size fine (0.5px) → 1.2px, the gradient map's shift rolls
+ * its repeat lands x1 or x2, its film grain rolls Clean → Preset (never
+ * above the published level) while its bloom Intensity rolls anywhere on
+ * the full track, its grain size fine (0.5px) → 1.2px, the gradient map's
+ * shift rolls
  * anywhere from -100% to 90%, the dither's MacPaint Bitmap width and
  * Threshold roll anywhere on their full slider tracks (32..4096 cells,
  * 0..100%), Threshold's Mix varies across 65–100% so every roll lands a
@@ -775,7 +777,7 @@ interface EffectParam<C> {
    *  around the factory default — for dials with a dedicated random window
    *  (Neon Split's gradient shift only drifts within ±0.11 of center, its
    *  gradient repeat only lands x1 or x2, its film grain rolls
-   *  Preset→+15% and its grain size fine→1.2px, the gradient map's
+   *  Clean→Preset and its grain size fine→1.2px, the gradient map's
    *  shift rolls anywhere from -100% to 90%, and the dither's MacPaint
    *  Bitmap width and Threshold roll anywhere on their full slider
    *  tracks), wherever the default sits. */
@@ -2114,8 +2116,9 @@ const COLOR_EFFECTS: RandomEffect[] = [
       // the shift only drifts within ±0.11 of center and the repeat only
       // lands x1 or x2 — a rolled ramp stays a subtle re-tint of the frame,
       // never a wild swing or a striped one. The noise dials have windows
-      // too: film grain rolls from the published Preset level to +15% over
-      // it, and grain size from the published fine speckle (0.5px) to 1.2px.
+      // too: film grain rolls from clean up to the published Preset level
+      // (never above it), and grain size from the published fine speckle
+      // (0.5px) to 1.2px.
       {
         ...param<NeonSplitFilterConfig>('mapShift', -0.11, 0.11, 0.01),
         label: 'Gradient shift',
@@ -2128,16 +2131,25 @@ const COLOR_EFFECTS: RandomEffect[] = [
         def: 1,
         uniform: true,
       },
-      { ...param<NeonSplitFilterConfig>('glow', 0, 1, 0.05), label: 'Bloom intensity' },
+      // Bloom Intensity rolls ANYWHERE on its full slider track (the
+      // user's tuning): uniform across 0..1, not the usual ±25% jitter
+      // around the factory 0.6 — the opposite of film grain's window.
+      {
+        ...param<NeonSplitFilterConfig>('glow', 0, 1, 0.05),
+        label: 'Bloom intensity',
+        uniform: true,
+      },
       { ...param<NeonSplitFilterConfig>('bloomThreshold', 0, 1, 0.05), label: 'Bloom threshold' },
       { ...param<NeonSplitFilterConfig>('bloomSoftness', 0, 1, 0.05), label: 'Bloom softness' },
       { ...param<NeonSplitFilterConfig>('bloomMix', 0, 1, 0.05), label: 'Bloom mix' },
-      // Film grain's dedicated window (the user's tuning): from the
-      // published Preset level (dial 0.5, the UI's 'Preset' label) to +15%
-      // over it (dial 0.65) — never cleaner than the preset, never noisier
-      // than +15%.
+      // Film grain's dedicated window (the user's tuning): from clean
+      // (dial 0, the UI's 'Clean' label) up to the published Preset level
+      // (dial 0.5, the UI's 'Preset' label) — the grain sits at the preset
+      // or LIGHTER, and the '+5%'-and-above zone past the preset tick
+      // never lands. Bloom Intensity is the opposite: anywhere on its
+      // full track.
       {
-        ...param<NeonSplitFilterConfig>('grain', 0.5, 0.65, 0.05),
+        ...param<NeonSplitFilterConfig>('grain', 0, 0.5, 0.05),
         label: 'Film grain',
         uniform: true,
       },

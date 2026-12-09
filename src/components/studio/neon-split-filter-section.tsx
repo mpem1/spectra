@@ -315,7 +315,15 @@ export function NeonSplitFilterSection() {
             step={0.05}
             onChange={set('glow')}
             disabled={!filter.enabled}
-            format={(v) => (v <= 0.025 ? 'Flat' : v <= 0.525 ? 'Preset' : `+${Math.round((v - 0.5) * 100)}%`)}
+            format={(v) =>
+              v <= 0.025
+                ? 'Flat'
+                : v <= 0.475
+                  ? `-${Math.round((0.5 - v) * 100)}%`
+                  : v <= 0.525
+                    ? 'Preset'
+                    : `+${Math.round((v - 0.5) * 100)}%`
+            }
           />
           <SliderRow
             label="Threshold"
@@ -361,7 +369,15 @@ export function NeonSplitFilterSection() {
             step={0.05}
             onChange={set('grain')}
             disabled={!filter.enabled}
-            format={(v) => (v <= 0.025 ? 'Clean' : v <= 0.525 ? 'Preset' : `+${Math.round((v - 0.5) * 100)}%`)}
+            format={(v) =>
+              v <= 0.025
+                ? 'Clean'
+                : v <= 0.475
+                  ? `-${Math.round((0.5 - v) * 100)}%`
+                  : v <= 0.525
+                    ? 'Preset'
+                    : `+${Math.round((v - 0.5) * 100)}%`
+            }
           />
           <SliderRow
             label="Grain speed"
