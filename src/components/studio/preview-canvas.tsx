@@ -22,6 +22,53 @@ import { cn } from '@/lib/utils'
 /** Fallback song length used while no audio is loaded (demo pattern loops). */
 const DEMO_DURATION = 60
 
+/**
+ * The full-frame filter keys — the whole chain the renderer runs over the
+ * finished picture every frame (Color tab tools + Filters tab effects).
+ * Used to weigh the chain: the preview backing store drops to a lighter
+ * proxy resolution while a heavy stack is active (see the sizing effect).
+ */
+const CHAIN_FILTER_KEYS = [
+  'screenFilter',
+  'vhsFilter',
+  'camcorderFilter',
+  'filmFilter',
+  'halftoneFilter',
+  'glitchFilter',
+  'anaglyphFilter',
+  'adaptiveEqFilter',
+  'retinexFilter',
+  'thresholdFilter',
+  'posterizeFilter',
+  'sketchFilter',
+  'neonSplitFilter',
+  'colorGradeFilter',
+  'gradientMapFilter',
+  'halationFilter',
+  'exposureFilter',
+  'textureFilter',
+  'polaroidFilter',
+  'ditherFilter',
+  'pixelateFilter',
+  'phosphorFilter',
+  'contourFilter',
+  'cubifyFilter',
+  'kaleidoscopeFilter',
+  'fisheyeFilter',
+  'waveWarpFilter',
+  'vignetteFilter',
+  'shakeFilter',
+  'strobeFilter',
+  'thermalFilter',
+] as const
+
+/** Backing-store long side while the chain is light — crisp on hi-dpi panes. */
+const PREVIEW_CAP_LIGHT = 1152
+/** 3–4 effects live: a lighter proxy — per-pixel filter cost is linear in pixels. */
+const PREVIEW_CAP_MEDIUM = 960
+/** 5+ effects live: the heaviest proxy that still composes the look faithfully. */
+const PREVIEW_CAP_HEAVY = 832
+
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return (
@@ -48,6 +95,20 @@ export function PreviewCanvas() {
   const barCount = useStudioStore((s) => s.config.visualizer.barCount)
   const smoothing = useStudioStore((s) => s.config.visualizer.smoothing)
   const patchBackground = useStudioStore((s) => s.patchBackground)
+  // Chain weight — how many full-frame effects actually render per frame.
+  // The layer bypasses and the color key each add their own full-frame
+  // snapshot / composite pass, so they weigh in too. A primitive selector:
+  // re-renders this component only when the count itself changes.
+  const chainWeight = useStudioStore((s) => {
+    const c = s.config as Record<string, { enabled?: boolean } | undefined>
+    let n = 0
+    for (const k of CHAIN_FILTER_KEYS) if (c[k]?.enabled) n++
+    if (c.layers?.stayColored) n++
+    if (c.layers?.bgUntouched) n++
+    if ((c.layers?.filterAlpha ?? 1) < 1) n++
+    if (c.visualizer?.keyColorEnabled) n++
+    return n
+  })
   // The preview mirrors the export resolution's shape, so a portrait/square
   // export is composed on screen exactly as it will render — no surprises.
   const exportResolution = useStudioStore((s) => s.exportSettings.resolution)
@@ -260,9 +321,26 @@ export function PreviewCanvas() {
     const canvas = canvasRef.current
     if (!canvas) return
     const dpr = Math.min(2, window.devicePixelRatio || 1)
-    canvas.width = Math.max(2, Math.round(box.w * dpr))
-    canvas.height = Math.max(2, Math.round(box.h * dpr))
-  }, [box])
+    let w = Math.max(2, Math.round(box.w * dpr))
+    let h = Math.max(2, Math.round(box.h * dpr))
+    // Preview backing cap — the full-frame chain's per-pixel cost is linear
+    // in pixels, and a big pane on a hi-dpi display can push the preview past
+    // 2M pixels (heavier than an export frame renders). While a heavy stack
+    // is active the backing drops to a lighter proxy resolution: the pane is
+    // CSS-scaled anyway, the composition (S-scaled metrics) is unchanged, and
+    // exports render at their own full resolution untouched. Never upscales
+    // past what the pane asked for.
+    const cap =
+      chainWeight >= 5 ? PREVIEW_CAP_HEAVY : chainWeight >= 3 ? PREVIEW_CAP_MEDIUM : PREVIEW_CAP_LIGHT
+    const long = Math.max(w, h)
+    if (long > cap) {
+      const f = cap / long
+      w = Math.max(2, Math.round(w * f))
+      h = Math.max(2, Math.round(h * f))
+    }
+    canvas.width = w
+    canvas.height = h
+  }, [box, chainWeight])
 
   /* ------------------------------- rAF loop -------------------------------- */
 
@@ -271,6 +349,16 @@ export function PreviewCanvas() {
     let frameCount = 0
     let last = performance.now()
     let lastUi = 0
+    // Adaptive render pacing — a heavy filter chain can outlast the frame
+    // budget (a stacked randomize look costs hundreds of ms per frame). The
+    // engine/analysis state still updates every tick; only renderFrame is
+    // spread over every 2nd (then 3rd) rAF tick, so the main thread keeps
+    // breathing between frames and the panel stays interactive while the
+    // preview plays at the rate the machine can actually deliver. Fast
+    // chains render on every tick exactly as before.
+    let tick = 0
+    let renderEvery = 1
+    let ema = 0
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop)
@@ -338,12 +426,16 @@ export function PreviewCanvas() {
       const canvas = canvasRef.current
       if (canvas) {
         const ctx = canvas.getContext('2d')
-        if (ctx) {
+        if (ctx && ++tick % renderEvery === 0) {
+          const t0 = performance.now()
           renderFrame(
             { ctx, width: canvas.width, height: canvas.height, frame: frameCount++, interactive: true },
             frame,
             currentConfig
           )
+          const cost = performance.now() - t0
+          ema = ema === 0 ? cost : ema * 0.8 + cost * 0.2
+          renderEvery = ema > 40 ? 3 : ema > 19 ? 2 : 1
         }
       }
 

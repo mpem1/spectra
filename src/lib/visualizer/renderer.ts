@@ -1311,7 +1311,9 @@ function drawKeyedVisualizer(
     return
   }
   const work = getWork('viz:keyLayer', W, H)
-  const workCtx = resetWork(work.getContext('2d')!)
+  // CPU-backed: the keyed layer is read back pixel-by-pixel below, every
+  // frame — the style draws onto CPU raster and the read is a memcpy.
+  const workCtx = resetWork(work.getContext('2d', { willReadFrequently: true })!)
   workCtx.clearRect(0, 0, W, H)
   const workRc: RenderContext = { ...target, ctx: workCtx }
   drawVisualizer(workRc, frame, cfg, S, transparent, false)
