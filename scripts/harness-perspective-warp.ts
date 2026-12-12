@@ -41,6 +41,14 @@
  *       borders — the canvas clips)
  *   P13 determinism — same (W, H, tilt, direction) → the same map twice,
  *       every mode
+ *   P14 the PLANE — the tilt's 3D plane is the layer's OWN footprint (the
+ *       layout transform's image of the canvas): the explicit full-canvas
+ *       plane is byte-identical to the default map; a parked layer's
+ *       plane (the size-40% / position-30/30 repro) pins the borders and
+ *       overflows on all three families; the fill is already live at the
+ *       smallest tilt above the epsilon; a CLIPPED plane (half the layer
+ *       off-screen, aspect ≠ canvas) still covers both axes; monotonic
+ *       inside the plane; deterministic with a plane
  * And the randomize-look rules over the REAL store (2000 rolls):
  *   R1  the clean slate sweeps the tilt AND direction off (factory aim
  *       when the coin lands off, even from manually-set extremes)
@@ -509,6 +517,149 @@ assert(
     }
   }
   assert(same, 'P13 same (W,H,tilt,direction) → same map twice, every mode')
+}
+
+/* P14 — the plane: the tilt fills the screen from the layer's OWN
+   footprint — a layer parked by the Layout dials (size < 100%, position
+   off-center) fills the displayed area exactly like the full-canvas one */
+{
+  const W = 832
+  const H = 468
+  // P14a the explicit full-canvas plane IS the default (same map, every
+  // mode — the renderer's factory layout lands here)
+  let same = true
+  for (const dir of [0, 0.25, 0.5, 0.35]) {
+    const a = makePerspectiveMap(W, H, 0.6, dir)!
+    const b = makePerspectiveMap(W, H, 0.6, dir, { x: 0, y: 0, w: W, h: H })!
+    for (let y = 0; y <= H; y += 17) {
+      for (let x = 0; x <= W; x += 43) {
+        if (a.projX(x, y) !== b.projX(x, y) || a.projY(x, y) !== b.projY(x, y)) same = false
+      }
+    }
+    if (a.widthAt && b.widthAt) {
+      for (let y = 1; y < H; y += 9) {
+        if (a.widthAt(y) !== b.widthAt(y)) same = false
+      }
+    }
+    if (a.heightAt && b.heightAt) {
+      for (let x = 1; x < W; x += 11) {
+        if (a.heightAt(x) !== b.heightAt(x)) same = false
+      }
+    }
+  }
+  assert(same, 'P14a explicit full-canvas plane == the default map, every mode')
+  // P14b the repro layout — size 40%, position 30/30 (the user's parked
+  // box): the plane rect pins the borders and the near edge overflows, on
+  // all three families
+  const parked = { x: 0.1 * W, y: 0.1 * H, w: 0.4 * W, h: 0.4 * H }
+  const row = makePerspectiveMap(W, H, 0.6, 0, parked)!
+  const rowTop = row.projY(parked.x, parked.y)
+  const rowBot = row.projY(parked.x, parked.y + parked.h)
+  const rowNearY = parked.y + parked.h
+  assert(
+    Math.abs(rowTop) <= 0.5 && Math.abs(rowBot - H) <= 0.5,
+    'P14b rows: the parked layer\u2019s plane pins the top/bottom borders',
+    `top ${rowTop.toFixed(1)}, bottom\u2212H ${(rowBot - H).toFixed(1)}`,
+  )
+  assert(
+    row.projX(parked.x, rowNearY) < 0 && row.projX(parked.x + parked.w, rowNearY) > W,
+    'P14b rows: the parked near edge overflows past BOTH side borders',
+  )
+  const col = makePerspectiveMap(W, H, 0.6, 0.25, parked)!
+  const colL = col.projX(parked.x, parked.y)
+  const colR = col.projX(parked.x + parked.w, parked.y)
+  const colNearX = parked.x
+  assert(
+    Math.abs(colL) <= 0.5 && Math.abs(colR - W) <= 0.5,
+    'P14b cols: the parked plane pins the left/right borders',
+    `left ${colL.toFixed(1)}, right\u2212W ${(colR - W).toFixed(1)}`,
+  )
+  assert(
+    col.projY(colNearX, parked.y) < 0 && col.projY(colNearX, parked.y + parked.h) > H,
+    'P14b cols: the parked near column overflows past top/bottom',
+  )
+  const mesh = makePerspectiveMap(W, H, 0.6, 0.35, parked)!
+  const corners = [
+    [parked.x, parked.y],
+    [parked.x + parked.w, parked.y],
+    [parked.x, parked.y + parked.h],
+    [parked.x + parked.w, parked.y + parked.h],
+  ]
+  const xs = corners.map(([x, y]) => mesh.projX(x, y))
+  const ys = corners.map(([x, y]) => mesh.projY(x, y))
+  const covers =
+    Math.min(...xs) <= 0.5 &&
+    Math.max(...xs) >= W - 0.5 &&
+    Math.min(...ys) <= 0.5 &&
+    Math.max(...ys) >= H - 0.5
+  assert(
+    covers,
+    'P14b mesh: the parked plane\u2019s projection covers all four borders',
+    `bbox ${Math.min(...xs).toFixed(1)},${Math.min(...ys).toFixed(1)}..${Math.max(...xs).toFixed(1)},${Math.max(...ys).toFixed(1)}`,
+  )
+  // P14c the fill is live from the toggle: at the smallest tilt above the
+  // epsilon the parked plane ALREADY pins the borders (k → H/plane-height)
+  const mLow = makePerspectiveMap(W, H, 0.005, 0, parked)!
+  const lowTop = mLow.projY(parked.x, parked.y)
+  const lowBot = mLow.projY(parked.x, parked.y + parked.h)
+  assert(
+    Math.abs(lowTop) <= 0.5 && Math.abs(lowBot - H) <= 0.5,
+    'P14c rows: the parked plane fills at the smallest live tilt (no parked gap at low Depth)',
+    `top ${lowTop.toFixed(1)}, bottom\u2212H ${(lowBot - H).toFixed(1)}`,
+  )
+  // P14d a clipped plane (position X 0 at size 40% — half the layer hangs
+  // off-screen, aspect ≠ canvas): the width term binds and the projection
+  // STILL covers both axes (over-cover allowed, pinning exact where it
+  // binds)
+  const clipped = { x: 0, y: 0.3 * H, w: 0.2 * W, h: 0.4 * H }
+  const mc = makePerspectiveMap(W, H, 0.6, 0, clipped)!
+  const cTop = mc.projY(clipped.x, clipped.y)
+  const cBot = mc.projY(clipped.x, clipped.y + clipped.h)
+  const cNearY = clipped.y + clipped.h
+  const cL = mc.projX(clipped.x, cNearY)
+  const cR = mc.projX(clipped.x + clipped.w, cNearY)
+  assert(
+    cTop <= 0.5 && cBot >= H - 0.5 && cL <= 0.5 && cR >= W - 0.5,
+    'P14d rows: the clipped plane covers BOTH axes (width term binds)',
+    `top ${cTop.toFixed(1)}, bottom\u2212H ${(cBot - H).toFixed(1)}, left ${cL.toFixed(1)}, right\u2212W ${(cR - W).toFixed(1)}`,
+  )
+  const mcCol = makePerspectiveMap(W, H, 0.6, 0.25, clipped)!
+  const clL = mcCol.projX(clipped.x, clipped.y)
+  const clR = mcCol.projX(clipped.x + clipped.w, clipped.y)
+  const clT = mcCol.projY(clipped.x, clipped.y)
+  const clB = mcCol.projY(clipped.x, clipped.y + clipped.h)
+  assert(
+    Math.abs(clL) <= 0.5 && Math.abs(clR - W) <= 0.5 && clT <= 0.5 && clB >= H - 0.5,
+    'P14d cols: the clipped plane covers BOTH axes (height term binds)',
+    `left ${clL.toFixed(1)}, right\u2212W ${(clR - W).toFixed(1)}, top ${clT.toFixed(1)}, bottom\u2212H ${(clB - H).toFixed(1)}`,
+  )
+  // P14e monotonic inside the plane (no fold), rows down / cols across
+  let mono = true
+  let prevY = -Infinity
+  for (let i = 0; i <= 48; i++) {
+    const y = row.projY(parked.x, parked.y + (i / 48) * parked.h)
+    if (y <= prevY) mono = false
+    prevY = y
+  }
+  let prevX = -Infinity
+  for (let i = 0; i <= 48; i++) {
+    const x = col.projX(parked.x + (i / 48) * parked.w, parked.y)
+    if (x <= prevX) mono = false
+    prevX = x
+  }
+  assert(mono, 'P14e the parked-plane maps stay strictly monotonic inside the plane')
+  // P14f determinism with a plane, every mode
+  let det = true
+  for (const dir of [0, 0.25, 0.5, 0.35]) {
+    const a = makePerspectiveMap(W, H, 0.7, dir, parked)!
+    const b = makePerspectiveMap(W, H, 0.7, dir, parked)!
+    for (let y = parked.y; y <= parked.y + parked.h; y += parked.h / 12) {
+      for (let x = parked.x; x <= parked.x + parked.w; x += parked.w / 12) {
+        if (a.projX(x, y) !== b.projX(x, y) || a.projY(x, y) !== b.projY(x, y)) det = false
+      }
+    }
+  }
+  assert(det, 'P14f same (W,H,tilt,direction,plane) → same map twice, every mode')
 }
 
 /* R1..R3 — the randomize-look integration over the REAL store */

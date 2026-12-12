@@ -1236,7 +1236,28 @@ function drawVisualizer(
   // branch's early return and stays byte-identical to the classic draw.
   const tilt = cfg.perspectiveEnabled === true ? (cfg.perspectiveTilt ?? 0) : 0
   const direction = cfg.perspectiveEnabled === true ? (cfg.perspectiveDirection ?? 0) : 0
-  const perspMap = makePerspectiveMap(W, H, tilt, direction)
+  // The tilt's 3D plane = the layer's OWN footprint — the layout
+  // transform's image of the canvas, clipped to the canvas (the composed
+  // draw bakes the layout in, so THIS rect is where the visible content
+  // actually lives; a layer parked at 40% size around position 30/30 is a
+  // small rect in the upper-left). The fill then grows THIS rect's
+  // projection over the displayed area: a parked layer fills the screen
+  // exactly like the full-canvas one — no box left behind by Layout's
+  // Size/Position. At the factory layout the rect IS the canvas, so the
+  // classic full-bleed map is byte-identical to the pre-plane formula.
+  const planeX0 = Math.max(posX - (W * zoom) / 2, 0)
+  const planeY0 = Math.max(posY - (H * zoom) / 2, 0)
+  const planeX1 = Math.min(posX + (W * zoom) / 2, W)
+  const planeY1 = Math.min(posY + (H * zoom) / 2, H)
+  const perspMap = makePerspectiveMap(
+    W,
+    H,
+    tilt,
+    direction,
+    planeX1 - planeX0 > 1 && planeY1 - planeY0 > 1
+      ? { x: planeX0, y: planeY0, w: planeX1 - planeX0, h: planeY1 - planeY0 }
+      : { x: 0, y: 0, w: W, h: H },
+  )
   const runStyle = (target: RenderContext): void => {
     if (!perspMap) {
       runStyleDirect(target)
