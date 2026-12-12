@@ -12,8 +12,8 @@
  *   R4  Sketch on → brightness −25..0, contrast −40..0, mix 65..100,
  *       shading/contours 60..100, texture 30..100, paperMix 20..80,
  *       softness 0..12
- *   R5  rates — Threshold and Sketch land ~0.25 × their pick rate
- *       (~2.5% of rolls), while an always-on control (Exposure) lands at
+ *   R5  rates — Threshold and Sketch land ~0.1 × their pick rate
+ *       (~1% of rolls), while an always-on control (Exposure) lands at
  *       the plain pick rate (~10% of rolls)
  *   R6  the clean slate — after every roll, any effect the roll didn't
  *       pick stays off (no stacking)
@@ -114,15 +114,15 @@ assert(
   windowViolations.slice(0, 4).join(' | '),
 )
 // Expected: pick rate ≈ 10% of rolls (0–2 of 10 effects, uniform), stencil
-// activation 25% of that ≈ 2.5%; controls ride the plain ~10%.
+// activation 10% of that ≈ 1%; controls ride the plain ~10%.
 assert(
-  thresholdOn > ROLLS * 0.01 && thresholdOn < ROLLS * 0.05,
-  'R5a Threshold activates at a LOW rate (~1–5% of rolls)',
+  thresholdOn > ROLLS * 0.004 && thresholdOn < ROLLS * 0.02,
+  'R5a Threshold activates at a LOW rate (~0.4–2% of rolls)',
   `${pct(thresholdOn)}`,
 )
 assert(
-  sketchOn > ROLLS * 0.01 && sketchOn < ROLLS * 0.05,
-  'R5b Sketch activates at a LOW rate (~1–5% of rolls)',
+  sketchOn > ROLLS * 0.004 && sketchOn < ROLLS * 0.02,
+  'R5b Sketch activates at a LOW rate (~0.4–2% of rolls)',
   `${pct(sketchOn)}`,
 )
 assert(

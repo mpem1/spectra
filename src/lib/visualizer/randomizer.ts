@@ -29,11 +29,11 @@
  *    bolt color modes,
  *  - 0–2 color tools (the Color tab effects — the two stencil looks,
  *    Threshold and Sketch, never land in the same roll and both switch
- *    on for only a quarter of the rolls that pick them, see below),
+ *    on for only a tenth of the rolls that pick them, see below),
  *  - 0–2 filters (the Filters tab effects),
  *
  * switching each picked effect on. A picked effect may also carry its own
- * ACTIVATION RATE — Threshold and Sketch switch on for only 25% of the
+ * ACTIVATION RATE — Threshold and Sketch switch on for only 10% of the
  * rolls that pick them (statement looks, not defaults; the clean slate
  * already swept them off, so a skipped pick stays off) — and the stencil
  * pair is mutually exclusive besides: when the dice pick Threshold and
@@ -842,7 +842,7 @@ interface RandomEffect {
   label: string
   /** Probability the effect actually switches on when picked, 0..1
    *  (absent = always). The rare guests only — Threshold and Sketch land
-   *  at 0.25: statement looks, not defaults. A skipped pick stays off —
+   *  at 0.1: statement looks, not defaults. A skipped pick stays off —
    *  the clean slate already swept the effect. */
   activation?: number
   /** Returns the toast label, or null when nothing could be randomized. */
@@ -2315,10 +2315,11 @@ const COLOR_EFFECTS: RandomEffect[] = [
   }),
   makeEffect<ThresholdFilterConfig>({
     label: 'Threshold',
-    // Rare guest — the stencil lands on only a quarter of the rolls that
-    // pick it (statement look, not default), and it never shares a roll
-    // with Sketch (the other stencil look — see the color-tools roll).
-    activation: 0.25,
+    // Rare guest — the stencil lands on only a tenth of the rolls that
+    // pick it (statement look, not default — the user dialed the rate
+    // down from the old quarter), and it never shares a roll with Sketch
+    // (the other stencil look — see the color-tools roll).
+    activation: 0.1,
     get: (c) => c.thresholdFilter,
     defaults: DEFAULT_STUDIO_CONFIG.thresholdFilter,
     patch: (p) => useStudioStore.getState().patchThresholdFilter(p),
@@ -2384,10 +2385,11 @@ const COLOR_EFFECTS: RandomEffect[] = [
   }),
   makeEffect<SketchFilterConfig>({
     label: 'Sketch',
-    // Rare guest — the pencil lands on only a quarter of the rolls that
-    // pick it (statement look, not default), and it never shares a roll
-    // with Threshold (the other stencil look — see the color-tools roll).
-    activation: 0.25,
+    // Rare guest — the pencil lands on only a tenth of the rolls that
+    // pick it (statement look, not default — the user dialed the rate
+    // down from the old quarter), and it never shares a roll with
+    // Threshold (the other stencil look — see the color-tools roll).
+    activation: 0.1,
     get: (c) => c.sketchFilter,
     defaults: DEFAULT_STUDIO_CONFIG.sketchFilter,
     patch: (p) => useStudioStore.getState().patchSketchFilter(p),
@@ -2598,18 +2600,18 @@ export function randomizeLook(): RandomizeSummary {
   // picture — landed together they'd fight over the same pixels (the
   // pencil painting over the stencil or vice versa), so when the dice
   // pick the pair one of them (coin flip) goes back on the shelf. Both
-  // also carry a 25% activation rate (see applyPicks) — statement looks,
+  // also carry a 10% activation rate (see applyPicks) — statement looks,
   // not defaults.
   const colorCount = Math.floor(Math.random() * 3)
   const colorPicks = pickRandom(COLOR_EFFECTS, colorCount)
   const cutAt = colorPicks.findIndex((e) => e.label === 'Threshold')
   const pencilAt = colorPicks.findIndex((e) => e.label === 'Sketch')
-  applyPicks(
-    cutAt >= 0 && pencilAt >= 0
-      ? colorPicks.filter((_, i) => i !== (Math.random() < 0.5 ? cutAt : pencilAt))
-      : colorPicks,
-    changed,
-  )
+  // The coin flip runs ONCE, before the drop filter — a ternary inside the
+  // filter predicate re-rolled per element, and when the two per-element
+  // coins disagreed BOTH stencil looks survived the "exclusion" and landed
+  // on the same frame (the exact fight this rule exists to stop).
+  const dropAt = cutAt >= 0 && pencilAt >= 0 ? (Math.random() < 0.5 ? cutAt : pencilAt) : -1
+  applyPicks(dropAt >= 0 ? colorPicks.filter((_, i) => i !== dropAt) : colorPicks, changed)
 
   // Filters: 0–2.
   const filterCount = Math.floor(Math.random() * 3)
