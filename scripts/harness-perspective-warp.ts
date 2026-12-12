@@ -6,33 +6,39 @@
  *       skips the whole pass and the layer stays byte-identical), at any
  *       direction; garbage direction falls back to the factory aim
  *   P2  classic transcript — direction 0 is a 1:1 transcription of the
- *       shipped stage-floor formula (pinhole p(y), near-edge k, row pull,
- *       re-center) at the SAME plane angle — and the OLD ceiling's full
- *       tilt (dial 1 at the old 0.66 rad max) lands exactly on the new
- *       dial's 60% mark (0.6·1.1), so the classic look stays on the dial
- *   P3  near-edge contract — the NEAR edge keeps its true width at every
- *       tilt (k normalization): widthAt(near)·W == W (bottom at dir 0,
- *       top at dir 0.5)
- *   P4  parked — the warped shape re-centers: projY(0) + projY(H) == H
- *   P5  in-frame — the full-canvas rect's dest bbox stays inside the
- *       canvas at every tilt × direction × shape (nothing spills)
+ *       fill-normalized stage-floor formula (pinhole p(y), fill k =
+ *       H/span, row pull, re-center) at the SAME plane angle — and the
+ *       full-tilt convergence ratio still reads the documented ~49%
+ *   P3  fill contract — the warped bbox spans the canvas' squashed
+ *       dimension EXACTLY (projY(0,0)≈0, projY(0,H)≈H on the row family:
+ *       the tilt shape touches the top/bottom borders, no letterbox), and
+ *       the near edge runs PAST the canvas width (the stage floor's near
+ *       edge is off-screen) at every tilt
+ *   P4  centered — the warped bbox re-centers: projY(0) + projY(H) == H
+ *   P5  fill overflow — the near-edge row extends past BOTH left/right
+ *       borders (the fill pushes the shape out to the displayed area's
+ *       edges; the canvas clips the spill)
  *   P6  narrowing — the far edge is ALWAYS narrower than the near edge,
  *       monotonically toward it (the stage-floor read, both directions)
  *   P7  slice tiling — the row raster's dest bands share their edges
  *       exactly; full coverage, no gaps/overlaps
  *   P8  slices bounded — 40..144 bands/cells at every canvas size
  *   P9  sideways family (dir 0.25 / 0.75) — the exact column raster: the
- *       near edge keeps its true HEIGHT (heightAt(near)·H == H), projX is
- *       strictly monotonic (no fold), every column stays vertically
- *       centered, and the column bands tile [0, W] with shared edges
+ *       warped bbox spans 0..W horizontally EXACTLY, the near edge's
+ *       height runs past the canvas height, projX is strictly monotonic
+ *       (no fold), every column stays vertically centered, and the
+ *       column bands tile [0, W] with shared edges
  *   P10 mesh continuity — the diagonal raster at a direction ε off a
  *       cardinal reproduces that cardinal's slice map to float noise (no
  *       seam when the Direction dial crosses 0 / 90 / 180 / 270°)
- *   P11 mesh fit — every diagonal (tilt, direction) in a sweep stays
- *       in-frame (the fit-k contract), and a cell's affine reconstructs
- *       its own projected corners (the raster loop's 3-point mapping)
+ *   P11 mesh fill — every diagonal (tilt, direction) in a sweep COVERS
+ *       the canvas (bbox touches/overflows all four borders — the fill-k
+ *       contract), and a cell's affine reconstructs its own projected
+ *       corners (the raster loop's 3-point mapping)
  *   P12 rect warp — the Image style's artwork footprint follows the tilt
- *       on every mode: trapezoid on the row family, in-frame bbox on all
+ *       on every mode: trapezoid on the row family, positive-sized and
+ *       still overlapping the canvas (the fill may push it past the
+ *       borders — the canvas clips)
  *   P13 determinism — same (W, H, tilt, direction) → the same map twice,
  *       every mode
  * And the randomize-look rules over the REAL store (2000 rolls):
@@ -59,7 +65,6 @@ const SHAPES: [number, number][] = [
   [720, 1280],
 ]
 const NEW_MAX = 1.1
-const OLD_MAX = 0.66
 
 /* P1 — identity */
 assert(makePerspectiveMap(1280, 720, 0) === null, 'P1a tilt 0 → null (flat layer)')
@@ -75,10 +80,10 @@ assert(
   'P1f garbage direction falls back to the factory aim (rows)',
 )
 
-/* P2 — the classic stage-floor transcript (direction 0) */
+/* P2 — the fill-normalized stage-floor transcript (direction 0) */
 {
-  // A 1:1 transcription of the shipped formula shape at the same plane
-  // angle — pinhole p(y), near-edge k, row pull, bbox re-center.
+  // A 1:1 transcription of the fill formula shape at the same plane
+  // angle — pinhole p(y), fill k = H/rawSpan, row pull, bbox re-center.
   const W = 832
   const H = 468
   const theta = 0.6 * NEW_MAX
@@ -88,7 +93,8 @@ assert(
   const cx = W / 2
   const d = 2.6 * h
   const p = (y: number): number => d / (d - (y - h) * sin)
-  const k = 1 / p(H)
+  const span = h * cos * (p(0) + p(H))
+  const k = H / span
   const yRaw = (y: number): number => (y - h) * cos * p(y) * k
   const shift = h - (yRaw(0) + yRaw(H)) / 2
   const m = makePerspectiveMap(W, H, 0.6, 0)!
@@ -100,20 +106,17 @@ assert(
     if (m.projY(0, y) !== yRaw(y) + shift) same = false
     if (m.widthAt!(y) !== p(y) * k) same = false
   }
-  assert(same, 'P2a direction 0 is the exact shipped stage-floor formula', '')
-  // The old ceiling's full tilt == the new dial's 60% (0.6·1.1 == 0.66):
-  // the classic maximum look is still on the dial, just further down.
-  const oldTheta = OLD_MAX
-  const oldP = (y: number): number => d / (d - (y - h) * Math.sin(oldTheta))
-  const oldK = 1 / oldP(H)
-  const oldRaw = (y: number): number => (y - h) * Math.cos(oldTheta) * oldP(y) * oldK
-  const oldShift = h - (oldRaw(0) + oldRaw(H)) / 2
-  let classicSame = true
-  for (let y = 1; y < H; y += 11) {
-    if (m.projY(0, y) !== oldRaw(y) + oldShift) classicSame = false
-    if (m.widthAt!(y) !== oldP(y) * oldK) classicSame = false
-  }
-  assert(classicSame, 'P2b old full-tilt look == new dial 60% (the classic stays reachable)', '')
+  assert(same, 'P2a direction 0 is the exact fill-normalized stage-floor formula', '')
+  // The full-tilt far/near convergence ratio is scale-free — the fill
+  // normalization multiplies both edges by the same k, so the documented
+  // ~49% read survives the reframing.
+  const mFull = makePerspectiveMap(W, H, 1, 0)!
+  const ratio = mFull.widthAt!(1) / mFull.widthAt!(H)
+  assert(
+    Math.abs(ratio - 0.49) < 0.01,
+    'P2b full-tilt far/near convergence still ~49% (scale-free under the fill)',
+    `ratio ${ratio.toFixed(3)}`,
+  )
 }
 
 /* P3..P8 — row family geometry across shapes × tilts (both directions) */
@@ -139,14 +142,22 @@ for (const [W, H] of SHAPES) {
         }
         prev = y
       }
-      // P3 near-edge width preserved (bottom at dir 0, top at dir 0.5) —
-      // pinned EXACTLY at the edge row itself (k = 1/p(near)); the row
-      // inside it already reads a hair narrower at the steep end.
+      // P3 fill contract — the warped bbox spans the canvas top-to-bottom
+      // EXACTLY (the tilt-squashed dimension pins to the borders, both
+      // aims: the shape touches the top/bottom edges of the displayed
+      // area instead of floating in a letterbox), and the near edge
+      // (bottom at dir 0, top at dir 0.5) runs PAST the canvas width.
       const nearY = dir === 0 ? H : 0
-      const wNear = m.widthAt!(nearY) * W
-      if (Math.abs(wNear - W) > 1e-6) {
+      if (Math.abs(m.projY(0, 0)) > 0.5 || Math.abs(m.projY(0, H) - H) > 0.5) {
         rowOk = false
-        rowDetail.push(`near width ${wNear.toFixed(1)} ≠ ${W} at t${tilt} d${dir}`)
+        rowDetail.push(
+          `fill span off: ${m.projY(0, 0).toFixed(1)}..${m.projY(0, H).toFixed(1)} vs 0..${H} at t${tilt} d${dir}`,
+        )
+      }
+      const wNear = m.widthAt!(nearY) * W
+      if (wNear < W - 0.5) {
+        rowOk = false
+        rowDetail.push(`near width ${wNear.toFixed(1)} < W at t${tilt} d${dir}`)
       }
       // P4 re-centered — the warped bbox midpoint sits back on the canvas
       // center (projY(0) + projY(H) == H by the shift construction).
@@ -155,18 +166,18 @@ for (const [W, H] of SHAPES) {
         rowOk = false
         rowDetail.push(`bbox midpoint off: ${mid.toFixed(1)} vs ${H} at t${tilt} d${dir}`)
       }
-      // P5 in-frame (full-canvas rect corners)
-      const corners = [
-        [m.projX(0, 0), m.projY(0, 0)],
-        [m.projX(W, 0), m.projY(0, 0)],
-        [m.projX(0, H), m.projY(0, H)],
-        [m.projX(W, H), m.projY(0, H)],
-      ]
-      for (const [x, y] of corners) {
-        if (x < -0.5 || x > W + 0.5 || y < -0.5 || y > H + 0.5) {
-          rowOk = false
-          rowDetail.push(`corner (${x.toFixed(1)},${y.toFixed(1)}) out of ${W}x${H} t${tilt} d${dir}`)
-        }
+      // P5 fill overflow — the near-edge row extends past BOTH left/right
+      // borders (the fill pushes the shape out to the displayed area's
+      // edges; the canvas clips what spills). Even the smallest tilt
+      // overflow past W here (~1.2% at tilt 0.05) and the ramp grows with
+      // the dial.
+      const xL = m.projX(0, nearY)
+      const xR = m.projX(W, nearY)
+      if (!(xL < 0 && xR > W)) {
+        rowOk = false
+        rowDetail.push(
+          `near row not overflowing: ${xL.toFixed(1)}..${xR.toFixed(1)} vs 0..${W} at t${tilt} d${dir}`,
+        )
       }
       // P6 narrowing — the far edge is ALWAYS narrower than the near edge
       // (nearY, above), monotonically toward it (the stage-floor read,
@@ -218,7 +229,7 @@ for (const [W, H] of SHAPES) {
 }
 assert(
   rowOk,
-  'P2–P8 row family: monotonic, near-edge pinned, centered, in-frame, tiled (dir 0 & 0.5)',
+  'P2–P8 row family: monotonic, fill-pinned to the borders, near edge overflowing, tiled (dir 0 & 0.5)',
   rowDetail.slice(0, 3).join(' | '),
 )
 
@@ -245,13 +256,20 @@ for (const [W, H] of SHAPES) {
         }
         prev = x
       }
-      // P9 near-edge HEIGHT preserved (left at dir 0.25, right at 0.75) —
-      // pinned EXACTLY at the edge column itself (k = 1/p(near)).
+      // P9 fill contract — the warped bbox spans 0..W horizontally EXACTLY
+      // (the door turn's squashed dimension pins to the left/right
+      // borders) and the near edge's height runs PAST the canvas height.
       const nearX = dir === 0.25 ? 0 : W
-      const hNear = m.heightAt!(nearX) * H
-      if (Math.abs(hNear - H) > 1e-6) {
+      if (Math.abs(m.projX(0, 0)) > 0.5 || Math.abs(m.projX(W, 0) - W) > 0.5) {
         colOk = false
-        colDetail.push(`near height ${hNear.toFixed(1)} ≠ ${H} at t${tilt} d${dir}`)
+        colDetail.push(
+          `fill span off: ${m.projX(0, 0).toFixed(1)}..${m.projX(W, 0).toFixed(1)} vs 0..${W} at t${tilt} d${dir}`,
+        )
+      }
+      const hNear = m.heightAt!(nearX) * H
+      if (hNear < H - 0.5) {
+        colOk = false
+        colDetail.push(`near height ${hNear.toFixed(1)} < H at t${tilt} d${dir}`)
       }
       // Every column stays vertically centered
       for (let i = 0; i <= 16; i++) {
@@ -263,18 +281,15 @@ for (const [W, H] of SHAPES) {
           break
         }
       }
-      // P5 in-frame corners
-      const corners = [
-        [m.projX(0, 0), m.projY(0, 0)],
-        [m.projX(W, 0), m.projY(W, 0)],
-        [m.projX(0, H), m.projY(0, H)],
-        [m.projX(W, H), m.projY(W, H)],
-      ]
-      for (const [x, y] of corners) {
-        if (x < -0.5 || x > W + 0.5 || y < -0.5 || y > H + 0.5) {
-          colOk = false
-          colDetail.push(`corner (${x.toFixed(1)},${y.toFixed(1)}) out of ${W}x${H} t${tilt} d${dir}`)
-        }
+      // P9 fill overflow — the near column extends past BOTH top/bottom
+      // borders (the sideways fill's spill, mirror of the rows family).
+      const yT = m.projY(nearX, 0)
+      const yB = m.projY(nearX, H)
+      if (!(yT < 0 && yB > H)) {
+        colOk = false
+        colDetail.push(
+          `near column not overflowing: ${yT.toFixed(1)}..${yB.toFixed(1)} vs 0..${H} at t${tilt} d${dir}`,
+        )
       }
       // P6 analog — the far edge is always shorter, monotonically toward
       // the near edge (walking far → near, heightAt never decreases)
@@ -321,7 +336,7 @@ for (const [W, H] of SHAPES) {
 }
 assert(
   colOk,
-  'P9 sideways family: monotonic, near-edge height pinned, columns centered, in-frame, tiled',
+  'P9 sideways family: monotonic, fill-pinned to the borders, near edge overflowing, columns centered, tiled',
   colDetail.slice(0, 3).join(' | '),
 )
 
@@ -370,17 +385,24 @@ for (const [W, H] of SHAPES) {
         [m.projX(0, H), m.projY(0, H)],
         [m.projX(W, H), m.projY(W, H)],
       ]
-      for (const [x, y] of corners) {
-        if (x < -0.5 || x > W + 0.5 || y < -0.5 || y > H + 0.5) {
-          meshOk = false
-          meshDetail.push(`corner (${x.toFixed(1)},${y.toFixed(1)}) out of ${W}x${H} t${tilt} d${dir}`)
-        }
-      }
-      // The warped bbox re-centers on the canvas middle
       const xs = corners.map((c) => c[0])
       const ys = corners.map((c) => c[1])
-      const midX = (Math.min(...xs) + Math.max(...xs)) / 2
-      const midY = (Math.min(...ys) + Math.max(...ys)) / 2
+      // P11 fill — the bbox COVERS the canvas: touches/overflows all four
+      // borders (k = the larger cover ratio by construction), so the
+      // diagonal tilt reaches the displayed area's edges too.
+      const bMinX = Math.min(...xs)
+      const bMaxX = Math.max(...xs)
+      const bMinY = Math.min(...ys)
+      const bMaxY = Math.max(...ys)
+      if (bMinX > 0.5 || bMaxX < W - 0.5 || bMinY > 0.5 || bMaxY < H - 0.5) {
+        meshOk = false
+        meshDetail.push(
+          `bbox not covering canvas: ${bMinX.toFixed(1)},${bMinY.toFixed(1)}..${bMaxX.toFixed(1)},${bMaxY.toFixed(1)} vs 0,0..${W},${H} at t${tilt} d${dir}`,
+        )
+      }
+      // The warped bbox re-centers on the canvas middle
+      const midX = (bMinX + bMaxX) / 2
+      const midY = (bMinY + bMaxY) / 2
       if (Math.abs(midX - W / 2) > W * 0.001 || Math.abs(midY - H / 2) > H * 0.001) {
         meshOk = false
         meshDetail.push(`bbox midpoint off at ${W}x${H} t${tilt} d${dir}`)
@@ -399,7 +421,7 @@ for (const [W, H] of SHAPES) {
 }
 assert(
   meshOk,
-  'P11 mesh sweep: in-frame, re-centered, grid tiles the canvas, cells bounded',
+  'P11 mesh sweep: covers the canvas, re-centered, grid tiles the canvas, cells bounded',
   meshDetail.slice(0, 3).join(' | '),
 )
 {
@@ -453,15 +475,25 @@ assert(
     'P12a warped rect is a trapezoid on the row family (near edge wider)',
     `bottom ${bottomSpread.toFixed(0)} vs top ${topSpread.toFixed(0)}`,
   )
-  let inFrame = true
+  let overlaps = true
   for (const dir of [0, 0.25, 0.5, 0.4, 0.85]) {
     const m = makePerspectiveMap(W, H, 0.7, dir)!
     const r = warpPerspRect(rect, m)
-    if (r.x < -0.5 || r.y < -0.5 || r.x + r.w > W + 0.5 || r.y + r.h > H + 0.5 || r.w <= 0 || r.h <= 0) {
-      inFrame = false
+    if (
+      r.w <= 0 ||
+      r.h <= 0 ||
+      r.x >= W ||
+      r.x + r.w <= 0 ||
+      r.y >= H ||
+      r.y + r.h <= 0
+    ) {
+      overlaps = false
     }
   }
-  assert(inFrame, 'P12b warped rect stays in frame on every mode (rows/cols/mesh)')
+  assert(
+    overlaps,
+    'P12b warped rect stays positive-sized and overlapping the canvas on every mode (the fill may spill past the borders)',
+  )
 }
 
 /* P13 — determinism, every mode */

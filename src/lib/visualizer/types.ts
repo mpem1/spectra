@@ -127,17 +127,22 @@ export interface VisualizerConfig {
    *  the inner spectrum — after orientation/mirror, before the color key and
    *  the filter chain) tips into depth like a stage floor aimed by the
    *  Direction dial: one edge recedes (compresses and narrows toward the
-   *  vanishing point), the near edge keeps its true size, and the whole
-   *  shape re-centers. A sliced keystone (or affine mesh on the diagonals)
-   *  over the layer's own canvas, so it composes with every style, the
-   *  color key, the invert stencil and the filters, and bakes into every
-   *  export. Off (the factory value) the layer draws flat — byte-identical
-   *  to the classic path. */
+   *  vanishing point) while the whole shape GROWS TO FILL the displayed
+   *  area — the fill normalization scales the projection until its bbox
+   *  covers the canvas, touching the borders in the tilt-squashed
+   *  dimension and running past them in the other (a real stage floor's
+   *  near edge is off-screen). A sliced keystone (or affine mesh on the
+   *  diagonals) over the layer's own canvas, so it composes with every
+   *  style, the color key, the invert stencil and the filters, and bakes
+   *  into every export. Off (the factory value) the layer draws flat —
+   *  byte-identical to the classic path. */
   perspectiveEnabled: boolean
   /** The depth tilt 0..1 — how far the layer tips along its direction.
    *  0 = flat plane (an identity warp, skipped entirely), 1 = the full
-   *  ~63° tilt (the far edge at ~49% of the near edge's width). Factory
-   *  0.6 — the dial's full range now sweeps well past the old ceiling. */
+   *  ~63° tilt with the shape filling the displayed area (the far edge at
+   *  ~49% of the near edge's width; the near edge runs past the screen
+   *  borders). Low tilts stay close to the parked layer — the fill ramps
+   *  up with the dial. Factory 0.6. */
   perspectiveTilt: number
   /** The tilt direction 0..1 — which edge dives into depth, around the
    *  layer's center: 0 = the top edge recedes (the classic stage floor),

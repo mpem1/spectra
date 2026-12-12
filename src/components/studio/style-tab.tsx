@@ -1102,9 +1102,10 @@ export function StyleTab() {
         <p className="text-xs leading-relaxed text-zinc-500">
           Tip the whole visualizer into depth — Direction aims the tilt (the far edge can be the
           top, the bottom — the layer swinging toward you — either side, or any diagonal in
-          between) and Depth sets how far it tips, up to a deep ~63° stage floor. Works on every
-          style (bars, wave, the 3D cards, the artwork&apos;s inner spectrum) and bakes into every
-          export.
+          between) and Depth sets how far it tips. The tilt FILLS the displayed area: the shape
+          grows until it touches the screen borders and the near edge runs past them like a real
+          stage floor. Works on every style (bars, wave, the 3D cards, the artwork&apos;s inner
+          spectrum) and bakes into every export.
         </p>
         {/* Tilt into depth — off the layer draws flat (zero cost, byte-identical);
             on, the composed layer tips through the keystone along the direction. */}

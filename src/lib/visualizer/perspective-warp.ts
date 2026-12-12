@@ -27,13 +27,20 @@
  * affine mesh: small cells, each mapped by its own corner-fitted
  * transform.
  *
- * Normalization contract (all directions): the NEAR edge keeps its true
- * size (k = 1/p(near)), the far edge recedes toward the vanishing point
- * (~49% of the near edge's width at full tilt), and the warped bbox
- * re-centers so Position keeps the layer parked. The maps are strictly
- * monotonic (no fold-over — p's denominator stays positive by
- * construction) and tilt 0 is the exact identity — the renderer skips the
- * whole pass and the layer stays byte-identical to the classic draw.
+ * Normalization contract (all directions): the warp FILLS the displayed
+ * area. The projected shape is scaled (uniformly — the perspective stays a
+ * true projection) until its bbox COVERS the canvas: it touches the
+ * borders in the tilt-squashed dimension (the vertical span for the
+ * into-depth/toward-you tilts, the horizontal span for the sideways
+ * turns) and runs PAST the borders in the other (a real stage floor's
+ * near edge runs off-screen). The far edge still recedes toward the
+ * vanishing point (the convergence ratio is scale-free, ~49% of the near
+ * edge's width at full tilt) and the bbox re-centers, so the fill grows
+ * out of the center symmetrically as the dial deepens — at tilt → 0 the
+ * fill scale lands on 1 (the exact identity; the renderer skips the whole
+ * pass and the layer stays byte-identical to the classic draw). The maps
+ * are strictly monotonic (no fold-over — p's denominator stays positive
+ * by construction).
  *
  * Everything here is pure math on (W, H, tilt, direction): deterministic
  * in the live preview and every offline export, and testable without a
@@ -41,9 +48,9 @@
  */
 
 /** The full-tilt plane angle (tilt dial = 1). ~63° — a deep, dramatic
- *  stage floor that still keeps the layer fully in frame (the far edge at
- *  ~49% of the near edge's width, measured at θ = 1.1 with the 2.6
- *  camera). */
+ *  stage floor that FILLS the displayed area (the far edge at ~49% of the
+ *  near edge's width, measured at θ = 1.1 with the 2.6 camera; the fill
+ *  normalization pushes the near edge past the screen borders). */
 const MAX_ANGLE = 1.1
 
 /** Camera distance as a multiple of the tilt axis' half-span (the canvas
@@ -113,11 +120,21 @@ export function makePerspectiveMap(
     const s = nearBottom ? 1 : -1
     const d = CAMERA_D * cy
     const p = (y: number): number => d / (d - (y - cy) * s * sinA)
-    // The near (bottom for 0, top for 0.5) edge keeps its true width.
-    const k = 1 / p(nearBottom ? H : 0)
+    // FILL normalization: the tilt squashes the plane's vertical span
+    // (cosA foreshortening), so the vertical is the binding dimension —
+    // k = H / rawSpan scales the projection back up until the warped bbox
+    // spans the canvas top-to-bottom EXACTLY, and the near edge (whose
+    // pinhole factor is the largest) runs past the left/right borders like
+    // a real stage floor. rawSpan = cy·cosA·(p(0)+p(H)) — the no-k span of
+    // yRaw — lands on H as tilt → 0, so k → 1 and the fill grows out of
+    // the identity smoothly with the dial. Same formula for both aims (the
+    // span is aim-symmetric; only the s sign flips inside p).
+    const span = cy * cosA * (p(0) + p(H))
+    const k = H / span
     const yRaw = (y: number): number => (y - cy) * cosA * p(y) * k
-    // Re-center the warped bbox on the canvas center so the tilted shape
-    // stays parked where Position put it.
+    // Re-center the warped bbox on the canvas center (span·k == H by
+    // construction, so this lands on ~0 — kept for float robustness and
+    // symmetry with the mesh family).
     const shift = cy - (yRaw(0) + yRaw(H)) / 2
     return {
       mode: 'rows',
@@ -138,7 +155,12 @@ export function makePerspectiveMap(
     const s = nearLeft ? -1 : 1
     const d = CAMERA_D * cx
     const p = (x: number): number => d / (d - (x - cx) * s * sinA)
-    const k = 1 / p(nearLeft ? 0 : W)
+    // FILL normalization, sideways mirror of the rows family: the door
+    // turn squashes the HORIZONTAL span, so k = W / rawSpan pins the
+    // warped bbox to the left/right borders exactly and the near edge
+    // runs past the top/bottom ones.
+    const hspan = cx * cosA * (p(0) + p(W))
+    const k = W / hspan
     const xRaw = (x: number): number => (x - cx) * cosA * p(x) * k
     const shift = cx - (xRaw(0) + xRaw(W)) / 2
     return {
@@ -179,13 +201,15 @@ export function makePerspectiveMap(
     const yp = Y * cosA + uy * u * oneMinus
     return cy + yp * (d / (d - depth(x, y)))
   }
-  // Fit + re-center: scale k so the projected corner bbox stays inside the
-  // canvas (never magnified past the layer's parked size), then slide the
-  // bbox midpoint back onto the canvas center. The projected edges are
-  // monotonic, so the four corners bound the whole shape. At the
-  // cardinal boundaries this reduces EXACTLY to the slice families' k
-  // (the width fit is the binding constraint there) — no seam when the
-  // dial crosses a cardinal.
+  // Fill + re-center: scale k so the projected corner bbox COVERS the
+  // canvas — k = the larger of the two cover ratios, so the bbox touches
+  // the borders in its binding dimension and runs past them in the other
+  // (the same fill the slice families reach analytically) — then slide
+  // the bbox midpoint back onto the canvas center. The projected edges
+  // are monotonic, so the four corners bound the whole shape. At the
+  // cardinal boundaries this reduces EXACTLY to the slice families' fill
+  // k (the squashed-span ratio is the binding constraint there) — no
+  // seam when the dial crosses a cardinal.
   let minX = Infinity
   let maxX = -Infinity
   let minY = Infinity
@@ -203,7 +227,7 @@ export function makePerspectiveMap(
     if (ry < minY) minY = ry
     if (ry > maxY) maxY = ry
   }
-  const k = Math.min(1, W / (maxX - minX), H / (maxY - minY))
+  const k = Math.max(W / (maxX - minX), H / (maxY - minY))
   const shiftX = (cx - (minX + maxX) / 2) * k
   const shiftY = (cy - (minY + maxY) / 2) * k
   const meshCols = Math.min(28, Math.max(10, Math.round(W / 36)))
@@ -220,8 +244,9 @@ export function makePerspectiveMap(
 
 /** The on-screen bbox of a source rect under the warp — the Image style's
  *  artwork footprint (imageVizRect) rides the tilt so the camcorder's
- *  tape-frame anchor follows the tilted picture. The rect maps to a quad;
- *  the anchor only needs its bounds. */
+ *  tape-frame anchor follows the tilted picture (which the fill
+ *  normalization may push past the canvas borders — the caller clips).
+ *  The rect maps to a quad; the anchor only needs its bounds. */
 export function warpPerspRect(
   rect: { x: number; y: number; w: number; h: number },
   map: PerspectiveMap,
