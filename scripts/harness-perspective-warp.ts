@@ -22,7 +22,7 @@
  *       monotonically toward it (the stage-floor read, both directions)
  *   P7  slice tiling — the row raster's dest bands share their edges
  *       exactly; full coverage, no gaps/overlaps
- *   P8  slices bounded — 40..144 bands/cells at every canvas size
+ *   P8  slices bounded — ~1px bands (160..1080) at every canvas size
  *   P9  sideways family (dir 0.25 / 0.75) — the exact column raster: the
  *       warped bbox spans 0..W horizontally EXACTLY, the near edge's
  *       height runs past the canvas height, projX is strictly monotonic
@@ -227,10 +227,12 @@ for (const [W, H] of SHAPES) {
         }
         prevEdge = edge
       }
-      // P8 slices bounded
-      if (n < 40 || n > 144) {
+      // P8 slices scaled to the canvas (~1px source bands, 160..1080): the
+      // band-to-band width jog shrinks with the band size, so the tilt's
+      // silhouette staircase hides inside the AA noise at ANY depth.
+      if (n < 160 || n > 1080 || Math.abs(n - Math.min(1080, Math.max(160, Math.round(H)))) > 0) {
         rowOk = false
-        rowDetail.push(`slices ${n} out of bounds at ${W}x${H}`)
+        rowDetail.push(`slices ${n} out of bounds/off formula at ${W}x${H}`)
       }
     }
   }
@@ -335,9 +337,9 @@ for (const [W, H] of SHAPES) {
         }
         prevEdge = edge
       }
-      if (n < 40 || n > 144) {
+      if (n < 160 || n > 1080 || Math.abs(n - Math.min(1080, Math.max(160, Math.round(W)))) > 0) {
         colOk = false
-        colDetail.push(`slices ${n} out of bounds at ${W}x${H}`)
+        colDetail.push(`slices ${n} out of bounds/off formula at ${W}x${H}`)
       }
     }
   }

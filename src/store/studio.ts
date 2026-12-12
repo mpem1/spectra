@@ -1141,6 +1141,14 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
   },
 }))
 
+/** Dev-only debug hook: live access to the store for browser-console probes
+ *  and automated verification (agent-browser). Never present in production
+ *  bundles — tree-shaken by the NODE_ENV guard (and inert outside a browser,
+ *  so the bun-run harnesses that import the store keep working). */
+if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
+  ;(window as unknown as { __studio?: typeof useStudioStore }).__studio = useStudioStore
+}
+
 /** Cooperative cancel handle for the running export (read by the Export tab). */
 export function isExportCancelled(): boolean {
   return exportCancelFlag.cancelled

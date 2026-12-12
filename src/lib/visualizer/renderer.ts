@@ -1141,13 +1141,18 @@ function drawVisualizer(
   // away from that anchor — resize in place, then slide. At the defaults
   // (50 / 50 / 1) the transform is the identity, so classic layouts render
   // pixel-identical to before. Pure math → deterministic in exports.
+  // APPLIED PER PATH below: the flat path bakes it into the style draw as
+  // before; the tilt path FRAMES THE WARPED STAGE with it (stage-then-frame
+  // — see the perspMap comment) instead of baking it into the warp source.
   const zoom = clamp(cfg.scale ?? 1, 0.05, 4)
   const posX = (clamp(cfg.positionX ?? 50, 0, 100) / 100) * W
   const posY = (clamp(cfg.positionY ?? 50, 0, 100) / 100) * H
-  if (zoom !== 1 || posX !== W / 2 || posY !== H / 2) {
-    ctx.translate(posX, posY)
-    ctx.scale(zoom, zoom)
-    ctx.translate(-W / 2, -H / 2)
+  const applyLayout = (c: CanvasRenderingContext2D): void => {
+    if (zoom !== 1 || posX !== W / 2 || posY !== H / 2) {
+      c.translate(posX, posY)
+      c.scale(zoom, zoom)
+      c.translate(-W / 2, -H / 2)
+    }
   }
   // The style dispatch, parameterized by target so the stencil pass can run
   // the EXACT same draws into an offscreen canvas. The vertical-orientation
@@ -1225,49 +1230,45 @@ function drawVisualizer(
     }
   }
   // The Perspective parameter — "Tilt into depth": when on, the composed
-  // style draw (layout transform, orientation rotation and all) lands in an
-  // offscreen canvas, tips into depth through the sliced keystone (or the
-  // affine mesh on diagonal directions — perspective-warp.ts), and blits
-  // back onto the real target in canvas space. Wrapping the dispatch keeps
-  // the warp orthogonal to every style and every downstream path — the
-  // color key and the invert stencil run their own work canvases THROUGH
-  // this dispatch, so they key/stencil the tilted silhouette; the filters
-  // then texture whatever landed. Tilt 0 / the toggle off takes this
-  // branch's early return and stays byte-identical to the classic draw.
+  // style draw lands in an offscreen canvas, tips into depth through the
+  // sliced keystone (or the triangle mesh on diagonal directions —
+  // perspective-warp.ts), and blits back onto the real target FRAMED BY THE
+  // LAYOUT TRANSFORM (stage-then-frame). Wrapping the dispatch keeps the
+  // warp orthogonal to every style and every downstream path — the color
+  // key and the invert stencil run their own work canvases THROUGH this
+  // dispatch, so they key/stencil the tilted silhouette; the filters then
+  // texture whatever landed. Tilt 0 / the toggle off takes this branch's
+  // early return and stays byte-identical to the classic draw.
+  //
+  // STAGE-THEN-FRAME — the tilt's 3D plane is the FULL CANVAS and the
+  // style draws FULL-BLEED into the warp source (the Layout transform is
+  // NOT baked in): the full-resolution stage tips through the keystone
+  // (its near edge running past the borders like a real stage floor), and
+  // Layout's Size/Position then FRAME that stage. This composition is what
+  // kills the parked box for good: every earlier attempt warped the
+  // layer's parked footprint, which either magnified low-resolution
+  // content into a blocky slab (small sizes) or sampled an empty clipped
+  // sliver at edge parks (the visualizer vanished). Here a parked layer
+  // shows a sharp, correctly-keystoned frame of the full-screen stage at
+  // exactly the place and scale the Layout dials chose, and at the factory
+  // framing (50/50/1) the map, the draw and the blit are byte-identical to
+  // the pre-plane full-bleed stage.
   const tilt = cfg.perspectiveEnabled === true ? (cfg.perspectiveTilt ?? 0) : 0
   const direction = cfg.perspectiveEnabled === true ? (cfg.perspectiveDirection ?? 0) : 0
-  // The tilt's 3D plane = the layer's OWN footprint — the layout
-  // transform's image of the canvas, clipped to the canvas (the composed
-  // draw bakes the layout in, so THIS rect is where the visible content
-  // actually lives; a layer parked at 40% size around position 30/30 is a
-  // small rect in the upper-left). The fill then grows THIS rect's
-  // projection over the displayed area: a parked layer fills the screen
-  // exactly like the full-canvas one — no box left behind by Layout's
-  // Size/Position. At the factory layout the rect IS the canvas, so the
-  // classic full-bleed map is byte-identical to the pre-plane formula.
-  const planeX0 = Math.max(posX - (W * zoom) / 2, 0)
-  const planeY0 = Math.max(posY - (H * zoom) / 2, 0)
-  const planeX1 = Math.min(posX + (W * zoom) / 2, W)
-  const planeY1 = Math.min(posY + (H * zoom) / 2, H)
-  const perspMap = makePerspectiveMap(
-    W,
-    H,
-    tilt,
-    direction,
-    planeX1 - planeX0 > 1 && planeY1 - planeY0 > 1
-      ? { x: planeX0, y: planeY0, w: planeX1 - planeX0, h: planeY1 - planeY0 }
-      : { x: 0, y: 0, w: W, h: H },
-  )
+  const perspMap = makePerspectiveMap(W, H, tilt, direction)
   const runStyle = (target: RenderContext): void => {
     if (!perspMap) {
+      // The classic flat look: the layout transform bakes into the style
+      // draw exactly as it always has.
+      applyLayout(target.ctx)
       runStyleDirect(target)
       return
     }
     const TW = target.width
     const TH = target.height
-    // 1 — the exact style draw into a copy of the target (its live
-    // transform AND its baseline alpha carried over, so the layout and the
-    // Transparency baseline behave identically).
+    // 1 — the FULL-BLEED stage draw into a copy of the target (its live
+    // transform — the caller's space, NO layout — and its baseline alpha
+    // carried over, so the Transparency baseline behaves identically).
     const src = getWork('viz:perspSrc', TW, TH)
     const srcCtx = resetWork(src.getContext('2d')!)
     srcCtx.clearRect(0, 0, TW, TH)
@@ -1276,23 +1277,36 @@ function drawVisualizer(
     srcCtx.globalAlpha = target.ctx.globalAlpha
     const srcRc: RenderContext = { ...target, ctx: srcCtx }
     runStyleDirect(srcRc)
-    // 2 — the keystone: slice the composed layer into depth.
+    // 2 — the keystone: slice the full-screen stage into depth.
     const out = getWork('viz:perspDst', TW, TH)
     const outCtx = resetWork(out.getContext('2d')!)
     outCtx.clearRect(0, 0, TW, TH)
     applyPerspectiveWarp(src, outCtx, TW, TH, perspMap)
-    // 3 — blit back in canvas space (the content is already in the
-    // target's pixel coordinates; the layer alpha rides INSIDE the
-    // captured draw, so the blit is opaque). save/restore leaves every
+    // 3 — blit the tilted stage FRAMED BY THE LAYOUT (the stage fills the
+    // canvas; the layout transform parks and scales it — at the factory
+    // framing that composes to the identity and the blit is canvas-space
+    // exactly like the pre-plane path). The layer alpha rides INSIDE the
+    // captured draw, so the blit is opaque; save/restore leaves every
     // caller state (the vertical branch's rotation included) untouched.
     target.ctx.save()
-    target.ctx.setTransform(1, 0, 0, 1, 0, 0)
     target.ctx.globalAlpha = 1
+    applyLayout(target.ctx)
     target.ctx.drawImage(out, 0, 0)
     target.ctx.restore()
-    // The Image style's artwork footprint follows the tilt (the camcorder
-    // tape-frame anchor stays on the picture).
-    if (srcRc.imageVizRect) target.imageVizRect = warpPerspRect(srcRc.imageVizRect, perspMap)
+    // The Image style's artwork footprint follows the tilt AND the framing
+    // (the camcorder tape-frame anchor stays on the picture): the warp
+    // moves the rect in stage space, the layout transform then maps it
+    // into the layer's displayed space (a uniform scale about the anchor
+    // keeps the rect axis-aligned).
+    if (srcRc.imageVizRect) {
+      const wr = warpPerspRect(srcRc.imageVizRect, perspMap)
+      target.imageVizRect = {
+        x: posX + zoom * (wr.x - W / 2),
+        y: posY + zoom * (wr.y - H / 2),
+        w: wr.w * zoom,
+        h: wr.h * zoom,
+      }
+    }
   }
   if (!invert) {
     runStyle(rc)

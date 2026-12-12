@@ -27,32 +27,34 @@
  * affine mesh: small cells, each mapped by its own corner-fitted
  * transform.
  *
- * The plane is the LAYER'S OWN FOOTPRINT, not the whole canvas: the
- * renderer passes the layout transform's image of the canvas rect (the
- * composed draw has Layout's Size/Position baked in, so that rect is
- * where the visible content actually lives — a layer parked at 40% size
- * around position 30/30 is a small rect in the upper-left). The tilt
- * pivots about THE RECT's center and the depth spans THE RECT — so a
- * parked layer reads the full keystone, not a sliver of the canvas'
- * depth gradient. Omitted/garbage plane = the whole canvas (the classic
- * full-bleed layer, every number identical to the original formula).
+ * The plane is THE WHOLE CANVAS: the renderer draws the style FULL-BLEED
+ * (the Layout Size/Position transform is NOT baked into the warp source),
+ * tips the full-resolution stage through the keystone, and the Layout
+ * transform then FRAMES the tilted stage (translate/scale on the blit).
+ * That composition is what keeps the tilt artifact-free at every Layout
+ * combination: a parked layer still warps the full-canvas-resolution
+ * stage (a small frame of a sharp 3D scene — never a blown-up mosaic of
+ * low-resolution content), and at the factory framing the stage fills
+ * the display edge-to-edge exactly like the original full-bleed look.
+ * The optional `plane` argument (the layout rect's image) survives for
+ * geometry tests only — the live renderer no longer passes it; omitted
+ * = the whole canvas, every number identical to the original formula.
  *
  * Normalization contract (all directions, any plane): the warp FILLS the
- * displayed area. The projected PLANE is scaled (uniformly — the
+ * plane's displayed area. The projected PLANE is scaled (uniformly — the
  * perspective stays a true projection) until its bbox COVERS the canvas:
  * it touches the borders in the tilt-squashed dimension (the vertical
  * span for the into-depth/toward-you tilts, the horizontal span for the
  * sideways turns) and runs PAST the borders in the other (a real stage
- * floor's near edge runs off-screen). Wherever Layout parked the layer,
- * its footprint lands on the screen borders — no parked box. The far
- * edge still recedes toward the vanishing point (the convergence ratio
- * is scale-free, ~49% of the near edge's width at full tilt) and the
- * bbox re-centers on the canvas middle. The fill ramps out of the
- * toggle: at the smallest live tilt the plane's projection already pins
- * the borders (k → H/plane-height — the toggle lands straight on the
- * full-screen stage; Depth then only shapes the keystone). The maps are
- * strictly monotonic (no fold-over — p's denominator stays positive by
- * construction).
+ * floor's near edge runs off-screen). At the full-canvas plane the
+ * tilted stage fills the display; Layout's framing then maps it into the
+ * layer's own footprint. The far edge still recedes toward the vanishing
+ * point (the convergence ratio is scale-free, ~49% of the near edge's
+ * width at full tilt) and the bbox re-centers on the canvas middle. The
+ * fill ramps out of the toggle: at the smallest live tilt the projection
+ * already pins the borders (k → 1 — Depth only shapes the keystone).
+ * The maps are strictly monotonic (no fold-over — p's denominator stays
+ * positive by construction).
  *
  * Everything here is pure math on (W, H, tilt, direction, plane):
  * deterministic in the live preview and every offline export, and
@@ -79,6 +81,13 @@ const EPS = 0.004
  *  only ~1e-16 off zero, but the exact paths need the true zero (and the
  *  UI's 0.01 step lands the cardinals exactly). */
 const CARDINAL_EPS = 1e-9
+
+/** The half-pixel bleed shared by the mesh raster: every cell's source rect
+ *  grows half a pixel into its right/bottom neighbor and every triangle's
+ *  clip inflates half a pixel outward from its centroid, so rasterizer
+ *  rounding can never open a hairline seam (the neighbor redraws the shared
+ *  edge with its own exact projection). */
+const MESH_BLEED = 0.5
 
 export type PerspectiveMode = 'rows' | 'cols' | 'mesh'
 
@@ -210,7 +219,12 @@ export function makePerspectiveMap(
       projX: (x, y) => cx + (x - rx) * p(y) * k,
       projY: (x, y) => yRaw(y) + shift,
       widthAt: (y) => p(y) * k,
-      slices: Math.min(144, Math.max(40, Math.round(H / 4))),
+      // ~1px source bands (capped for huge canvases): the band-to-band
+      // width jog that draws the tilt's silhouette staircase shrinks with
+      // the band size — at ≤2px dest bands the staircase hides inside the
+      // canvas' own anti-aliasing noise at ANY depth (the old 144 cap
+      // left visible blocky steps at deep tilts on large layers).
+      slices: Math.min(1080, Math.max(160, Math.round(H))),
     }
   }
 
@@ -238,7 +252,7 @@ export function makePerspectiveMap(
       projX: (x, y) => xRaw(x) + shift,
       projY: (x, y) => cy + (y - ry) * p(x) * k,
       heightAt: (x) => p(x) * k,
-      slices: Math.min(144, Math.max(40, Math.round(W / 4))),
+      slices: Math.min(1080, Math.max(160, Math.round(W))),
     }
   }
 
@@ -346,24 +360,27 @@ export function warpPerspRect(
 /**
  * The warp itself: rasterize the source layer onto dstCtx through the
  * map. dstCtx must be identity-transformed and cleared — the source and
- * dest are both W×H canvas-space pictures (the caller's layout transform
- * is already baked into the source pixels).
+ * dest are both W×H canvas-space pictures (the stage draws full-bleed;
+ * the caller frames the warped result through the Layout transform).
  *
  * rows / cols — the exact slice families: a stack of thin horizontal (or
  * vertical) bands, each stretched by its own depth factor. Adjacent bands
  * share their dest edge by construction (both come from the same
  * i·bandSrc formula), so the raster is seam-free; within a band the
- * across-scale is the band-mid value, which at ≤ H/4 (≤ W/4) band sizes
- * keeps the silhouette's staircase inside the canvas' own anti-aliasing
- * noise.
+ * across-scale is the band-mid value, which at ~1px band sizes keeps the
+ * silhouette's staircase inside the canvas' own anti-aliasing noise at
+ * every depth.
  *
- * mesh — the diagonal raster: a grid of small cells, each drawn through
- * the affine transform that maps its own first three projected corners
- * (the fourth follows within sub-cell error). Adjacent cells share their
- * projected corners exactly, and every cell bleeds half a pixel into its
- * right/bottom neighbor so rasterizer rounding can never open a hairline
- * seam between them (the neighbor redraws over the bleed with its own
- * exact projection).
+ * mesh — the diagonal raster: a grid of small cells, each drawn as TWO
+ * clipped triangles (the standard texture-mapping decomposition — a
+ * perspective quad is not an affine image, so one affine per cell pins
+ * only three corners and the fourth drifts by several pixels at deep
+ * tilts, drawing visible blocky seam lines along the cell grid). Each
+ * triangle pins ITS OWN three corners exactly, so the affine along a
+ * shared edge is the linear interpolation between the same two projected
+ * points on both sides — neighboring cells meet EXACTLY and no seam can
+ * open (each triangle's clip is inflated half a pixel outward so
+ * rasterizer rounding never leaves a hairline gap either).
  */
 export function applyPerspectiveWarp(
   src: HTMLCanvasElement,
@@ -433,36 +450,95 @@ export function applyPerspectiveWarp(
     return
   }
 
-  // Mesh — the diagonal raster.
+  // Mesh — the diagonal raster, two exact triangles per cell.
   const MC = map.meshCols!
   const MR = map.meshRows!
   const cw = W / MC
   const ch = H / MR
-  const BLEED = 0.5
   dstCtx.save()
   for (let j = 0; j < MR; j++) {
     const y0 = j * ch
-    const sh = j < MR - 1 ? ch + BLEED : ch
+    const sh = j < MR - 1 ? ch + MESH_BLEED : ch
     for (let i = 0; i < MC; i++) {
       const x0 = i * cw
-      const sw = i < MC - 1 ? cw + BLEED : cw
-      const x00 = map.projX(x0, y0)
-      const y00 = map.projY(x0, y0)
-      const x10 = map.projX(x0 + cw, y0)
-      const y10 = map.projY(x0 + cw, y0)
-      const x01 = map.projX(x0, y0 + ch)
-      const y01 = map.projY(x0, y0 + ch)
-      // The affine that pins the cell's top-left, top-right and
-      // bottom-left corners to their projections.
-      const a = (x10 - x00) / cw
-      const b = (y10 - y00) / cw
-      const c = (x01 - x00) / ch
-      const dd = (y01 - y00) / ch
-      const e = x00 - a * x0 - c * y0
-      const f = y00 - b * x0 - dd * y0
-      dstCtx.setTransform(a, b, c, dd, e, f)
-      dstCtx.drawImage(src, x0, y0, sw, sh, x0, y0, sw, sh)
+      const sw = i < MC - 1 ? cw + MESH_BLEED : cw
+      // The cell's four projected corners — shared exactly with the
+      // neighboring cells (every cell reads the same projection at the
+      // same source point).
+      const q00x = map.projX(x0, y0)
+      const q00y = map.projY(x0, y0)
+      const q10x = map.projX(x0 + cw, y0)
+      const q10y = map.projY(x0 + cw, y0)
+      const q01x = map.projX(x0, y0 + ch)
+      const q01y = map.projY(x0, y0 + ch)
+      const q11x = map.projX(x0 + cw, y0 + ch)
+      const q11y = map.projY(x0 + cw, y0 + ch)
+      drawProjTri(dstCtx, src, x0, y0, sw, sh, x0, y0, x0 + cw, y0, x0, y0 + ch, q00x, q00y, q10x, q10y, q01x, q01y)
+      drawProjTri(dstCtx, src, x0, y0, sw, sh, x0 + cw, y0, x0 + cw, y0 + ch, x0, y0 + ch, q10x, q10y, q11x, q11y, q01x, q01y)
     }
   }
+  dstCtx.restore()
+}
+
+/** One clipped affine triangle: pin the source triangle (ax..cy) to its
+ *  projected image (qa..qc) through the affine that maps its three
+ *  corners exactly, clip to the triangle (inflated half a pixel outward
+ *  from its centroid so rasterizer rounding never opens a hairline gap
+ *  against the neighbor), and draw the bleed-enlarged source rect. The
+ *  affine along an edge shared with the neighboring triangle interpolates
+ *  between the same two projected points on both sides — the cells meet
+ *  exactly. */
+function drawProjTri(
+  dstCtx: CanvasRenderingContext2D,
+  src: HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  qax: number,
+  qay: number,
+  qbx: number,
+  qby: number,
+  qcx: number,
+  qcy: number,
+): void {
+  const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return
+  const a = ((qbx - qax) * (cy - ay) - (qcx - qax) * (by - ay)) / det
+  const c = ((qcx - qax) * (bx - ax) - (qbx - qax) * (cx - ax)) / det
+  const b = ((qby - qay) * (cy - ay) - (qcy - qay) * (by - ay)) / det
+  const d = ((qcy - qay) * (bx - ax) - (qby - qay) * (cx - ax)) / det
+  if (![a, b, c, d].every(Number.isFinite)) return
+  const e = qax - a * ax - c * ay
+  const f = qay - b * ax - d * ay
+  // The clip triangle, inflated half a pixel outward from its centroid
+  // (the affine stays pinned to the EXACT corners — only the clip
+  // fringe grows, sampling the bleed the enlarged source rect carries).
+  const gx = (ax + bx + cx) / 3
+  const gy = (ay + by + cy) / 3
+  const grow = (x: number, y: number): [number, number] => {
+    const dx = x - gx
+    const dy = y - gy
+    const len = Math.hypot(dx, dy) || 1
+    return [x + (dx / len) * MESH_BLEED, y + (dy / len) * MESH_BLEED]
+  }
+  const [iax, iay] = grow(ax, ay)
+  const [ibx, iby] = grow(bx, by)
+  const [icx, icy] = grow(cx, cy)
+  dstCtx.save()
+  dstCtx.setTransform(a, b, c, d, e, f)
+  dstCtx.beginPath()
+  dstCtx.moveTo(iax, iay)
+  dstCtx.lineTo(ibx, iby)
+  dstCtx.lineTo(icx, icy)
+  dstCtx.closePath()
+  dstCtx.clip()
+  dstCtx.drawImage(src, sx, sy, sw, sh, sx, sy, sw, sh)
   dstCtx.restore()
 }
