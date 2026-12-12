@@ -125,18 +125,27 @@ export interface VisualizerConfig {
   /** "Tilt into depth" — the Layout-adjacent perspective parameter: when on,
    *  the ENTIRE visualizer layer (every style — bars, wave, the 3D cards,
    *  the inner spectrum — after orientation/mirror, before the color key and
-   *  the filter chain) tips back into depth like a stage floor: the top
-   *  edge recedes (compresses and narrows toward the vanishing point), the
-   *  near edge keeps its true width, and the whole shape re-centers. A
-   *  piecewise-sliced keystone over the layer's own canvas, so it composes
-   *  with every style, the color key, the invert stencil and the filters,
-   *  and bakes into every export. Off (the factory value) the layer draws
-   *  flat — byte-identical to the classic path. */
+   *  the filter chain) tips into depth like a stage floor aimed by the
+   *  Direction dial: one edge recedes (compresses and narrows toward the
+   *  vanishing point), the near edge keeps its true size, and the whole
+   *  shape re-centers. A sliced keystone (or affine mesh on the diagonals)
+   *  over the layer's own canvas, so it composes with every style, the
+   *  color key, the invert stencil and the filters, and bakes into every
+   *  export. Off (the factory value) the layer draws flat — byte-identical
+   *  to the classic path. */
   perspectiveEnabled: boolean
-  /** The depth tilt 0..1 — how far the layer tips back. 0 = flat plane
-   *  (an identity warp, skipped entirely), 1 = the full stage-floor tilt
-   *  (top edge at ~62% of the near edge's width). Factory 0.6. */
+  /** The depth tilt 0..1 — how far the layer tips along its direction.
+   *  0 = flat plane (an identity warp, skipped entirely), 1 = the full
+   *  ~63° tilt (the far edge at ~49% of the near edge's width). Factory
+   *  0.6 — the dial's full range now sweeps well past the old ceiling. */
   perspectiveTilt: number
+  /** The tilt direction 0..1 — which edge dives into depth, around the
+   *  layer's center: 0 = the top edge recedes (the classic stage floor),
+   *  0.25 = a sideways turn with the right edge receding, 0.5 = the bottom
+   *  recedes (the layer swings toward you), 0.75 = the left edge recedes,
+   *  and the diagonals in between are true rotations about a slanted
+   *  center axis. Factory 0. */
+  perspectiveDirection: number
   /** Perspective road flow speed 0..1 — how fast the 3D equalizer's bars
    *  stream past the camera (0 = the road stands still, 1 = rush). The
    *  terrain landscape reads it too (its hills roll toward the camera);
@@ -3224,6 +3233,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     // the Style tab's Perspective section (or a roll that landed it).
     perspectiveEnabled: false,
     perspectiveTilt: 0.6,
+    perspectiveDirection: 0,
     flowSpeed: 0.5,
     perspUp: '#ff1f1f',
     perspDown: '#1e6bff',

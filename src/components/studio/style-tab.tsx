@@ -36,6 +36,30 @@ const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] =
   { id: 'imgviz', label: 'Image', icon: ImagePlus },
 ]
 
+/**
+ * The Direction dial's readout — the tilt aimed like a compass around the
+ * layer's center: 0° = the top edge dives into depth, 90° = the right edge,
+ * 180° = the layer swings toward you (the bottom recedes), 270° = the left
+ * edge, with the diagonal sectors named by the corner that recedes. The
+ * dial itself is continuous; the name snaps to the nearest of the eight
+ * 45° sectors.
+ */
+const TILT_DIRECTION_NAMES = [
+  'Into depth',
+  'Top-right back',
+  'Right side back',
+  'Bottom-right back',
+  'Toward you',
+  'Bottom-left back',
+  'Left side back',
+  'Top-left back',
+] as const
+
+function formatTiltDirection(v: number): string {
+  const deg = (((Number.isFinite(v) ? v : 0) % 1) + 1) % 1
+  return TILT_DIRECTION_NAMES[Math.round(deg * 8) % 8]
+}
+
 /** Plain uppercase section label (VISUALIZER / GRADIENT / …) like the reference UI. */
 function SectionLabel({ children, accent }: { children: React.ReactNode; accent?: SectionAccent }) {
   return (
@@ -1072,32 +1096,44 @@ export function StyleTab() {
         ) : null}
       </section>
 
-      {/* Perspective — tip the whole visualizer layer back into depth */}
+      {/* Perspective — tip the whole visualizer layer into depth, any direction */}
       <section className={sectionShell('violet')}>
         <SectionLabel accent="violet">PERSPECTIVE</SectionLabel>
         <p className="text-xs leading-relaxed text-zinc-500">
-          Tip the whole visualizer into depth like a stage floor — the far edge recedes and
-          narrows toward the vanishing point while the near edge keeps its true width. Works on
-          every style (bars, wave, the 3D cards, the artwork&apos;s inner spectrum) and bakes
-          into every export.
+          Tip the whole visualizer into depth — Direction aims the tilt (the far edge can be the
+          top, the bottom — the layer swinging toward you — either side, or any diagonal in
+          between) and Depth sets how far it tips, up to a deep ~63° stage floor. Works on every
+          style (bars, wave, the 3D cards, the artwork&apos;s inner spectrum) and bakes into every
+          export.
         </p>
         {/* Tilt into depth — off the layer draws flat (zero cost, byte-identical);
-            on, the composed layer tips back through the sliced keystone. */}
+            on, the composed layer tips through the keystone along the direction. */}
         <ToggleRow
           label="Tilt into depth"
           checked={visualizer.perspectiveEnabled}
           onCheckedChange={(perspectiveEnabled) => patchVisualizer({ perspectiveEnabled })}
         />
         {visualizer.perspectiveEnabled ? (
-          <SliderRow
-            label="Depth"
-            value={visualizer.perspectiveTilt}
-            min={0}
-            max={1}
-            step={0.01}
-            onChange={(perspectiveTilt) => patchVisualizer({ perspectiveTilt })}
-            format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
-          />
+          <>
+            <SliderRow
+              label="Direction"
+              value={visualizer.perspectiveDirection}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(perspectiveDirection) => patchVisualizer({ perspectiveDirection })}
+              format={formatTiltDirection}
+            />
+            <SliderRow
+              label="Depth"
+              value={visualizer.perspectiveTilt}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(perspectiveTilt) => patchVisualizer({ perspectiveTilt })}
+              format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
+            />
+          </>
         ) : null}
       </section>
 

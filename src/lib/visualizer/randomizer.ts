@@ -24,7 +24,9 @@
  *    Side), the Mirror family (and the offset dials it uncovers), the Glow
  *    switch, the Perspective section's depth tilt (a 50/50 coin and, when
  *    it lands on, a real 20–100% tilt — the flat layer sweeps off the
- *    slate every roll), the perspective Up/Down colors, the Serato colors
+ *    slate every roll — plus a direction roll across the full compass:
+ *    into depth, toward you, either side or any diagonal), the perspective
+ *    Up/Down colors, the Serato colors
  *    pick, the
  *    Dot Sphere card's dot colors / orb face (its paint rolls 50/50 —
  *    random deep color vs. a deep color matched to the Neon dot ramp) /
@@ -963,6 +965,18 @@ const STYLE_DIALS: StyleDial[] = [
     step: 0.05,
     when: (viz) => viz.perspectiveEnabled === true,
   },
+  // ...and the Direction dial it aims with — the full compass, every roll
+  // the coin lands on: into depth, toward you, either sideways turn or any
+  // diagonal between (the warp's mesh raster covers the whole circle, so
+  // no landing is out of range).
+  {
+    label: 'Tilt direction',
+    key: 'perspectiveDirection',
+    min: 0,
+    max: 1,
+    step: 0.01,
+    when: (viz) => viz.perspectiveEnabled === true,
+  },
   {
     label: 'Mirror offset',
     key: 'mirrorOffset',
@@ -1156,9 +1170,11 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   invertOverlap: false,
   // The Perspective section's depth tilt: swept off (the classic flat
   // layer) every roll — it only lands back ON through the shape & motion
-  // coin (see STYLE_FLAGS), like the glow switch.
+  // coin (see STYLE_FLAGS), like the glow switch. The direction sweeps
+  // back to the factory into-depth aim alongside it.
   perspectiveEnabled: false,
   perspectiveTilt: 0.6,
+  perspectiveDirection: 0,
   seratoColors: 'rainbow',
   perspUp: '#ff1f1f',
   perspDown: '#1e6bff',

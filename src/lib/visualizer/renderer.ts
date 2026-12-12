@@ -1226,16 +1226,17 @@ function drawVisualizer(
   }
   // The Perspective parameter — "Tilt into depth": when on, the composed
   // style draw (layout transform, orientation rotation and all) lands in an
-  // offscreen canvas, tips back into depth through the sliced keystone
-  // (perspective-warp.ts), and blits back onto the real target in canvas
-  // space. Wrapping the dispatch keeps the warp orthogonal to every style
-  // and every downstream path — the color key and the invert stencil run
-  // their own work canvases THROUGH this dispatch, so they key/stencil the
-  // tilted silhouette; the filters then texture whatever landed. Tilt 0 /
-  // the toggle off takes this branch's early return and stays byte-identical
-  // to the classic draw.
+  // offscreen canvas, tips into depth through the sliced keystone (or the
+  // affine mesh on diagonal directions — perspective-warp.ts), and blits
+  // back onto the real target in canvas space. Wrapping the dispatch keeps
+  // the warp orthogonal to every style and every downstream path — the
+  // color key and the invert stencil run their own work canvases THROUGH
+  // this dispatch, so they key/stencil the tilted silhouette; the filters
+  // then texture whatever landed. Tilt 0 / the toggle off takes this
+  // branch's early return and stays byte-identical to the classic draw.
   const tilt = cfg.perspectiveEnabled === true ? (cfg.perspectiveTilt ?? 0) : 0
-  const perspMap = makePerspectiveMap(W, H, tilt)
+  const direction = cfg.perspectiveEnabled === true ? (cfg.perspectiveDirection ?? 0) : 0
+  const perspMap = makePerspectiveMap(W, H, tilt, direction)
   const runStyle = (target: RenderContext): void => {
     if (!perspMap) {
       runStyleDirect(target)

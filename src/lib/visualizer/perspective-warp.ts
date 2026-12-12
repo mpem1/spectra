@@ -1,133 +1,273 @@
 /**
- * The Perspective parameter — the whole visualizer layer tipped back into
- * depth (the Style tab's "Tilt into depth").
+ * The Perspective parameter — the whole visualizer layer tipped into depth
+ * along a choosable direction (the Style tab's "Tilt into depth": a
+ * Direction dial plus the Depth dial).
  *
- * The geometry is a classic stage-floor tilt modeled as a real 3D plane
- * rotation projected through a pinhole camera, then rasterized as a
- * piecewise-sliced keystone (the same drawImage-slicing family the
- * wave-warp and glitch filters already use — canvas 2D has no per-pixel
- * perspective, but a plane rotated about the horizontal axis scales BOTH
- * the row height and the row width by ONE depth factor p(y), so a thin
- * enough horizontal slice is an EXACT stretch of that slice):
+ * The geometry models the layer as a real 3D plane rotated about an
+ * IN-PLANE axis through its center, projected through a pinhole camera.
+ * The Direction dial aims that axis: 0 = the classic stage floor (top edge
+ * receding), 0.5 = the mirror look (the bottom recedes — the layer swings
+ * toward you), 0.25/0.75 = sideways turns about the vertical center line,
+ * and everything between is a true slanted-axis rotation. For a plane
+ * point (X, Y) measured from the center and rotation angle A about the
+ * unit axis u = (cos ψ, sin ψ) (Rodrigues):
  *
- *   plane point (x, y) rotated about the horizontal center axis by θ:
- *     y3 = y·cosθ        z3 = y·sinθ
- *   pinhole camera at distance d:
- *     p(y) = d / (d − z3) = d / (d − y·sinθ)
- *     screen x' = cx + (x − cx)·p(y)·k        (per-row horizontal scale)
- *     screen y' = y·cosθ·p(y)·k               (per-row vertical pull)
+ *   x'  = X·cosA + ux·(ux·X + uy·Y)·(1 − cosA)
+ *   y'  = Y·cosA + uy·(ux·X + uy·Y)·(1 − cosA)
+ *   z   = sinA·(ux·Y − uy·X)          (depth toward the camera)
+ *   p   = d / (d − z)                 (pinhole scale)
+ *   screen = center + (x', y')·p·k
  *
- * With k = 1/p(+h) the NEAR (bottom) edge keeps its true width — the tilt
- * compresses and narrows the far (top) edge toward the vanishing point and
- * the whole shape re-centers vertically, so nothing drifts off its parked
- * Position. The map is strictly monotonic in y (no fold-over at any tilt)
- * and tilt 0 is the exact identity — the renderer skips the whole pass and
- * the layer stays byte-identical to the classic draw.
+ * The depth term is a PLANE over the canvas — which is why the two
+ * cardinal families rasterize EXACTLY as thin slices (a whole row or
+ * column shares one depth factor, so a thin slice is an exact stretch —
+ * the same drawImage-slicing family the wave-warp and glitch filters
+ * already use; canvas 2D has no per-pixel perspective). Diagonal
+ * directions vary depth across rows AND columns, so they rasterize as an
+ * affine mesh: small cells, each mapped by its own corner-fitted
+ * transform.
  *
- * Everything here is pure math on (W, H, tilt): deterministic in the live
- * preview and every offline export, and testable without a canvas.
+ * Normalization contract (all directions): the NEAR edge keeps its true
+ * size (k = 1/p(near)), the far edge recedes toward the vanishing point
+ * (~49% of the near edge's width at full tilt), and the warped bbox
+ * re-centers so Position keeps the layer parked. The maps are strictly
+ * monotonic (no fold-over — p's denominator stays positive by
+ * construction) and tilt 0 is the exact identity — the renderer skips the
+ * whole pass and the layer stays byte-identical to the classic draw.
+ *
+ * Everything here is pure math on (W, H, tilt, direction): deterministic
+ * in the live preview and every offline export, and testable without a
+ * canvas.
  */
 
-/** The full-tilt plane angle (tilt dial = 1). ~38° — a strong, readable
- *  stage floor that still keeps the layer fully in frame. */
-const MAX_ANGLE = 0.66
+/** The full-tilt plane angle (tilt dial = 1). ~63° — a deep, dramatic
+ *  stage floor that still keeps the layer fully in frame (the far edge at
+ *  ~49% of the near edge's width, measured at θ = 1.1 with the 2.6
+ *  camera). */
+const MAX_ANGLE = 1.1
 
-/** Camera distance as a multiple of the canvas half-height — sets how
- *  aggressively depth foreshortens. 2.6 keeps the far edge at ~62% of the
- *  near edge's width at full tilt (measured: p(−h)/p(+h) at θ = 0.66). */
+/** Camera distance as a multiple of the tilt axis' half-span (the canvas
+ *  half-height for the into-depth/toward-you tilts, the half-width for the
+ *  sideways turns, their slanted sum for diagonals) — sets how
+ *  aggressively depth foreshortens. */
 const CAMERA_D = 2.6
 
 /** Below this the tilt reads as nothing — treat the warp as off. */
 const EPS = 0.004
 
+/** A direction within this angle of a cardinal (0 / 90 / 180 / 270°) snaps
+ *  to that axis' exact slice raster. The trig of an "exact" cardinal is
+ *  only ~1e-16 off zero, but the exact paths need the true zero (and the
+ *  UI's 0.01 step lands the cardinals exactly). */
+const CARDINAL_EPS = 1e-9
+
+export type PerspectiveMode = 'rows' | 'cols' | 'mesh'
+
 export interface PerspectiveMap {
-  /** Dest x for a source point (CANVAS px coords, y 0..H) — the row's
-   *  horizontal scale about the canvas center, times the near-edge
-   *  normalization. */
-  xDest: (x: number, y: number) => number
-  /** Dest y for a source row (canvas px coords, 0..H). */
-  yDest: (y: number) => number
-  /** The per-row width factor (p·k) — the trapezoid's local width share. */
-  widthAt: (y: number) => number
-  /** The sliced warp's band count (drawImage calls per frame). */
+  mode: PerspectiveMode
+  /** Dest x for a source point (CANVAS px coords, x 0..W, y 0..H). Rows:
+   *  y picks the row's scale; cols: y is ignored; mesh: both matter. */
+  projX: (x: number, y: number) => number
+  /** Dest y for a source point. Rows: x is ignored; cols: x picks the
+   *  column's scale; mesh: both matter. */
+  projY: (x: number, y: number) => number
+  /** Row path — the per-row width factor (p·k); the trapezoid's local
+   *  width share (1 at the near edge). */
+  widthAt?: (y: number) => number
+  /** Col path — the per-column height factor (p·k; 1 at the near edge). */
+  heightAt?: (x: number) => number
+  /** Mesh path — the cell grid the raster loop tiles with. */
+  meshCols?: number
+  meshRows?: number
+  /** drawImage call count per frame (bands or cells). */
   slices: number
 }
 
-/** The perspective row map for a layer canvas W×H at tilt 0..1, or null
- *  when the tilt is the identity (the caller skips the whole pass). All
- *  coordinates in and out are CANVAS pixels (y 0..H) — the centered-plane
- *  math lives inside. */
-export function makePerspectiveMap(W: number, H: number, tilt: number): PerspectiveMap | null {
+/** The perspective map for a layer canvas W×H at tilt 0..1 pointing along
+ *  direction 0..1 (0 = top edge receding), or null when the tilt is the
+ *  identity (the caller skips the whole pass). All coordinates in and out
+ *  are CANVAS pixels — the centered-axis math lives inside. */
+export function makePerspectiveMap(
+  W: number,
+  H: number,
+  tilt: number,
+  direction = 0,
+): PerspectiveMap | null {
   const t = Number.isFinite(tilt) ? Math.min(1, Math.max(0, tilt)) : 0
   if (t <= EPS || W <= 0 || H <= 0) return null
-  const theta = t * MAX_ANGLE
-  const sin = Math.sin(theta)
-  const cos = Math.cos(theta)
-  const h = H / 2
+  const dir = Number.isFinite(direction) ? ((direction % 1) + 1) % 1 : 0
+  const psi = dir * 2 * Math.PI
+  const sinPsi = Math.sin(psi)
+  const cosPsi = Math.cos(psi)
+  const sinA = Math.sin(t * MAX_ANGLE)
+  const cosA = Math.cos(t * MAX_ANGLE)
   const cx = W / 2
-  const d = CAMERA_D * h
-  // Depth factor for a canvas row: the plane rotation measures y from the
-  // horizontal center axis, so canvas rows convert inside.
-  const p = (y: number): number => d / (d - (y - h) * sin)
-  // The near (bottom) edge keeps its true width.
-  const k = 1 / p(H)
-  // Dest rows, then re-center the warped bbox on the canvas center so the
-  // tilted shape stays parked where Position put it.
-  const yRaw = (y: number): number => (y - h) * cos * p(y) * k
-  const top = yRaw(0)
-  const bottom = yRaw(H)
-  const shift = h - (top + bottom) / 2
+  const cy = H / 2
+
+  // Horizontal-axis family — the plane tips about its horizontal center
+  // line (direction 0: bottom near, top receding — the classic stage
+  // floor; 0.5: top near, the layer swinging toward you). One depth
+  // factor per row → exact horizontal slices.
+  if (Math.abs(sinPsi) < CARDINAL_EPS) {
+    const nearBottom = cosPsi > 0
+    const s = nearBottom ? 1 : -1
+    const d = CAMERA_D * cy
+    const p = (y: number): number => d / (d - (y - cy) * s * sinA)
+    // The near (bottom for 0, top for 0.5) edge keeps its true width.
+    const k = 1 / p(nearBottom ? H : 0)
+    const yRaw = (y: number): number => (y - cy) * cosA * p(y) * k
+    // Re-center the warped bbox on the canvas center so the tilted shape
+    // stays parked where Position put it.
+    const shift = cy - (yRaw(0) + yRaw(H)) / 2
+    return {
+      mode: 'rows',
+      projX: (x, y) => cx + (x - cx) * p(y) * k,
+      projY: (x, y) => yRaw(y) + shift,
+      widthAt: (y) => p(y) * k,
+      slices: Math.min(144, Math.max(40, Math.round(H / 4))),
+    }
+  }
+
+  // Vertical-axis family — the plane turns about its vertical center line
+  // like a door (0.25: left edge near, right receding; 0.75: mirrored).
+  // One depth factor per column → exact vertical slices; the columns stay
+  // vertically centered (the rotation axis is vertical) and the warped
+  // bbox re-centers horizontally.
+  if (Math.abs(cosPsi) < CARDINAL_EPS) {
+    const nearLeft = sinPsi > 0
+    const s = nearLeft ? -1 : 1
+    const d = CAMERA_D * cx
+    const p = (x: number): number => d / (d - (x - cx) * s * sinA)
+    const k = 1 / p(nearLeft ? 0 : W)
+    const xRaw = (x: number): number => (x - cx) * cosA * p(x) * k
+    const shift = cx - (xRaw(0) + xRaw(W)) / 2
+    return {
+      mode: 'cols',
+      projX: (x, y) => xRaw(x) + shift,
+      projY: (x, y) => cy + (y - cy) * p(x) * k,
+      heightAt: (x) => p(x) * k,
+      slices: Math.min(144, Math.max(40, Math.round(W / 4))),
+    }
+  }
+
+  // Diagonal directions — the true slanted-axis rotation. The camera sits
+  // at the shared ratio times the depth term's own half-span: exactly the
+  // cardinal cameras at ψ = 0/90/180/270, and fold-safe everywhere (the
+  // depth never reaches the camera: z_max = sinA·span ≤ sin(MAX_ANGLE)·
+  // d / CAMERA_D < d).
+  const ux = cosPsi
+  const uy = sinPsi
+  const span = cy * Math.abs(ux) + cx * Math.abs(uy)
+  const d = CAMERA_D * span
+  const oneMinus = 1 - cosA
+  const depth = (x: number, y: number): number => {
+    const X = x - cx
+    const Y = y - cy
+    return sinA * (ux * Y - uy * X)
+  }
+  const rawX = (x: number, y: number): number => {
+    const X = x - cx
+    const Y = y - cy
+    const u = ux * X + uy * Y
+    const xp = X * cosA + ux * u * oneMinus
+    return cx + xp * (d / (d - depth(x, y)))
+  }
+  const rawY = (x: number, y: number): number => {
+    const X = x - cx
+    const Y = y - cy
+    const u = ux * X + uy * Y
+    const yp = Y * cosA + uy * u * oneMinus
+    return cy + yp * (d / (d - depth(x, y)))
+  }
+  // Fit + re-center: scale k so the projected corner bbox stays inside the
+  // canvas (never magnified past the layer's parked size), then slide the
+  // bbox midpoint back onto the canvas center. The projected edges are
+  // monotonic, so the four corners bound the whole shape. At the
+  // cardinal boundaries this reduces EXACTLY to the slice families' k
+  // (the width fit is the binding constraint there) — no seam when the
+  // dial crosses a cardinal.
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const [x, y] of [
+    [0, 0],
+    [W, 0],
+    [0, H],
+    [W, H],
+  ]) {
+    const rx = rawX(x, y)
+    const ry = rawY(x, y)
+    if (rx < minX) minX = rx
+    if (rx > maxX) maxX = rx
+    if (ry < minY) minY = ry
+    if (ry > maxY) maxY = ry
+  }
+  const k = Math.min(1, W / (maxX - minX), H / (maxY - minY))
+  const shiftX = (cx - (minX + maxX) / 2) * k
+  const shiftY = (cy - (minY + maxY) / 2) * k
+  const meshCols = Math.min(28, Math.max(10, Math.round(W / 36)))
+  const meshRows = Math.min(20, Math.max(8, Math.round(H / 36)))
   return {
-    xDest: (x, y) => cx + (x - cx) * p(y) * k,
-    yDest: (y) => yRaw(y) + shift,
-    widthAt: (y) => p(y) * k,
-    // Thin enough bands that the per-band width step hides inside the
-    // canvas' own anti-aliasing (H/4 ≈ 5px at the preview backing store);
-    // 144 drawImage calls is well inside the wave-warp/glitch family's
-    // per-frame budget.
-    slices: Math.min(144, Math.max(40, Math.round(H / 4))),
+    mode: 'mesh',
+    projX: (x, y) => cx + (rawX(x, y) - cx) * k + shiftX,
+    projY: (x, y) => cy + (rawY(x, y) - cy) * k + shiftY,
+    meshCols,
+    meshRows,
+    slices: meshCols * meshRows,
   }
 }
 
 /** The on-screen bbox of a source rect under the warp — the Image style's
  *  artwork footprint (imageVizRect) rides the tilt so the camcorder's
- *  tape-frame anchor follows the tilted picture. The rect maps to a
- *  trapezoid; the anchor only needs its bounds. */
+ *  tape-frame anchor follows the tilted picture. The rect maps to a quad;
+ *  the anchor only needs its bounds. */
 export function warpPerspRect(
   rect: { x: number; y: number; w: number; h: number },
   map: PerspectiveMap,
 ): { x: number; y: number; w: number; h: number } {
   const corners = [
-    { x: rect.x, y: rect.y },
-    { x: rect.x + rect.w, y: rect.y },
-    { x: rect.x, y: rect.y + rect.h },
-    { x: rect.x + rect.w, y: rect.y + rect.h },
+    [rect.x, rect.y],
+    [rect.x + rect.w, rect.y],
+    [rect.x, rect.y + rect.h],
+    [rect.x + rect.w, rect.y + rect.h],
   ]
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
-  for (const c of corners) {
-    const x = map.xDest(c.x, c.y)
-    const y = map.yDest(c.y)
-    if (x < minX) minX = x
-    if (y < minY) minY = y
-    if (x > maxX) maxX = x
-    if (y > maxY) maxY = y
+  for (const [x, y] of corners) {
+    const px = map.projX(x, y)
+    const py = map.projY(x, y)
+    if (px < minX) minX = px
+    if (py < minY) minY = py
+    if (px > maxX) maxX = px
+    if (py > maxY) maxY = py
   }
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
 }
 
 /**
- * The warp itself: draw the source layer onto dstCtx as a stack of thin
- * horizontal slices, each stretched by its own depth factor. Adjacent
- * slices share their dest edge by construction (both come from the same
- * row map), so the raster is seam-free; within a slice the scale is the
- * row-mid value, which at ≤ H/32 slice heights keeps the silhouette's
- * staircase inside the canvas' own anti-aliasing noise. dstCtx must be
- * identity-transformed and cleared — the source and dest are both W×H
- * canvas-space pictures (the caller's layout transform is already baked
- * into the source pixels).
+ * The warp itself: rasterize the source layer onto dstCtx through the
+ * map. dstCtx must be identity-transformed and cleared — the source and
+ * dest are both W×H canvas-space pictures (the caller's layout transform
+ * is already baked into the source pixels).
+ *
+ * rows / cols — the exact slice families: a stack of thin horizontal (or
+ * vertical) bands, each stretched by its own depth factor. Adjacent bands
+ * share their dest edge by construction (both come from the same
+ * i·bandSrc formula), so the raster is seam-free; within a band the
+ * across-scale is the band-mid value, which at ≤ H/4 (≤ W/4) band sizes
+ * keeps the silhouette's staircase inside the canvas' own anti-aliasing
+ * noise.
+ *
+ * mesh — the diagonal raster: a grid of small cells, each drawn through
+ * the affine transform that maps its own first three projected corners
+ * (the fourth follows within sub-cell error). Adjacent cells share their
+ * projected corners exactly, and every cell bleeds half a pixel into its
+ * right/bottom neighbor so rasterizer rounding can never open a hairline
+ * seam between them (the neighbor redraws over the bleed with its own
+ * exact projection).
  */
 export function applyPerspectiveWarp(
   src: HTMLCanvasElement,
@@ -136,26 +276,91 @@ export function applyPerspectiveWarp(
   H: number,
   map: PerspectiveMap,
 ): void {
-  const n = map.slices
-  const bandSrc = H / n
-  for (let i = 0; i < n; i++) {
-    // Source band edges in canvas coords — both derived from the same
-    // i·bandSrc formula, so adjacent bands share their edge exactly.
-    const y0 = i * bandSrc
-    const y1 = (i + 1) * bandSrc
-    const width = W * map.widthAt((y0 + y1) / 2)
-    const dy0 = map.yDest(y0)
-    const dy1 = map.yDest(y1)
-    dstCtx.drawImage(
-      src,
-      0,
-      y0,
-      W,
-      bandSrc,
-      (W - width) / 2,
-      dy0,
-      width,
-      Math.max(0.01, dy1 - dy0),
-    )
+  if (map.mode === 'rows') {
+    const widthAt = map.widthAt!
+    const n = map.slices
+    const bandSrc = H / n
+    for (let i = 0; i < n; i++) {
+      // Source band edges in canvas coords — both derived from the same
+      // i·bandSrc formula, so adjacent bands share their edge exactly.
+      const y0 = i * bandSrc
+      const y1 = (i + 1) * bandSrc
+      const width = W * widthAt((y0 + y1) / 2)
+      const dy0 = map.projY(0, y0)
+      const dy1 = map.projY(0, y1)
+      dstCtx.drawImage(
+        src,
+        0,
+        y0,
+        W,
+        bandSrc,
+        (W - width) / 2,
+        dy0,
+        width,
+        Math.max(0.01, dy1 - dy0),
+      )
+    }
+    return
   }
+
+  if (map.mode === 'cols') {
+    const n = map.slices
+    const bandSrc = W / n
+    for (let i = 0; i < n; i++) {
+      const x0 = i * bandSrc
+      const x1 = (i + 1) * bandSrc
+      const dx0 = map.projX(x0, 0)
+      const dx1 = map.projX(x1, 0)
+      // The column's vertical span — both edges from the same x0 (the
+      // columns stay centered on the canvas middle; the height carries
+      // the column's depth factor).
+      const dy0 = map.projY(x0, 0)
+      const dy1 = map.projY(x0, H)
+      dstCtx.drawImage(
+        src,
+        x0,
+        0,
+        bandSrc,
+        H,
+        dx0,
+        dy0,
+        Math.max(0.01, dx1 - dx0),
+        Math.max(0.01, dy1 - dy0),
+      )
+    }
+    return
+  }
+
+  // Mesh — the diagonal raster.
+  const MC = map.meshCols!
+  const MR = map.meshRows!
+  const cw = W / MC
+  const ch = H / MR
+  const BLEED = 0.5
+  dstCtx.save()
+  for (let j = 0; j < MR; j++) {
+    const y0 = j * ch
+    const sh = j < MR - 1 ? ch + BLEED : ch
+    for (let i = 0; i < MC; i++) {
+      const x0 = i * cw
+      const sw = i < MC - 1 ? cw + BLEED : cw
+      const x00 = map.projX(x0, y0)
+      const y00 = map.projY(x0, y0)
+      const x10 = map.projX(x0 + cw, y0)
+      const y10 = map.projY(x0 + cw, y0)
+      const x01 = map.projX(x0, y0 + ch)
+      const y01 = map.projY(x0, y0 + ch)
+      // The affine that pins the cell's top-left, top-right and
+      // bottom-left corners to their projections.
+      const a = (x10 - x00) / cw
+      const b = (y10 - y00) / cw
+      const c = (x01 - x00) / ch
+      const dd = (y01 - y00) / ch
+      const e = x00 - a * x0 - c * y0
+      const f = y00 - b * x0 - dd * y0
+      dstCtx.setTransform(a, b, c, dd, e, f)
+      dstCtx.drawImage(src, x0, y0, sw, sh, x0, y0, sw, sh)
+    }
+  }
+  dstCtx.restore()
 }
