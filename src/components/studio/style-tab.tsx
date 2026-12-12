@@ -1072,6 +1072,35 @@ export function StyleTab() {
         ) : null}
       </section>
 
+      {/* Perspective — tip the whole visualizer layer back into depth */}
+      <section className={sectionShell('violet')}>
+        <SectionLabel accent="violet">PERSPECTIVE</SectionLabel>
+        <p className="text-xs leading-relaxed text-zinc-500">
+          Tip the whole visualizer into depth like a stage floor — the far edge recedes and
+          narrows toward the vanishing point while the near edge keeps its true width. Works on
+          every style (bars, wave, the 3D cards, the artwork&apos;s inner spectrum) and bakes
+          into every export.
+        </p>
+        {/* Tilt into depth — off the layer draws flat (zero cost, byte-identical);
+            on, the composed layer tips back through the sliced keystone. */}
+        <ToggleRow
+          label="Tilt into depth"
+          checked={visualizer.perspectiveEnabled}
+          onCheckedChange={(perspectiveEnabled) => patchVisualizer({ perspectiveEnabled })}
+        />
+        {visualizer.perspectiveEnabled ? (
+          <SliderRow
+            label="Depth"
+            value={visualizer.perspectiveTilt}
+            min={0}
+            max={1}
+            step={0.01}
+            onChange={(perspectiveTilt) => patchVisualizer({ perspectiveTilt })}
+            format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
+          />
+        ) : null}
+      </section>
+
       {/* Background */}
       <BackgroundSection />
 

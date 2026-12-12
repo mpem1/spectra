@@ -122,6 +122,21 @@ export interface VisualizerConfig {
    *  24-level feather beyond the tolerance soft-edges the mask so the
    *  boundary fades instead of hard-cutting. */
   keyTolerance: number
+  /** "Tilt into depth" — the Layout-adjacent perspective parameter: when on,
+   *  the ENTIRE visualizer layer (every style — bars, wave, the 3D cards,
+   *  the inner spectrum — after orientation/mirror, before the color key and
+   *  the filter chain) tips back into depth like a stage floor: the top
+   *  edge recedes (compresses and narrows toward the vanishing point), the
+   *  near edge keeps its true width, and the whole shape re-centers. A
+   *  piecewise-sliced keystone over the layer's own canvas, so it composes
+   *  with every style, the color key, the invert stencil and the filters,
+   *  and bakes into every export. Off (the factory value) the layer draws
+   *  flat — byte-identical to the classic path. */
+  perspectiveEnabled: boolean
+  /** The depth tilt 0..1 — how far the layer tips back. 0 = flat plane
+   *  (an identity warp, skipped entirely), 1 = the full stage-floor tilt
+   *  (top edge at ~62% of the near edge's width). Factory 0.6. */
+  perspectiveTilt: number
   /** Perspective road flow speed 0..1 — how fast the 3D equalizer's bars
    *  stream past the camera (0 = the road stands still, 1 = rush). The
    *  terrain landscape reads it too (its hills roll toward the camera);
@@ -3205,6 +3220,10 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     keyColorEnabled: false,
     keyColor: '#000000',
     keyTolerance: 10,
+    // Factory off — the classic flat layer. The depth tilt opts in through
+    // the Style tab's Perspective section (or a roll that landed it).
+    perspectiveEnabled: false,
+    perspectiveTilt: 0.6,
     flowSpeed: 0.5,
     perspUp: '#ff1f1f',
     perspDown: '#1e6bff',

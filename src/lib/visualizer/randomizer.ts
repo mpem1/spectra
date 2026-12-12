@@ -22,7 +22,10 @@
  *    punch), and the
  *    section's picks and switches roll too: Orientation (and the vertical
  *    Side), the Mirror family (and the offset dials it uncovers), the Glow
- *    switch, the perspective Up/Down colors, the Serato colors pick, the
+ *    switch, the Perspective section's depth tilt (a 50/50 coin and, when
+ *    it lands on, a real 20–100% tilt — the flat layer sweeps off the
+ *    slate every roll), the perspective Up/Down colors, the Serato colors
+ *    pick, the
  *    Dot Sphere card's dot colors / orb face (its paint rolls 50/50 —
  *    random deep color vs. a deep color matched to the Neon dot ramp) /
  *    beat swell, and the Image card's inner visualizer, switches, glow &
@@ -949,6 +952,17 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Zoom', key: 'seratoWindow', min: 4, max: 30, step: 1, when: isStyle('serato') },
   { label: 'Strip height', key: 'seratoHeight', min: 0.3, max: 1, step: 0.02, when: isStyle('serato') },
   // Mirror axis (bars / wave / grid with a mirror mode on)
+  // The Perspective section's Depth dial — rolls only when the depth-tilt
+  // coin landed ON (a sub-20% tilt reads as accidental skew, so the roll
+  // window starts at a real tilt; the UI keeps its full 0..1 track).
+  {
+    label: 'Depth tilt',
+    key: 'perspectiveTilt',
+    min: 0.2,
+    max: 1,
+    step: 0.05,
+    when: (viz) => viz.perspectiveEnabled === true,
+  },
   {
     label: 'Mirror offset',
     key: 'mirrorOffset',
@@ -1114,6 +1128,10 @@ interface StyleFlag {
 
 const STYLE_FLAGS: StyleFlag[] = [
   { key: 'glow', factory: true, word: 'glow' },
+  // The Perspective section's stage-floor tilt — every style carries the
+  // parameter, so the coin has no `when` (the dial only rolls when this
+  // lands on — see STYLE_DIALS' Depth tilt window).
+  { key: 'perspectiveEnabled', factory: false, word: 'depth tilt' },
   { key: 'dotSphereBeat', factory: false, word: 'beat swell', when: isStyle('dotsphere') },
   { key: 'imgvizMotion', factory: true, word: 'motion', when: isStyle('imgviz') },
   { key: 'imgvizGlow', factory: true, word: 'edges', when: isStyle('imgviz') },
@@ -1136,6 +1154,11 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   // ever lands back ON through the media-backdrop branch below (the dice
   // flip it 50/50 when an image or video IS the backdrop).
   invertOverlap: false,
+  // The Perspective section's depth tilt: swept off (the classic flat
+  // layer) every roll — it only lands back ON through the shape & motion
+  // coin (see STYLE_FLAGS), like the glow switch.
+  perspectiveEnabled: false,
+  perspectiveTilt: 0.6,
   seratoColors: 'rainbow',
   perspUp: '#ff1f1f',
   perspDown: '#1e6bff',

@@ -59,6 +59,7 @@ import { drawShakeFilter } from './shake-filter'
 import { drawStrobeFilter } from './strobe-filter'
 import { drawDotSphereStyle } from './dot-sphere-style'
 import { getWork, resetWork } from './filter-utils'
+import { applyPerspectiveWarp, makePerspectiveMap, warpPerspRect } from './perspective-warp'
 import {
   applyVizColorKey,
   applyVizColorKeyRestore,
@@ -1151,7 +1152,7 @@ function drawVisualizer(
   // The style dispatch, parameterized by target so the stencil pass can run
   // the EXACT same draws into an offscreen canvas. The vertical-orientation
   // branch rotates the target's own context; everything else is passthrough.
-  const runStyle = (target: RenderContext): void => {
+  const runStyleDirect = (target: RenderContext): void => {
     const tctx = target.ctx
     switch (cfg.style) {
       case 'bars':
@@ -1222,6 +1223,54 @@ function drawVisualizer(
       default:
         break
     }
+  }
+  // The Perspective parameter — "Tilt into depth": when on, the composed
+  // style draw (layout transform, orientation rotation and all) lands in an
+  // offscreen canvas, tips back into depth through the sliced keystone
+  // (perspective-warp.ts), and blits back onto the real target in canvas
+  // space. Wrapping the dispatch keeps the warp orthogonal to every style
+  // and every downstream path — the color key and the invert stencil run
+  // their own work canvases THROUGH this dispatch, so they key/stencil the
+  // tilted silhouette; the filters then texture whatever landed. Tilt 0 /
+  // the toggle off takes this branch's early return and stays byte-identical
+  // to the classic draw.
+  const tilt = cfg.perspectiveEnabled === true ? (cfg.perspectiveTilt ?? 0) : 0
+  const perspMap = makePerspectiveMap(W, H, tilt)
+  const runStyle = (target: RenderContext): void => {
+    if (!perspMap) {
+      runStyleDirect(target)
+      return
+    }
+    const TW = target.width
+    const TH = target.height
+    // 1 — the exact style draw into a copy of the target (its live
+    // transform AND its baseline alpha carried over, so the layout and the
+    // Transparency baseline behave identically).
+    const src = getWork('viz:perspSrc', TW, TH)
+    const srcCtx = resetWork(src.getContext('2d')!)
+    srcCtx.clearRect(0, 0, TW, TH)
+    const t = target.ctx.getTransform()
+    srcCtx.setTransform(t.a, t.b, t.c, t.d, t.e, t.f)
+    srcCtx.globalAlpha = target.ctx.globalAlpha
+    const srcRc: RenderContext = { ...target, ctx: srcCtx }
+    runStyleDirect(srcRc)
+    // 2 — the keystone: slice the composed layer into depth.
+    const out = getWork('viz:perspDst', TW, TH)
+    const outCtx = resetWork(out.getContext('2d')!)
+    outCtx.clearRect(0, 0, TW, TH)
+    applyPerspectiveWarp(src, outCtx, TW, TH, perspMap)
+    // 3 — blit back in canvas space (the content is already in the
+    // target's pixel coordinates; the layer alpha rides INSIDE the
+    // captured draw, so the blit is opaque). save/restore leaves every
+    // caller state (the vertical branch's rotation included) untouched.
+    target.ctx.save()
+    target.ctx.setTransform(1, 0, 0, 1, 0, 0)
+    target.ctx.globalAlpha = 1
+    target.ctx.drawImage(out, 0, 0)
+    target.ctx.restore()
+    // The Image style's artwork footprint follows the tilt (the camcorder
+    // tape-frame anchor stays on the picture).
+    if (srcRc.imageVizRect) target.imageVizRect = warpPerspRect(srcRc.imageVizRect, perspMap)
   }
   if (!invert) {
     runStyle(rc)
