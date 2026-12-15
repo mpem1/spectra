@@ -28,13 +28,22 @@
  *       height runs past the canvas height, projX is strictly monotonic
  *       (no fold), every column stays vertically centered, and the
  *       column bands tile [0, W] with shared edges
- *   P10 mesh continuity — the diagonal raster at a direction ε off a
+ *   P10 diagonal continuity — the diagonal map at a direction ε off a
  *       cardinal reproduces that cardinal's slice map to float noise (no
  *       seam when the Direction dial crosses 0 / 90 / 180 / 270°)
- *   P11 mesh fill — every diagonal (tilt, direction) in a sweep COVERS
- *       the canvas (bbox touches/overflows all four borders — the fill-k
- *       contract), and a cell's affine reconstructs its own projected
- *       corners (the raster loop's 3-point mapping)
+ *   P11 diagonal fill + raster identity — every diagonal (tilt, direction)
+ *       in a sweep COVERS the canvas (bbox touches/overflows all four
+ *       borders — the fill-k contract), the rotated-frame raster params
+ *       bound the rotated canvas, and the rotSlice raster's band warp
+ *       composes back to the map's own projection at sampled points
+ *       (the raster IS the map — no affine-mesh approximation anymore)
+ *   P11b rotSlice snapped tiling — the rotated frame's rounded band edges
+ *       never fold, share their edges exactly, and cover the rotated
+ *       canvas' band axis end to end (the alpha-exact tiling)
+ *   P15 cardinal snapped tiling — the rows/cols raster's rounded dest
+ *       edges never fold, share edges exactly, and span the pinned
+ *       borders 0..H / 0..W on the full-canvas plane (every pixel row
+ *       owned by exactly one band — the alpha-exact composite)
  *   P12 rect warp — the Image style's artwork footprint follows the tilt
  *       on every mode: trapezoid on the row family, positive-sized and
  *       still overlapping the canvas (the fill may push it past the
@@ -376,18 +385,53 @@ assert(
   assert(worst < 1e-6 * W, 'P10b mesh at ε-off 90° == the col map (no seam crossing dir 0.25)', `worst ${worst.toExponential(2)}`)
 }
 
-/* P11 — mesh fit: the diagonal sweep stays in-frame; a cell's affine
-   reconstructs its own projected corners */
+/* P11 — diagonal fill + raster identity: the sweep covers the canvas and
+   the rotSlice raster composes back to the map's projection */
 let meshOk = true
 const meshDetail: string[] = []
 for (const [W, H] of SHAPES) {
   for (const tilt of TILTS) {
     for (const dir of [0.1, 0.3, 0.4, 0.6, 0.7, 0.9]) {
       const m = makePerspectiveMap(W, H, tilt, dir)
-      if (!m || m.mode !== 'mesh') {
+      if (!m || m.mode !== 'rotSlice') {
         meshOk = false
         meshDetail.push(`bad map at ${W}x${H} t${tilt} d${dir}`)
         continue
+      }
+      // The rotated-frame raster params bound the rotated canvas
+      const rotW = Math.ceil(W * Math.abs(Math.cos(dir * 2 * Math.PI)) + H * Math.abs(Math.sin(dir * 2 * Math.PI)))
+      const rotH = Math.ceil(W * Math.abs(Math.sin(dir * 2 * Math.PI)) + H * Math.abs(Math.cos(dir * 2 * Math.PI)))
+      if (m.rotW! < rotW || m.rotH! < rotH || m.rotW! > rotW || m.rotH! > rotH) {
+        meshOk = false
+        meshDetail.push(`rot canvas ${m.rotW}x${m.rotH} != bbox ${rotW}x${rotH} at ${W}x${H} t${tilt} d${dir}`)
+      }
+      if (
+        m.slices !== Math.min(1080, Math.max(160, Math.round(m.rotH!)))
+      ) {
+        meshOk = false
+        meshDetail.push(`rot slices ${m.slices} off formula at ${W}x${H} t${tilt} d${dir}`)
+      }
+      // P11 raster identity — the band warp composes back to the map: for
+      // a source point, the rotated coords (a, b) = (P·u, P·u⊥), the
+      // rotXAt/rotYAt images, rotated back by +ψ, land on projX/projY.
+      const psiV = m.psi!
+      const cosP = Math.cos(psiV)
+      const sinP = Math.sin(psiV)
+      let worst = 0
+      for (let sy = 0; sy <= H; sy += H / 12) {
+        for (let sx = 0; sx <= W; sx += W / 12) {
+          const a = (sx - W / 2) * cosP + (sy - H / 2) * sinP
+          const b = -(sx - W / 2) * sinP + (sy - H / 2) * cosP
+          const qx = m.rotXAt!(a + m.rotW! / 2, b + m.rotH! / 2) - m.rotW! / 2
+          const qy = m.rotYAt!(b + m.rotH! / 2) - m.rotH! / 2
+          const backX = W / 2 + qx * cosP - qy * sinP
+          const backY = H / 2 + qx * sinP + qy * cosP
+          worst = Math.max(worst, Math.abs(backX - m.projX(sx, sy)), Math.abs(backY - m.projY(sx, sy)))
+        }
+      }
+      if (worst > 1e-6 * W) {
+        meshOk = false
+        meshDetail.push(`raster != map (worst ${worst.toExponential(2)}) at ${W}x${H} t${tilt} d${dir}`)
       }
       const corners = [
         [m.projX(0, 0), m.projY(0, 0)],
@@ -417,58 +461,108 @@ for (const [W, H] of SHAPES) {
         meshOk = false
         meshDetail.push(`bbox midpoint off at ${W}x${H} t${tilt} d${dir}`)
       }
-      // The grid tiles the canvas exactly (the raster loop's cell edges)
-      if (Math.abs((W / m.meshCols!) * m.meshCols! - W) > 1e-6 || Math.abs((H / m.meshRows!) * m.meshRows! - H) > 1e-6) {
-        meshOk = false
-        meshDetail.push(`mesh grid doesn't tile at ${W}x${H}`)
-      }
-      if (m.slices !== m.meshCols! * m.meshRows! || m.slices < 80 || m.slices > 560) {
-        meshOk = false
-        meshDetail.push(`mesh cells ${m.slices} out of bounds at ${W}x${H}`)
-      }
     }
   }
 }
 assert(
   meshOk,
-  'P11 mesh sweep: covers the canvas, re-centered, grid tiles the canvas, cells bounded',
+  'P11 diagonal sweep: covers the canvas, re-centered, rot canvas bounded, raster composes back to the map',
   meshDetail.slice(0, 3).join(' | '),
 )
+/* P11b — rotSlice snapped tiling: the rotated frame's rounded band edges
+   never fold, share edges exactly, and cover the band axis end to end */
 {
-  // One cell's affine (the raster loop's math) pins the three corners.
-  const W = 832
-  const H = 468
-  const m = makePerspectiveMap(W, H, 0.7, 0.35)!
-  const MC = m.meshCols!
-  const MR = m.meshRows!
-  const cw = W / MC
-  const ch = H / MR
-  const i = 2
-  const j = 3
-  const x0 = i * cw
-  const y0 = j * ch
-  const x00 = m.projX(x0, y0)
-  const y00 = m.projY(x0, y0)
-  const x10 = m.projX(x0 + cw, y0)
-  const y10 = m.projY(x0 + cw, y0)
-  const x01 = m.projX(x0, y0 + ch)
-  const y01 = m.projY(x0, y0 + ch)
-  const a = (x10 - x00) / cw
-  const b = (y10 - y00) / cw
-  const c = (x01 - x00) / ch
-  const dd = (y01 - y00) / ch
-  const e = x00 - a * x0 - c * y0
-  const f = y00 - b * x0 - dd * y0
-  const ax = (px: number, py: number): number => a * px + c * py + e
-  const ay = (px: number, py: number): number => b * px + dd * py + f
-  const okCorner =
-    Math.abs(ax(x0, y0) - x00) < 1e-9 &&
-    Math.abs(ay(x0, y0) - y00) < 1e-9 &&
-    Math.abs(ax(x0 + cw, y0) - x10) < 1e-9 &&
-    Math.abs(ay(x0 + cw, y0) - y10) < 1e-9 &&
-    Math.abs(ax(x0, y0 + ch) - x01) < 1e-9 &&
-    Math.abs(ay(x0, y0 + ch) - y01) < 1e-9
-  assert(okCorner, 'P11b cell affine pins its own projected corners')
+  let ok = true
+  const detail: string[] = []
+  for (const [W, H] of SHAPES) {
+    for (const tilt of [0.2, 0.6, 1]) {
+      for (const dir of [0.1, 0.35, 0.6, 0.9]) {
+        const m = makePerspectiveMap(W, H, tilt, dir)!
+        const n = m.slices
+        const bandSrc = m.rotH! / n
+        let prev = Math.round(m.rotYAt!(0))
+        const first = prev
+        let last = prev
+        for (let i = 1; i <= n; i++) {
+          const e = Math.round(m.rotYAt!(i * bandSrc))
+          if (e < prev) {
+            ok = false
+            detail.push(`rot band ${i} folds (${e} < ${prev}) at ${W}x${H} t${tilt} d${dir}`)
+            break
+          }
+          prev = e
+          last = e
+        }
+        // The snapped band stack tiles the raster's whole source domain
+        // [0, rotH] — every band drawn or honestly collapsed by rounding,
+        // none lost, and no fold (the alpha-exact tiling's preconditions).
+        const wantFirst = Math.round(m.rotYAt!(0))
+        const wantLast = Math.round(m.rotYAt!(m.rotH!))
+        if (first !== wantFirst || last !== wantLast) {
+          ok = false
+          detail.push(`rot bands ${first}..${last} != raster ends ${wantFirst}..${wantLast} at ${W}x${H} t${tilt} d${dir}`)
+        }
+      }
+    }
+  }
+  assert(ok, 'P11b rotSlice snapped tiling: monotonic, shared edges, band axis covered', detail.slice(0, 3).join(' | '))
+}
+
+/* P15 — cardinal snapped tiling: the rows/cols raster's rounded dest
+   edges never fold, share edges exactly, and span the pinned borders —
+   every pixel row owned by exactly one band (the alpha-exact composite) */
+{
+  let ok = true
+  const detail: string[] = []
+  for (const [W, H] of SHAPES) {
+    for (const tilt of TILTS) {
+      for (const dir of [0, 0.5]) {
+        const m = makePerspectiveMap(W, H, tilt, dir)!
+        const n = m.slices
+        const bandSrc = H / n
+        let prev = Math.round(m.projY(0, 0))
+        const first = prev
+        let last = prev
+        for (let i = 1; i <= n; i++) {
+          const e = Math.round(m.projY(0, i * bandSrc))
+          if (e < prev) {
+            ok = false
+            detail.push(`row band ${i} folds (${e} < ${prev}) at ${W}x${H} t${tilt} d${dir}`)
+            break
+          }
+          prev = e
+          last = e
+        }
+        if (first > 0 || last < H) {
+          ok = false
+          detail.push(`row bands span ${first}..${last} vs 0..${H} at ${W}x${H} t${tilt} d${dir}`)
+        }
+      }
+      for (const dir of [0.25, 0.75]) {
+        const m = makePerspectiveMap(W, H, tilt, dir)!
+        const n = m.slices
+        const bandSrc = W / n
+        let prev = Math.round(m.projX(0, 0))
+        const first = prev
+        let last = prev
+        for (let i = 1; i <= n; i++) {
+          const e = Math.round(m.projX(i * bandSrc, 0))
+          if (e < prev) {
+            ok = false
+            detail.push(`col band ${i} folds (${e} < ${prev}) at ${W}x${H} t${tilt} d${dir}`)
+            break
+          }
+          prev = e
+          last = e
+        }
+        if (first > 0 || last < W) {
+          ok = false
+          detail.push(`col bands span ${first}..${last} vs 0..${W} at ${W}x${H} t${tilt} d${dir}`)
+        }
+      }
+    }
+  }
+  assert(ok, 'P15 rows/cols snapped tiling: monotonic, shared edges, pinned borders covered', detail.slice(0, 3).join(' | '))
 }
 
 /* P12 — rect warp (the imageVizRect anchor) on every mode */

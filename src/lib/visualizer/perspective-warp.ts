@@ -18,14 +18,34 @@
  *   p   = d / (d − z)                 (pinhole scale)
  *   screen = center + (x', y')·p·k
  *
- * The depth term is a PLANE over the canvas — which is why the two
- * cardinal families rasterize EXACTLY as thin slices (a whole row or
- * column shares one depth factor, so a thin slice is an exact stretch —
- * the same drawImage-slicing family the wave-warp and glitch filters
- * already use; canvas 2D has no per-pixel perspective). Diagonal
- * directions vary depth across rows AND columns, so they rasterize as an
- * affine mesh: small cells, each mapped by its own corner-fitted
- * transform.
+ * RASTER CONTRACT — every direction rasterizes as EXACT SLICES, and every
+ * slice edge between abutting draws lands on a WHOLE PIXEL row/column.
+ * The depth term z is constant along lines parallel to the tilt axis u,
+ * so the warp is always a one-dimensional slice family (a thin band
+ * perpendicular to u⊥ shares one depth factor — an exact drawImage
+ * stretch, the same family the wave-warp and glitch filters use):
+ *
+ *   rows / cols — the cardinals slice the canvas directly; diagonals
+ *   ("rotSlice") first rotate the stage by −ψ into a work canvas whose
+ *   band axis IS the depth gradient, run the same ~1px band warp there,
+ *   and rotate back by +ψ. Rotating is a SINGLE full-canvas draw each
+ *   way — one uniform anti-aliased resample, no compositing of partial
+ *   coverages — which replaces the old per-cell affine triangle mesh:
+ *   the exact projection everywhere (no 4th-corner drift), no cell seams,
+ *   no crosshatch.
+ *
+ *   The whole-pixel snapping is what makes the composite alpha-exact.
+ *   Abutting fractional-height bands hand each boundary pixel to TWO
+ *   draws at partial coverage, and source-over compositing multiplies
+ *   the alphas (a = 1 − c1·c2 < 1): the squashed far region turned into
+ *   a translucent mush that let the dark backdrop bleed through as
+ *   banding stripes and a hard seam where the band scale crossed 1px —
+ *   glaring on smooth gradient styles like the blob. With integer band
+ *   edges every pixel row is owned by exactly ONE draw at full coverage;
+ *   the only partial-alpha pixels left are each band's own silhouette
+ *   ends, which is exactly the anti-aliased shape edge. Collapsed bands
+ *   (round to the same pixel) skip — nearest-neighbor decimation, the
+ *   honest look of a squashed plane at ~1px granularity.
  *
  * The plane is THE WHOLE CANVAS: the renderer draws the style FULL-BLEED
  * (the Layout Size/Position transform is NOT baked into the warp source),
@@ -58,7 +78,8 @@
  *
  * Everything here is pure math on (W, H, tilt, direction, plane):
  * deterministic in the live preview and every offline export, and
- * testable without a canvas.
+ * testable without a canvas. applyPerspectiveWarp is the only
+ * canvas-touching piece (plus its two reused rot work canvases).
  */
 
 /** The full-tilt plane angle (tilt dial = 1). ~63° — a deep, dramatic
@@ -82,14 +103,7 @@ const EPS = 0.004
  *  UI's 0.01 step lands the cardinals exactly). */
 const CARDINAL_EPS = 1e-9
 
-/** The half-pixel bleed shared by the mesh raster: every cell's source rect
- *  grows half a pixel into its right/bottom neighbor and every triangle's
- *  clip inflates half a pixel outward from its centroid, so rasterizer
- *  rounding can never open a hairline seam (the neighbor redraws the shared
- *  edge with its own exact projection). */
-const MESH_BLEED = 0.5
-
-export type PerspectiveMode = 'rows' | 'cols' | 'mesh'
+export type PerspectiveMode = 'rows' | 'cols' | 'rotSlice'
 
 /** The layer footprint the tilt models as the 3D plane — canvas pixels.
  *  The renderer passes the layout transform's image of the canvas rect
@@ -105,20 +119,29 @@ export interface PerspectivePlane {
 export interface PerspectiveMap {
   mode: PerspectiveMode
   /** Dest x for a source point (CANVAS px coords, x 0..W, y 0..H). Rows:
-   *  y picks the row's scale; cols: y is ignored; mesh: both matter. */
+   *  y picks the row's scale; cols: y is ignored; rotSlice: both matter. */
   projX: (x: number, y: number) => number
   /** Dest y for a source point. Rows: x is ignored; cols: x picks the
-   *  column's scale; mesh: both matter. */
+   *  column's scale; rotSlice: both matter. */
   projY: (x: number, y: number) => number
   /** Row path — the per-row width factor (p·k); the trapezoid's local
    *  width share (1 at the near edge). */
   widthAt?: (y: number) => number
   /** Col path — the per-column height factor (p·k; 1 at the near edge). */
   heightAt?: (x: number) => number
-  /** Mesh path — the cell grid the raster loop tiles with. */
-  meshCols?: number
-  meshRows?: number
-  /** drawImage call count per frame (bands or cells). */
+  /** rotSlice raster — the diagonal directions' rotated-frame params.
+   *  psi: the tilt-axis angle (the raster rotates the stage in by −psi,
+   *  runs the band warp in the rotated frame, and rotates back by +psi).
+   *  rotW/rotH: the rotated canvas' bounding box (the work canvases).
+   *  rotYAt: dest y (rot-canvas px) for a rotated-frame source row — the
+   *  band edges. rotXAt: dest x for a rotated-frame point — the band's
+   *  along-axis span. */
+  psi?: number
+  rotW?: number
+  rotH?: number
+  rotYAt?: (yRot: number) => number
+  rotXAt?: (xRot: number, yRot: number) => number
+  /** drawImage call count per frame (bands). */
   slices: number
 }
 
@@ -212,7 +235,7 @@ export function makePerspectiveMap(
     const yRaw = (y: number): number => (y - ry) * cosA * p(y) * k
     // Re-center the warped plane bbox on the canvas center (span·k ≥ H
     // with equality on the full-canvas plane — kept for float robustness
-    // and symmetry with the mesh family).
+    // and symmetry with the diagonal family).
     const shift = cy - (yRaw(py0) + yRaw(py0 + ph)) / 2
     return {
       mode: 'rows',
@@ -222,8 +245,7 @@ export function makePerspectiveMap(
       // ~1px source bands (capped for huge canvases): the band-to-band
       // width jog that draws the tilt's silhouette staircase shrinks with
       // the band size — at ≤2px dest bands the staircase hides inside the
-      // canvas' own anti-aliasing noise at ANY depth (the old 144 cap
-      // left visible blocky steps at deep tilts on large layers).
+      // canvas' own anti-aliasing noise at ANY depth.
       slices: Math.min(1080, Math.max(160, Math.round(H))),
     }
   }
@@ -315,15 +337,57 @@ export function makePerspectiveMap(
   const k = Math.max(W / (maxX - minX), H / (maxY - minY))
   const midX = (minX + maxX) / 2
   const midY = (minY + maxY) / 2
-  const meshCols = Math.min(28, Math.max(10, Math.round(W / 36)))
-  const meshRows = Math.min(20, Math.max(8, Math.round(H / 36)))
+
+  // ---- the rotSlice raster frame ----
+  // Rotate the stage by −ψ into a work canvas whose band axis IS the
+  // depth gradient u⊥ = (−sinψ, cosψ): a source point P (from the canvas
+  // center) lands at rotated coords (a, b) = (P·u, P·u⊥) — canvas rotate
+  // by −ψ does exactly that. The depth term is sinA·b, so the rotated
+  // frame's horizontal bands are the exact slice family; run the same
+  // snapped ~1px band warp there and rotate back by +ψ. The raster below
+  // reproduces the map's projection EXACTLY: the map's screen displacement
+  // k·(raw − mid) decomposes along (u, u⊥) as
+  //   along: k·(aRel·p(bRel) − MA')   perp: k·(bRel·cosA·p(bRel) − MB')
+  // with aRel/bRel measured from the plane center and MA'/MB' the plane-
+  // relative bbox midpoint's components — both constant shifts plus the
+  // same per-band pinhole factor p, which is precisely a rows-family warp
+  // in the rotated frame.
+  const absCos = Math.abs(cosPsi)
+  const absSin = Math.abs(sinPsi)
+  const rotW = Math.ceil(W * absCos + H * absSin)
+  const rotH = Math.ceil(W * absSin + H * absCos)
+  // The plane center and the raw bbox midpoint, expressed in rotated
+  // coords (relative offsets from the canvas center / plane center).
+  const dcx = rx - W / 2
+  const dcy = ry - H / 2
+  const aP = dcx * cosPsi + dcy * sinPsi
+  const bP = -dcx * sinPsi + dcy * cosPsi
+  const mdx = midX - rx
+  const mdy = midY - ry
+  const MA = k * (mdx * cosPsi + mdy * sinPsi)
+  const MB = k * (-mdx * sinPsi + mdy * cosPsi)
+  const pAt = (bRel: number): number => d / (d - bRel * sinA)
+  const rotYAt = (yRot: number): number => {
+    const bRel = yRot - rotH / 2 - bP
+    return rotH / 2 + bRel * cosA * pAt(bRel) * k - MB
+  }
+  const rotXAt = (xRot: number, yRot: number): number => {
+    const bRel = yRot - rotH / 2 - bP
+    const aRel = xRot - rotW / 2 - aP
+    return rotW / 2 + aRel * pAt(bRel) * k - MA
+  }
   return {
-    mode: 'mesh',
+    mode: 'rotSlice',
     projX: (x, y) => cx + (rawX(x, y) - midX) * k,
     projY: (x, y) => cy + (rawY(x, y) - midY) * k,
-    meshCols,
-    meshRows,
-    slices: meshCols * meshRows,
+    psi,
+    rotW,
+    rotH,
+    rotYAt,
+    rotXAt,
+    // ~1px source bands over the ROTATED canvas' band axis (capped for
+    // huge canvases) — the same density the cardinals run at.
+    slices: Math.min(1080, Math.max(160, Math.round(rotH))),
   }
 }
 
@@ -357,6 +421,26 @@ export function warpPerspRect(
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
 }
 
+/** The two reused rotated-frame work canvases (module-level — the warp
+ *  runs synchronously per layer draw, so two slots never collide; they
+ *  resize on demand and every use overwrites them completely, which keeps
+ *  the raster deterministic in the live preview and every export). */
+let rotCanvasA: HTMLCanvasElement | null = null
+let rotCanvasB: HTMLCanvasElement | null = null
+function rotWork(slot: 'a' | 'b', w: number, h: number): HTMLCanvasElement {
+  let c = slot === 'a' ? rotCanvasA : rotCanvasB
+  if (!c) {
+    c = document.createElement('canvas')
+    if (slot === 'a') rotCanvasA = c
+    else rotCanvasB = c
+  }
+  if (c.width !== w || c.height !== h) {
+    c.width = w
+    c.height = h
+  }
+  return c
+}
+
 /**
  * The warp itself: rasterize the source layer onto dstCtx through the
  * map. dstCtx must be identity-transformed and cleared — the source and
@@ -364,23 +448,28 @@ export function warpPerspRect(
  * the caller frames the warped result through the Layout transform).
  *
  * rows / cols — the exact slice families: a stack of thin horizontal (or
- * vertical) bands, each stretched by its own depth factor. Adjacent bands
- * share their dest edge by construction (both come from the same
- * i·bandSrc formula), so the raster is seam-free; within a band the
- * across-scale is the band-mid value, which at ~1px band sizes keeps the
- * silhouette's staircase inside the canvas' own anti-aliasing noise at
- * every depth.
+ * vertical) bands, each stretched by its own depth factor, with the
+ * abutting dest edges ROUNDED TO WHOLE PIXELS. Adjacent bands share
+ * their rounded edge by construction (both come from the same
+ * Math.round(map edge) at the same source coordinate), so the raster is
+ * seam-free and — the point of the snapping — ALPHA-EXACT: every pixel
+ * row is drawn by exactly one call at full coverage. Fractional band
+ * edges would hand each boundary pixel to two partial coverages whose
+ * source-over composite loses alpha (1 − c1·c2 < 1), letting the dark
+ * backdrop bleed through as banding stripes and a hard seam in the
+ * squashed far region. A band whose rounded edges collapse skips — the
+ * honest ~1px nearest-neighbor decimation of a squashed plane. Each
+ * band's own left/right (rows) or top/bottom (cols) ends stay fractional:
+ * they are the silhouette, and their anti-aliasing is the shape edge.
  *
- * mesh — the diagonal raster: a grid of small cells, each drawn as TWO
- * clipped triangles (the standard texture-mapping decomposition — a
- * perspective quad is not an affine image, so one affine per cell pins
- * only three corners and the fourth drifts by several pixels at deep
- * tilts, drawing visible blocky seam lines along the cell grid). Each
- * triangle pins ITS OWN three corners exactly, so the affine along a
- * shared edge is the linear interpolation between the same two projected
- * points on both sides — neighboring cells meet EXACTLY and no seam can
- * open (each triangle's clip is inflated half a pixel outward so
- * rasterizer rounding never leaves a hairline gap either).
+ * rotSlice — the diagonal directions: rotate the stage by −psi into a
+ * reused work canvas (ONE uniform anti-aliased resample — no compositing
+ * of partial coverages, so no seams and no alpha loss), run the same
+ * snapped band warp over the rotated frame's band axis (which IS the
+ * depth gradient), and rotate back by +psi. The composed raster
+ * reproduces the map's projection exactly (see makePerspectiveMap) —
+ * with none of the old affine-mesh's per-cell corner drift or clip
+ * crosshatch.
  */
 export function applyPerspectiveWarp(
   src: HTMLCanvasElement,
@@ -390,7 +479,6 @@ export function applyPerspectiveWarp(
   map: PerspectiveMap,
 ): void {
   if (map.mode === 'rows') {
-    const widthAt = map.widthAt!
     const n = map.slices
     const bandSrc = H / n
     for (let i = 0; i < n; i++) {
@@ -398,26 +486,18 @@ export function applyPerspectiveWarp(
       // i·bandSrc formula, so adjacent bands share their edge exactly.
       const y0 = i * bandSrc
       const y1 = (i + 1) * bandSrc
-      // Dest edges straight off the map (projX is affine in x at fixed y,
-      // so the stretch matches the projection exactly — including planes
-      // parked off the canvas center, where the band is NOT canvas-
-      // centered).
+      // Dest edges straight off the map, rounded to WHOLE PIXEL rows —
+      // the alpha-exact tiling (see the doc block). projX is affine in x
+      // at fixed y, so the stretch matches the projection exactly —
+      // including planes parked off the canvas center, where the band is
+      // NOT canvas-centered.
+      const dy0 = Math.round(map.projY(0, y0))
+      const dy1 = Math.round(map.projY(0, y1))
+      if (dy1 <= dy0) continue
       const yMid = (y0 + y1) / 2
       const dx = map.projX(0, yMid)
       const width = map.projX(W, yMid) - dx
-      const dy0 = map.projY(0, y0)
-      const dy1 = map.projY(0, y1)
-      dstCtx.drawImage(
-        src,
-        0,
-        y0,
-        W,
-        bandSrc,
-        dx,
-        dy0,
-        width,
-        Math.max(0.01, dy1 - dy0),
-      )
+      dstCtx.drawImage(src, 0, y0, W, bandSrc, dx, dy0, width, dy1 - dy0)
     }
     return
   }
@@ -428,11 +508,13 @@ export function applyPerspectiveWarp(
     for (let i = 0; i < n; i++) {
       const x0 = i * bandSrc
       const x1 = (i + 1) * bandSrc
-      const dx0 = map.projX(x0, 0)
-      const dx1 = map.projX(x1, 0)
+      const dx0 = Math.round(map.projX(x0, 0))
+      const dx1 = Math.round(map.projX(x1, 0))
+      if (dx1 <= dx0) continue
       // The column's vertical span — both edges from the same x0 (the
       // columns stay centered on the canvas middle; the height carries
-      // the column's depth factor).
+      // the column's depth factor). Fractional: the column's own
+      // top/bottom silhouette, correctly anti-aliased.
       const dy0 = map.projY(x0, 0)
       const dy1 = map.projY(x0, H)
       dstCtx.drawImage(
@@ -450,95 +532,51 @@ export function applyPerspectiveWarp(
     return
   }
 
-  // Mesh — the diagonal raster, two exact triangles per cell.
-  const MC = map.meshCols!
-  const MR = map.meshRows!
-  const cw = W / MC
-  const ch = H / MR
-  dstCtx.save()
-  for (let j = 0; j < MR; j++) {
-    const y0 = j * ch
-    const sh = j < MR - 1 ? ch + MESH_BLEED : ch
-    for (let i = 0; i < MC; i++) {
-      const x0 = i * cw
-      const sw = i < MC - 1 ? cw + MESH_BLEED : cw
-      // The cell's four projected corners — shared exactly with the
-      // neighboring cells (every cell reads the same projection at the
-      // same source point).
-      const q00x = map.projX(x0, y0)
-      const q00y = map.projY(x0, y0)
-      const q10x = map.projX(x0 + cw, y0)
-      const q10y = map.projY(x0 + cw, y0)
-      const q01x = map.projX(x0, y0 + ch)
-      const q01y = map.projY(x0, y0 + ch)
-      const q11x = map.projX(x0 + cw, y0 + ch)
-      const q11y = map.projY(x0 + cw, y0 + ch)
-      drawProjTri(dstCtx, src, x0, y0, sw, sh, x0, y0, x0 + cw, y0, x0, y0 + ch, q00x, q00y, q10x, q10y, q01x, q01y)
-      drawProjTri(dstCtx, src, x0, y0, sw, sh, x0 + cw, y0, x0 + cw, y0 + ch, x0, y0 + ch, q10x, q10y, q11x, q11y, q01x, q01y)
-    }
+  // rotSlice — the diagonal raster: rotate in, snapped band warp, rotate
+  // back. Three compositing-safe stages (single draws + alpha-exact
+  // tiling) — no partial-coverage stacking anywhere.
+  const psi = map.psi!
+  const rotW = map.rotW!
+  const rotH = map.rotH!
+  const rotYAt = map.rotYAt!
+  const rotXAt = map.rotXAt!
+  // 1 — the stage rotated by −psi (the rotated frame's band axis is the
+  //     depth gradient; canvas rotate(−psi) maps a source offset P to
+  //     (P·u, P·u⊥) exactly).
+  const ra = rotWork('a', rotW, rotH)
+  const raCtx = ra.getContext('2d')!
+  raCtx.setTransform(1, 0, 0, 1, 0, 0)
+  raCtx.clearRect(0, 0, rotW, rotH)
+  raCtx.save()
+  raCtx.translate(rotW / 2, rotH / 2)
+  raCtx.rotate(-psi)
+  raCtx.translate(-W / 2, -H / 2)
+  raCtx.drawImage(src, 0, 0)
+  raCtx.restore()
+  // 2 — the snapped band warp over the rotated frame (the rows family
+  //     with the near side at the rotated canvas' bottom).
+  const rb = rotWork('b', rotW, rotH)
+  const rbCtx = rb.getContext('2d')!
+  rbCtx.setTransform(1, 0, 0, 1, 0, 0)
+  rbCtx.clearRect(0, 0, rotW, rotH)
+  const n = map.slices
+  const bandSrc = rotH / n
+  for (let i = 0; i < n; i++) {
+    const y0 = i * bandSrc
+    const y1 = (i + 1) * bandSrc
+    const dy0 = Math.round(rotYAt(y0))
+    const dy1 = Math.round(rotYAt(y1))
+    if (dy1 <= dy0) continue
+    const yMid = (y0 + y1) / 2
+    const xL = rotXAt(0, yMid)
+    const xR = rotXAt(rotW, yMid)
+    rbCtx.drawImage(ra, 0, y0, rotW, bandSrc, xL, dy0, xR - xL, dy1 - dy0)
   }
-  dstCtx.restore()
-}
-
-/** One clipped affine triangle: pin the source triangle (ax..cy) to its
- *  projected image (qa..qc) through the affine that maps its three
- *  corners exactly, clip to the triangle (inflated half a pixel outward
- *  from its centroid so rasterizer rounding never opens a hairline gap
- *  against the neighbor), and draw the bleed-enlarged source rect. The
- *  affine along an edge shared with the neighboring triangle interpolates
- *  between the same two projected points on both sides — the cells meet
- *  exactly. */
-function drawProjTri(
-  dstCtx: CanvasRenderingContext2D,
-  src: HTMLCanvasElement,
-  sx: number,
-  sy: number,
-  sw: number,
-  sh: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-  qax: number,
-  qay: number,
-  qbx: number,
-  qby: number,
-  qcx: number,
-  qcy: number,
-): void {
-  const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
-  if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return
-  const a = ((qbx - qax) * (cy - ay) - (qcx - qax) * (by - ay)) / det
-  const c = ((qcx - qax) * (bx - ax) - (qbx - qax) * (cx - ax)) / det
-  const b = ((qby - qay) * (cy - ay) - (qcy - qay) * (by - ay)) / det
-  const d = ((qcy - qay) * (bx - ax) - (qby - qay) * (cx - ax)) / det
-  if (![a, b, c, d].every(Number.isFinite)) return
-  const e = qax - a * ax - c * ay
-  const f = qay - b * ax - d * ay
-  // The clip triangle, inflated half a pixel outward from its centroid
-  // (the affine stays pinned to the EXACT corners — only the clip
-  // fringe grows, sampling the bleed the enlarged source rect carries).
-  const gx = (ax + bx + cx) / 3
-  const gy = (ay + by + cy) / 3
-  const grow = (x: number, y: number): [number, number] => {
-    const dx = x - gx
-    const dy = y - gy
-    const len = Math.hypot(dx, dy) || 1
-    return [x + (dx / len) * MESH_BLEED, y + (dy / len) * MESH_BLEED]
-  }
-  const [iax, iay] = grow(ax, ay)
-  const [ibx, iby] = grow(bx, by)
-  const [icx, icy] = grow(cx, cy)
+  // 3 — rotate the warped stage back by +psi (one uniform resample).
   dstCtx.save()
-  dstCtx.setTransform(a, b, c, d, e, f)
-  dstCtx.beginPath()
-  dstCtx.moveTo(iax, iay)
-  dstCtx.lineTo(ibx, iby)
-  dstCtx.lineTo(icx, icy)
-  dstCtx.closePath()
-  dstCtx.clip()
-  dstCtx.drawImage(src, sx, sy, sw, sh, sx, sy, sw, sh)
+  dstCtx.translate(W / 2, H / 2)
+  dstCtx.rotate(psi)
+  dstCtx.translate(-rotW / 2, -rotH / 2)
+  dstCtx.drawImage(rb, 0, 0)
   dstCtx.restore()
 }
