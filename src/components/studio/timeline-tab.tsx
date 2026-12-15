@@ -31,11 +31,13 @@ import {
 } from '@/lib/visualizer/look-timeline'
 import {
   AUTOMATABLE_PARAMS,
-  automatableGroups,
+  automatableSections,
+  automationParamId,
   evaluateLaneValue,
   getAutomatableParam,
   newAutomationLaneId,
   sortKeyframes,
+  type AutomationSectionId,
   type AutomatableParam,
 } from '@/lib/visualizer/look-automation'
 import { useStudioStore } from '@/store/studio'
@@ -1327,16 +1329,18 @@ const EMPTY_LANES: AutomationLane[] = []
 
 /**
  * The automation lanes — numeric dials driven over song time by
- * keyframes. Each lane targets ONE Style-tab slider (the Perspective
- * Direction / Depth pair first among them): park the playhead, drop a
- * key, move, drop another — the dial sweeps linearly between keys and
- * holds past the ends. Lanes ride the look timeline's master switch and
- * apply AFTER the look sections, so an automated dial sweeps even inside
- * a section's hold. Like the arrangement strip above, the editor pops
- * out: the compact sidebar card gives the quick glance and the Expand
- * button opens a full-width editor where every lane's strip shares one
- * zoomable, scrubbable ruler — with snapping, keyboard nudges and a
- * transport.
+ * keyframes. Each lane targets ONE slider anywhere in the app (the
+ * Perspective Direction / Depth pair first among them): park the
+ * playhead, drop a key, move, drop another — the dial sweeps linearly
+ * between keys and holds past the ends. The picker splits the dials into
+ * the app's four sections — Style / Color / Filters / Lyrics — matching
+ * the look timeline's tracks. Lanes ride the look timeline's master
+ * switch and apply AFTER the look sections, so an automated dial sweeps
+ * even inside a section's hold. Like the arrangement strip above, the
+ * editor pops out: the compact sidebar card gives the quick glance and
+ * the Expand button opens a full-width editor where every lane's strip
+ * shares one zoomable, scrubbable ruler — with snapping, keyboard
+ * nudges and a transport.
  */
 function AutomationSection({ duration }: { duration: number }) {
   const automations = useStudioStore((s) => s.config.timeline.automations)
@@ -1372,7 +1376,8 @@ function AutomationSection({ duration }: { duration: number }) {
       : null
 
   const dur = Math.max(0.1, duration)
-  const groups = automatableGroups()
+  const sections = automatableSections()
+  const [pickerSection, setPickerSection] = useState<AutomationSectionId | 'all'>('all')
 
   /* ------------------------------- transport -------------------------------- */
 
@@ -1676,10 +1681,11 @@ function AutomationSection({ duration }: { duration: number }) {
       </div>
       <p className="text-[11px] leading-snug text-zinc-600">
         Drive a dial over song time: drop keyframes on a lane&apos;s strip and
-        the dial sweeps between them — perspective direction and depth, size,
-        position, sensitivity and the rest of the Style sliders. Rides the
-        look timeline&apos;s switch above (and bakes into every export). Hit
-        Expand for the full-width editor.
+        the dial sweeps between them — every numeric slider across the
+        Style, Color, Filters and Lyrics sections (perspective direction
+        and depth, the pulse image, sensitivities, sizes, the filter
+        dials). Rides the look timeline&apos;s switch above (and bakes into
+        every export). Hit Expand for the full-width editor.
       </p>
 
       {lanes.length === 0 ? (
@@ -1799,8 +1805,9 @@ function AutomationSection({ duration }: { duration: number }) {
         </p>
       ) : null}
 
-      {/* The picker — every automatable dial, grouped the way the Style
-          tab arranges them; dials that already carry a lane are dimmed. */}
+      {/* The picker — every automatable dial, organized by the app's
+          sections (Style / Color / Filters / Lyrics) and each tab's own
+          card groups; dials that already carry a lane are dimmed. */}
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
         <DialogContent className="dark w-[calc(100vw-2rem)] max-w-md rounded-xl border-zinc-800 bg-zinc-950 p-4 sm:w-full">
           <DialogHeader className="gap-1">
@@ -1814,37 +1821,82 @@ function AutomationSection({ duration }: { duration: number }) {
               add keys along the strip and the dial sweeps between them.
             </DialogDescription>
           </DialogHeader>
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter the dial list by section">
+            <button
+              type="button"
+              aria-pressed={pickerSection === 'all'}
+              onClick={() => setPickerSection('all')}
+              className={cn(
+                'h-7 rounded-md border px-2.5 text-[11px] font-medium transition-colors',
+                pickerSection === 'all'
+                  ? 'border-violet-400/70 bg-violet-500/15 text-violet-200'
+                  : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200',
+              )}
+            >
+              All
+            </button>
+            {sections.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={pickerSection === s.id}
+                onClick={() => setPickerSection(s.id)}
+                className={cn(
+                  'h-7 rounded-md border px-2.5 text-[11px] font-medium transition-colors',
+                  pickerSection === s.id
+                    ? 'border-violet-400/70 bg-violet-500/15 text-violet-200'
+                    : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200',
+                )}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
           <div className="slim-scrollbar max-h-[52vh] space-y-3 overflow-y-auto pr-1">
-            {groups.map((group) => (
-              <div key={group} className="space-y-1">
-                <MicroLabel className="text-zinc-500">{group}</MicroLabel>
-                {AUTOMATABLE_PARAMS.filter((p) => p.group === group).map((p) => {
-                  const taken = lanes.some((l) => l.slice === p.slice && l.key === p.key)
-                  return (
-                    <button
-                      key={p.key}
-                      type="button"
-                      disabled={taken}
-                      aria-label={
-                        taken
-                          ? `${p.label} already has an automation lane`
-                          : `Automate ${p.label} — ${p.hint}`
-                      }
-                      onClick={() => addLane(p)}
-                      className={cn(
-                        'flex w-full flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
-                        taken
-                          ? 'border-zinc-900 bg-zinc-950/60 opacity-45'
-                          : 'border-zinc-800 bg-zinc-900/60 hover:border-violet-500/60 hover:bg-violet-500/10',
-                      )}
-                    >
-                      <span className="text-xs font-medium text-zinc-200">{p.label}</span>
-                      <span className="text-[10px] leading-snug text-zinc-500">
-                        {taken ? 'already automated' : p.hint}
-                      </span>
-                    </button>
-                  )
-                })}
+            {sections
+              .filter((s) => pickerSection === 'all' || s.id === pickerSection)
+              .map((s) => (
+              <div key={s.id} className="space-y-2">
+                {pickerSection === 'all' ? (
+                  <div className="flex items-center gap-2 pt-1" aria-hidden>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-300/90">
+                      {s.label}
+                    </span>
+                    <span className="h-px flex-1 bg-zinc-800" />
+                  </div>
+                ) : null}
+                {s.groups.map((group) => (
+                  <div key={group} className="space-y-1">
+                    <MicroLabel className="text-zinc-500">{group}</MicroLabel>
+                    {AUTOMATABLE_PARAMS.filter((prm) => prm.section === s.id && prm.group === group).map((prm) => {
+                      const taken = lanes.some((l) => l.slice === prm.slice && l.key === prm.key)
+                      return (
+                        <button
+                          key={automationParamId(prm.slice, prm.key)}
+                          type="button"
+                          disabled={taken}
+                          aria-label={
+                            taken
+                              ? `${prm.label} already has an automation lane`
+                              : `Automate ${prm.label} — ${prm.hint}`
+                          }
+                          onClick={() => addLane(prm)}
+                          className={cn(
+                            'flex w-full flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                            taken
+                              ? 'border-zinc-900 bg-zinc-950/60 opacity-45'
+                              : 'border-zinc-800 bg-zinc-900/60 hover:border-violet-500/60 hover:bg-violet-500/10',
+                          )}
+                        >
+                          <span className="text-xs font-medium text-zinc-200">{prm.label}</span>
+                          <span className="text-[10px] leading-snug text-zinc-500">
+                            {taken ? 'already automated' : prm.hint}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                ))}
               </div>
             ))}
           </div>

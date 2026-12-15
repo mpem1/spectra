@@ -2,7 +2,8 @@
  * Look-timeline automation — numeric dials driven over song time by
  * keyframes. Each lane targets ONE numeric field of one config slice
  * (slice + key, e.g. visualizer.perspectiveTilt — the Perspective Depth
- * dial) and sweeps it between its keyframes while the song plays.
+ * dial, or pulseImage.size — the Pulse image's Size dial) and sweeps it
+ * between its keyframes while the song plays.
  *
  * The engine contract is the SAME DETERMINISM as the look sections: the
  * automated value at any moment is a pure function of song time (linear
@@ -16,26 +17,37 @@
  * static dials while the automation lanes keep moving theirs. Muted
  * lanes (enabled: false) hand their dial back untouched.
  *
- * The registry below is the picker's menu: the Style tab's numeric dials
- * (the Perspective Direction / Depth pair first — the reason this feature
- * exists). Content / analysis fields (barCount, smoothing), toggles,
- * colors and enums are deliberately not automatable. Adding more dials
- * later is a data-only change: one entry here and the picker, the editor
- * and the engine all pick it up.
+ * The registry below is the picker's menu, organized by the app's four
+ * sections (Style / Color / Filters / Lyrics — the same split as the
+ * look timeline's tracks). The Perspective Direction / Depth pair leads
+ * the Style list (the reason this feature exists), the Pulse image dials
+ * ride the Style section too, and every tab's numeric dials follow.
+ * Content / analysis fields (barCount, smoothing, lyric lines, title
+ * text), toggles, colors, enums and per-stop gradient handles are
+ * deliberately not automatable. Adding more dials later is a data-only
+ * change: one entry here and the picker, the editor and the engine all
+ * pick it up.
  */
 
 import type { AutomationKeyframe, AutomationLane, StudioConfig } from './types'
 
 /* ------------------------------ the registry --------------------------------- */
 
+/** The app section a dial belongs to — the picker's top-level split and
+ *  the same four tracks the look timeline arranges. */
+export type AutomationSectionId = 'style' | 'color' | 'filters' | 'lyrics'
+
 export interface AutomatableParam {
-  /** The config slice the dial lives in ('visualizer' = the Style tab) */
+  /** The config slice the dial lives in ('visualizer' = the Style tab's
+   *  visualizer, 'pulseImage' = the Pulse image card, 'vhsFilter' = …) */
   slice: string
   /** The numeric field inside the slice */
   key: string
-  /** Picker / lane label */
+  /** Picker / lane label (card-prefixed, so look-alike names disambiguate) */
   label: string
-  /** Picker group heading */
+  /** The app section the dial belongs to */
+  section: AutomationSectionId
+  /** Picker sub-group heading (the card's name on that section's tab) */
   group: string
   /** One-line description shown in the picker */
   hint: string
@@ -48,8 +60,24 @@ export interface AutomatableParam {
 }
 
 const pct = (v: number): string => `${Math.round(v * 100)}%`
+const pct100 = (v: number): string => `${Math.round(v)}%`
+const pctSigned = (v: number): string => `${v > 0 ? '+' : ''}${Math.round(v)}%`
 const num2 = (v: number): string => v.toFixed(2)
 const num1 = (v: number): string => v.toFixed(1)
+const int = (v: number): string => `${Math.round(v)}`
+const px = (v: number): string => `${Math.round(v)}px`
+const px1 = (v: number): string => `${v.toFixed(1)}px`
+const deg = (v: number): string => `${Math.round(v)}°`
+const deg2 = (v: number): string => `${v.toFixed(2)}°`
+const sec1 = (v: number): string => `${v.toFixed(1)}s`
+const sec2 = (v: number): string => `${v.toFixed(2)}s`
+const ms = (v: number): string => `${Math.round(v * 1000)}ms`
+const times1 = (v: number): string => `${v.toFixed(1)}×`
+const times2 = (v: number): string => `${v.toFixed(2)}×`
+/** Halation's diffusion dials read as a share of the frame width. */
+const widthPct1 = (v: number): string => `${(v * 100).toFixed(1)}% of width`
+/** The anaglyph / halftone flip-hold dial spans 0..2 s in its 0..1 track. */
+const holdSec = (v: number): string => `${(v * 2).toFixed(1)}s`
 
 /** The Perspective Direction dial's compass readout — the eight 45°
  *  sectors the style tab names (kept identical here so the automation
@@ -70,349 +98,427 @@ export function formatTiltDirection(v: number): string {
   return TILT_DIRECTION_NAMES[Math.round(deg * 8) % 8]
 }
 
+/* --------------------------- compact entry builders -------------------------- */
+
+interface ParamSpec {
+  key: string
+  label: string
+  hint: string
+  min: number
+  max: number
+  step: number
+  format?: (v: number) => string
+}
+
+/** One dial entry — positional to keep the ~230-row registry scannable:
+ *  key, label, hint, min, max, step, format?. */
+const p = (
+  key: string,
+  label: string,
+  hint: string,
+  min: number,
+  max: number,
+  step: number,
+  format?: (v: number) => string,
+): ParamSpec => ({ key, label, hint, min, max, step, format })
+
+/** Stamps a batch of dial specs with their section / card / config slice. */
+const d = (
+  section: AutomationSectionId,
+  group: string,
+  slice: string,
+  entries: readonly ParamSpec[],
+): AutomatableParam[] =>
+  entries.map((e) => ({ ...e, section, group, slice }))
+
 /**
- * The automatable dials — the Style tab's numeric sliders. Perspective
- * Direction and Depth lead the list (the feature's headline act); the
- * rest follow grouped the way the Style tab arranges them. Every entry
- * carries its dial's exact range/step/format so the automation editor's
- * value slider matches the panel's one-for-one.
+ * The automatable dials — every tab's numeric sliders, organized by the
+ * app's four sections. Perspective Direction and Depth lead the Style
+ * list (the feature's headline act) with the Pulse image riding the same
+ * section; Color / Filters / Lyrics follow in each tab's own card order.
+ * Every entry carries its dial's exact range/step so the automation
+ * editor's value slider matches the panel's one-for-one. (A few of the
+ * panel's wordier readouts — 'Preset', 'Slams only', signed midpoints —
+ * read as plain numbers here: the keyframe editor wants the raw dial
+ * value, and the range/step parity is what matters.)
  */
 export const AUTOMATABLE_PARAMS: readonly AutomatableParam[] = [
+  /* ============================== STYLE ============================== */
   /* Perspective — the depth tilt */
-  {
-    slice: 'visualizer',
-    key: 'perspectiveDirection',
-    label: 'Perspective · Direction',
-    group: 'Perspective (tilt into depth)',
-    hint: 'Which edge dives into depth — a 0..360° compass sweep around the layer',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    format: formatTiltDirection,
-  },
-  {
-    slice: 'visualizer',
-    key: 'perspectiveTilt',
-    label: 'Perspective · Depth',
-    group: 'Perspective (tilt into depth)',
-    hint: 'How far the layer tips — 0% flat to 100% the full keystone',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    format: pct,
-  },
+  ...d('style', 'Perspective (tilt into depth)', 'visualizer', [
+    p('perspectiveDirection', 'Perspective · Direction', 'Which edge dives into depth — a 0..360° compass sweep around the layer', 0, 1, 0.01, formatTiltDirection),
+    p('perspectiveTilt', 'Perspective · Depth', 'How far the layer tips — 0% flat to 100% the full keystone', 0, 1, 0.01, pct),
+  ]),
   /* Layout */
-  {
-    slice: 'visualizer',
-    key: 'positionX',
-    label: 'Layout · Position X',
-    group: 'Layout',
-    hint: 'Where the layer parks horizontally',
-    min: 0,
-    max: 100,
-    step: 1,
-    format: (v) => `${Math.round(v)}%`,
-  },
-  {
-    slice: 'visualizer',
-    key: 'positionY',
-    label: 'Layout · Position Y',
-    group: 'Layout',
-    hint: 'Where the layer parks vertically',
-    min: 0,
-    max: 100,
-    step: 1,
-    format: (v) => `${Math.round(v)}%`,
-  },
-  {
-    slice: 'visualizer',
-    key: 'scale',
-    label: 'Layout · Size',
-    group: 'Layout',
-    hint: 'The layer\'s zoom — pans and grows the whole style',
-    min: 0.1,
-    max: 2.5,
-    step: 0.05,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'keyTolerance',
-    label: 'Layout · Key tolerance',
-    group: 'Layout',
-    hint: 'How far a backdrop pixel may sit from the key color and still carry the layer',
-    min: 0,
-    max: 100,
-    step: 1,
-    format: (v) => (v <= 0.5 ? 'Exact match' : `±${Math.round(v)}`),
-  },
+  ...d('style', 'Layout', 'visualizer', [
+    p('positionX', 'Layout · Position X', 'Where the layer parks horizontally', 0, 100, 1, pct100),
+    p('positionY', 'Layout · Position Y', 'Where the layer parks vertically', 0, 100, 1, pct100),
+    p('scale', 'Layout · Size', "The layer's zoom — pans and grows the whole style", 0.1, 2.5, 0.05, pct),
+    p('keyTolerance', 'Layout · Key tolerance', 'How far a backdrop pixel may sit from the key color and still carry the layer', 0, 100, 1, (v) => (v <= 0.5 ? 'Exact match' : `±${Math.round(v)}`)),
+  ]),
   /* Shape & motion */
-  {
-    slice: 'visualizer',
-    key: 'transparency',
-    label: 'Transparency',
-    group: 'Shape & motion',
-    hint: 'Fades the whole visualizer layer into the background',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'sensitivity',
-    label: 'Sensitivity',
-    group: 'Shape & motion',
-    hint: 'How hard the visualizer punches with the music',
-    min: 0.1,
-    max: 3,
-    step: 0.1,
-    format: num1,
-  },
-  {
-    slice: 'visualizer',
-    key: 'roundness',
-    label: 'Roundness',
-    group: 'Shape & motion',
-    hint: 'Bars from square to pill',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: num2,
-  },
-  {
-    slice: 'visualizer',
-    key: 'gap',
-    label: 'Gap',
-    group: 'Shape & motion',
-    hint: 'The spacing between the bars / points',
-    min: 0,
-    max: 0.8,
-    step: 0.05,
-    format: num2,
-  },
-  {
-    slice: 'visualizer',
-    key: 'mirrorOffset',
-    label: 'Horizon / mirror offset',
-    group: 'Shape & motion',
-    hint: 'The road\'s horizon line (perspective / terrain) or the mirror axis',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'flowSpeed',
-    label: 'Flow speed',
-    group: 'Shape & motion',
-    hint: 'How fast the 3D road streams past the camera (perspective / terrain)',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: num2,
-  },
+  ...d('style', 'Shape & motion', 'visualizer', [
+    p('transparency', 'Transparency', 'Fades the whole visualizer layer into the background', 0, 1, 0.05, pct),
+    p('sensitivity', 'Sensitivity', 'How hard the visualizer punches with the music', 0.1, 3, 0.1, num1),
+    p('roundness', 'Roundness', 'Bars from square to pill', 0, 1, 0.05, num2),
+    p('gap', 'Gap', 'The spacing between the bars / points', 0, 0.8, 0.05, num2),
+    p('mirrorOffset', 'Horizon / mirror offset', "The road's horizon line (perspective / terrain) or the mirror axis", 0, 1, 0.01, pct),
+    p('flowSpeed', 'Flow speed', 'How fast the 3D road streams past the camera (perspective / terrain)', 0, 1, 0.05, num2),
+  ]),
   /* Style-specific dressing */
-  {
-    slice: 'visualizer',
-    key: 'perspTexture',
-    label: 'LED texture',
-    group: 'Style dressing',
-    hint: 'The perspective road\'s ribbed LED pills',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: num2,
-  },
-  {
-    slice: 'visualizer',
-    key: 'perspEcho',
-    label: 'Echo trails',
-    group: 'Style dressing',
-    hint: 'The perspective road\'s ghost history past each bar',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: num2,
-  },
-  {
-    slice: 'visualizer',
-    key: 'perspMirrorDrop',
-    label: 'Road mirror offset',
-    group: 'Style dressing',
-    hint: 'Slides the perspective road\'s wet-street water line lower',
-    min: 0,
-    max: 1,
-    step: 0.01,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'terrainFill',
-    label: 'Terrain fill',
-    group: 'Style dressing',
-    hint: 'Wireframe glow to solid-earth hills',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: num2,
-  },
-  {
-    slice: 'visualizer',
-    key: 'terrainMirrorDrop',
-    label: 'Terrain water line',
-    group: 'Style dressing',
-    hint: 'Sinks / raises the terrain lake (−100% high water … +100% sliver)',
-    min: -1,
-    max: 1,
-    step: 0.01,
-    format: (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`,
-  },
-  {
-    slice: 'visualizer',
-    key: 'sphereSpin',
-    label: 'Sphere spin',
-    group: 'Style dressing',
-    hint: 'How fast the 3D planet turns',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: num2,
-  },
-  {
-    slice: 'visualizer',
-    key: 'sphereQuills',
-    label: 'Sphere quills',
-    group: 'Style dressing',
-    hint: 'The audio spikes growing out of every dot',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: num2,
-  },
-  {
-    slice: 'visualizer',
-    key: 'seratoWindow',
-    label: 'Serato zoom',
-    group: 'Style dressing',
-    hint: 'How many seconds the deck-wave window shows',
-    min: 4,
-    max: 30,
-    step: 1,
-    format: (v) => `${Math.round(v)}s window`,
-  },
-  {
-    slice: 'visualizer',
-    key: 'seratoHeight',
-    label: 'Serato strip height',
-    group: 'Style dressing',
-    hint: 'The deck wave\'s share of the canvas',
-    min: 0.3,
-    max: 1,
-    step: 0.02,
-    format: pct,
-  },
+  ...d('style', 'Style dressing', 'visualizer', [
+    p('perspTexture', 'LED texture', "The perspective road's ribbed LED pills", 0, 1, 0.05, num2),
+    p('perspEcho', 'Echo trails', "The perspective road's ghost history past each bar", 0, 1, 0.05, num2),
+    p('perspMirrorDrop', 'Road mirror offset', "Slides the perspective road's wet-street water line lower", 0, 1, 0.01, pct),
+    p('terrainFill', 'Terrain fill', 'Wireframe glow to solid-earth hills', 0, 1, 0.05, num2),
+    p('terrainMirrorDrop', 'Terrain water line', 'Sinks / raises the terrain lake (−100% high water … +100% sliver)', -1, 1, 0.01, (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`),
+    p('sphereSpin', 'Sphere spin', 'How fast the 3D planet turns', 0, 1, 0.05, num2),
+    p('sphereQuills', 'Sphere quills', 'The audio spikes growing out of every dot', 0, 1, 0.05, num2),
+    p('seratoWindow', 'Serato zoom', 'How many seconds the deck-wave window shows', 4, 30, 1, (v) => `${Math.round(v)}s window`),
+    p('seratoHeight', 'Serato strip height', "The deck wave's share of the canvas", 0.3, 1, 0.02, pct),
+  ]),
   /* Image visualizer */
-  {
-    slice: 'visualizer',
-    key: 'imgvizSize',
-    label: 'Artwork size',
-    group: 'Image visualizer',
-    hint: 'Your PNG\'s share of the canvas',
-    min: 15,
-    max: 100,
-    step: 1,
-    format: (v) => `${Math.round(v)}%`,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizDim',
-    label: 'Artwork dim',
-    group: 'Image visualizer',
-    hint: 'How much the artwork darkens under the music',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizMotionAmount',
-    label: 'Motion amount',
-    group: 'Image visualizer',
-    hint: 'How far the artwork swells and drifts with the beat',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizInnerGain',
-    label: 'Inner gain',
-    group: 'Image visualizer',
-    hint: 'The inner visualizer\'s punch',
-    min: 0.2,
-    max: 2,
-    step: 0.05,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizInnerX',
-    label: 'Inner X',
-    group: 'Image visualizer',
-    hint: 'Where the inner visualizer parks horizontally inside the PNG',
-    min: 0,
-    max: 100,
-    step: 1,
-    format: (v) => `${Math.round(v)}%`,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizInnerY',
-    label: 'Inner Y',
-    group: 'Image visualizer',
-    hint: 'Where the inner visualizer parks vertically inside the PNG',
-    min: 0,
-    max: 100,
-    step: 1,
-    format: (v) => `${Math.round(v)}%`,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizGlowStrength',
-    label: 'Glow strength',
-    group: 'Image visualizer',
-    hint: 'The contour glow\'s intensity',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizBoltDensity',
-    label: 'Bolt density',
-    group: 'Image visualizer',
-    hint: 'How many lightning branches crawl the edge',
-    min: 0,
-    max: 1,
-    step: 0.05,
-    format: pct,
-  },
-  {
-    slice: 'visualizer',
-    key: 'imgvizBoltLength',
-    label: 'Bolt reach',
-    group: 'Image visualizer',
-    hint: 'How far the lightning reaches',
-    min: 0.3,
-    max: 2,
-    step: 0.05,
-    format: pct,
-  },
+  ...d('style', 'Image visualizer', 'visualizer', [
+    p('imgvizSize', 'Artwork size', "Your PNG's share of the canvas", 15, 100, 1, pct100),
+    p('imgvizDim', 'Artwork dim', 'How much the artwork darkens under the music', 0, 1, 0.05, pct),
+    p('imgvizMotionAmount', 'Motion amount', 'How far the artwork swells and drifts with the beat', 0, 1, 0.05, pct),
+    p('imgvizInnerGain', 'Inner gain', "The inner visualizer's punch", 0.2, 2, 0.05, pct),
+    p('imgvizInnerX', 'Inner X', 'Where the inner visualizer parks horizontally inside the PNG', 0, 100, 1, pct100),
+    p('imgvizInnerY', 'Inner Y', 'Where the inner visualizer parks vertically inside the PNG', 0, 100, 1, pct100),
+    p('imgvizGlowStrength', 'Glow strength', "The contour glow's intensity", 0, 1, 0.05, pct),
+    p('imgvizBoltDensity', 'Bolt density', 'How many lightning branches crawl the edge', 0, 1, 0.05, pct),
+    p('imgvizBoltLength', 'Bolt reach', 'How far the lightning reaches', 0.3, 2, 0.05, pct),
+  ]),
+  /* Pulse image — the breathing logo on the Style tab */
+  ...d('style', 'Pulse image', 'pulseImage', [
+    p('x', 'Pulse image · Position X', 'Where the logo parks horizontally', 0, 100, 1, pct100),
+    p('y', 'Pulse image · Position Y', 'Where the logo parks vertically', 0, 100, 1, pct100),
+    p('size', 'Pulse image · Size', "The logo's rest size as a share of the canvas", 4, 100, 1, pct100),
+    p('pulse', 'Pulse image · Pulse strength', 'How hard the logo swells on the loudest hit', 0, 1, 0.05, pct),
+    p('spinSpeed', 'Pulse image · Spin speed', "The slow spin's pace (needs Slow spin on)", 0, 3, 0.05, pct),
+    p('bevelDepth', 'Pulse image · Bevel depth', "The embossed facet's depth (needs Bevel on)", 0.05, 1, 0.05, pct),
+    p('watermarkOpacity', 'Pulse image · Watermark opacity', 'How see-through the frosted pane is (needs Watermark on)', 0.05, 1, 0.05, pct),
+    p('watermarkBlur', 'Pulse image · Watermark blur', 'How hard the backdrop melts behind the pane (needs Watermark on)', 0, 1, 0.05, pct),
+    p('glowStrength', 'Pulse image · Glow strength', 'How hard the aura shines (needs Glow on)', 0, 1, 0.05, pct),
+    p('outlineWidth', 'Pulse image · Outline width', 'The stroke traced around the artwork (needs Outline on)', 0.05, 1, 0.05, pct),
+    p('tint', 'Pulse image · Beat tint', 'The beat-color wash over the image — quiet color to loud color', 0, 1, 0.05, pct),
+  ]),
+
+  /* ============================== COLOR ============================== */
+  ...d('color', 'Adaptive EQ', 'adaptiveEqFilter', [
+    p('strength', 'Adaptive EQ · Strength', 'How hard the per-tile brightness equalization pushes', 0, 100, 1, pct100),
+    p('tiles', 'Adaptive EQ · Tile grid', 'The equalizer grid — 1 = whole frame, 16 = finest tiles', 1, 16, 1, int),
+    p('clip', 'Adaptive EQ · Clip limit', 'How far a tile may overshoot its average brightness', 100, 800, 10, pct100),
+    p('beatStrength', 'Adaptive EQ · Clip punch', 'Opens the clip toward its ceiling on every kick (needs React to beat)', 0, 1, 0.05, pct),
+    p('chroma', 'Adaptive EQ · Chroma', 'Color saturation after the equalization', 0, 200, 1, pct100),
+  ]),
+  ...d('color', 'Retinex', 'retinexFilter', [
+    p('strength', 'Retinex · Strength', 'How much of the lighting division mixes back', 0, 100, 1, pct100),
+    p('scale', 'Retinex · Scale', 'The blur scale — small reads as texture, large as lighting', 2, 40, 1, pct100),
+    p('contrast', 'Retinex · Contrast', 'Post-equalization contrast push', 0, 100, 1, pct100),
+  ]),
+  ...d('color', 'Neon Split', 'neonSplitFilter', [
+    p('mapAmount', 'Neon · Opacity', 'The gradient map’s mix into the frame', 0, 1, 0.05, pct),
+    p('mapShift', 'Neon · Gradient shift', 'Slides the gradient ramp sideways', -1, 1, 0.01, num2),
+    p('mapRepeat', 'Neon · Gradient repeat', 'How many times the ramp tiles across the frame', 1, 8, 1, int),
+    p('glow', 'Neon · Bloom intensity', 'The bloom pass’s intensity', 0, 1, 0.05, pct),
+    p('bloomThreshold', 'Neon · Bloom threshold', 'How bright a pixel must be to bloom', 0, 1, 0.05, pct),
+    p('bloomSoftness', 'Neon · Bloom softness', 'The bloom’s edge falloff', 0, 1, 0.05, pct),
+    p('bloomMix', 'Neon · Bloom mix', 'The bloom’s blend into the frame', 0, 1, 0.05, pct),
+    p('grain', 'Neon · Film grain', 'The grain pass’s amount', 0, 1, 0.05, pct),
+    p('grainSpeed', 'Neon · Grain speed', 'How often the grain re-rolls', 0, 1, 0.05, (v) => `${Math.round(v * 24)} steps/s`),
+    p('grainSize', 'Neon · Grain size', 'The grain clumps’ size', 0, 1, 0.05, pct),
+    p('grainChroma', 'Neon · Grain color', 'How colorful the grain specks are', 0, 1, 0.05, pct),
+    p('grainShadow', 'Neon · Shadow grain', 'Grain bias into the shadows', 0, 1, 0.05, pct),
+    p('grainHighlight', 'Neon · Highlight grain', 'Grain bias into the highlights', 0, 1, 0.05, pct),
+    p('contrast', 'Neon · Frame contrast', 'Frame contrast around the preset midpoint', 0, 1, 0.05, pct),
+    p('split', 'Neon · Split', 'How much of the frame flips neon', 0, 1, 0.05, pct),
+    p('strength', 'Neon · Frame mix', "The preset's mix into the frame", 0, 1, 0.05, pct),
+  ]),
+  ...d('color', 'Color grade', 'colorGradeFilter', [
+    p('strength', 'Grade · Strength', 'The grade’s mix into the frame', 0, 1, 0.05, pct),
+    p('contrast', 'Grade · Contrast', 'Contrast push around neutral', 0, 1, 0.05, pct),
+    p('warmth', 'Grade · Warmth', 'The sepia tone’s depth (needs the Sepia look)', 0, 1, 0.05, pct),
+  ]),
+  ...d('color', 'Gradient map', 'gradientMapFilter', [
+    p('opacity', 'Gradient map · Opacity', 'The mapped look’s mix into the frame', 0, 1, 0.01, pct),
+    p('shift', 'Gradient map · Shift', 'Where the ramp sits — slides the window through the gradient', -1, 1, 0.01, pct),
+    p('repeat', 'Gradient map · Repeat', 'How many times the ramp tiles', 1, 8, 1, int),
+    p('shiftSpeed', 'Gradient map · Speed', 'Continuous drift speed (Continuous mode)', 0, 1, 0.05, pct),
+    p('beatStep', 'Gradient map · Beat step', 'The window jump on every kick (Beat mode)', 0.05, 1, 0.05, pct),
+    p('beatSens', 'Gradient map · Kick sensitivity', 'How hard a hit must land to step the window (Beat mode)', 0, 1, 0.05, pct),
+    p('beatEase', 'Gradient map · Glide', 'The glide time to the next window (Beat mode)', 0.02, 0.6, 0.02, ms),
+    p('randomStepMin', 'Gradient map · Min step', 'The smallest random jump (Random mode)', 0.01, 0.5, 0.01, pct),
+    p('randomStepMax', 'Gradient map · Max step', 'The largest random jump (Random mode)', 0.01, 0.5, 0.01, pct),
+    p('randomStepTime', 'Gradient map · Step time', 'Seconds between random jumps (Random mode)', 0.1, 3, 0.05, sec2),
+  ]),
+  ...d('color', 'Exposure', 'exposureFilter', [
+    p('color', 'Exposure · Color', 'The film stock’s saturation', 0, 2, 0.01, pct),
+    p('light', 'Exposure · Light', 'The film stock’s exposure push', 0, 2, 0.01, pct),
+  ]),
+  ...d('color', 'Halation', 'halationFilter', [
+    p('threshold', 'Halation · Threshold', 'How bright a pixel must be to bleed glow', 0, 1, 0.01, pct),
+    p('knee', 'Halation · Knee', 'The threshold’s soft shoulder', 0.01, 0.8, 0.01, pct),
+    p('boost', 'Halation · Boost', 'A gain push on the glow pass', 0, 1, 0.01, pct),
+    p('localDiffusion', 'Halation · Local glow', 'The tight glow’s radius as a share of the frame', 0.005, 0.2, 0.005, widthPct1),
+    p('globalDiffusion', 'Halation · Global halo', 'The wide halo’s radius as a share of the frame', 0, 0.4, 0.005, widthPct1),
+    p('intensity', 'Halation · Intensity', 'The bleed’s overall strength', 0, 1, 0.01, pct),
+    p('backgroundGain', 'Halation · Background gain', 'How much the dark tones take the glow', 0, 1, 0.01, pct),
+    p('blueComp', 'Halation · Compensation', 'The blue damping against the orange bleed', 0, 1, 0.01, pct),
+    p('beatStrength', 'Halation · Beat flare', 'The halo flares on every kick (needs React to beat)', 0, 1, 0.05, pct),
+    p('flipSensitivity', 'Halation · Kick sensitivity', 'How hard a hit flips the flare tint (needs Beat flip)', 0, 1, 0.05, pct),
+    p('flipHold', 'Halation · Flip hold', 'How long the flipped flare holds (needs Beat flip)', 0, 1, 0.05, holdSec),
+  ]),
+  ...d('color', 'Threshold', 'thresholdFilter', [
+    p('level', 'Threshold · Cutoff', 'The luminance cutoff that splits the two tones', 0, 255, 1, int),
+    p('beatStrength', 'Threshold · Cut punch', 'Sweeps the cutoff toward white on every kick (needs React to beat)', 0, 1, 0.05, pct),
+    p('softness', 'Threshold · Softness', 'The band around the cutoff that blends the tones', 0, 64, 1, int),
+    p('mix', 'Threshold · Mix', 'The stenciled look’s mix into the frame', 0, 100, 1, pct100),
+    p('beatMixStrength', 'Threshold · Mix punch', 'Pumps the output mix on every kick (needs Mix reacts to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('color', 'Posterize', 'posterizeFilter', [
+    p('strength', 'Posterize · Strength', 'Photo to flat illustration', 0, 100, 1, pct100),
+    p('texture', 'Posterize · Texture', 'Digital flats to pulp-print grain', 0, 100, 1, pct100),
+  ]),
+  ...d('color', 'Sketch', 'sketchFilter', [
+    p('shading', 'Sketch · Shading', 'The graphite shading’s depth', 0, 100, 1, pct100),
+    p('contours', 'Sketch · Contours', 'The contour lines’ strength', 0, 100, 1, pct100),
+    p('softness', 'Sketch · Softness', 'Crisp ink to soft charcoal', 0, 12, 1, int),
+    p('texture', 'Sketch · Texture', 'The paper grain', 0, 100, 1, pct100),
+    p('brightness', 'Sketch · Brightness', 'The drawing’s brightness push', -50, 50, 1, pctSigned),
+    p('contrast', 'Sketch · Contrast', 'The drawing’s contrast push', -50, 50, 1, pctSigned),
+    p('paperMix', 'Sketch · Paper mix', 'Digital white to tinted paper', 0, 100, 1, pct100),
+    p('mix', 'Sketch · Mix', "The sketch's mix into the frame", 0, 100, 1, pct100),
+  ]),
+
+  /* ============================= FILTERS ============================= */
+  ...d('filters', 'Screen', 'screenFilter', [
+    p('size', 'Screen · Mask size', 'The CRT mask cell size', 2, 8, 1, px),
+    p('scanlines', 'Screen · Scanlines', 'The rolling scanline pattern', 0, 1, 0.05, pct),
+    p('grille', 'Screen · Phosphor mask', 'The RGB grille over the frame', 0, 1, 0.05, pct),
+    p('aberration', 'Screen · Color split', 'The RGB split at the edges', 0, 1, 0.05, pct),
+    p('glow', 'Screen · Glow', 'The tube’s bloom', 0, 1, 0.05, pct),
+    p('beatStrength', 'Screen · Beat pop', 'The tube jolts on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'VHS', 'vhsFilter', [
+    p('wobble', 'VHS · Wobble', 'The tape’s horizontal sway', 0, 1, 0.05, pct),
+    p('tracking', 'VHS · Tracking', 'The tracking-error bands', 0, 1, 0.05, pct),
+    p('trackingSpeed', 'VHS · Tracking speed', 'How often the bands crawl (decoupled from Tracking)', 0, 1, 0.05, pct),
+    p('dust', 'VHS · Dust', 'Tape specks and dropouts', 0, 1, 0.05, pct),
+    p('beatStrength', 'VHS · Beat pop', 'The tape jolts on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Camcorder', 'camcorderFilter', [
+    p('resolution', 'Camcorder · Resolution', 'The internal tape grid, px', 128, 1024, 1, px),
+    p('distortion', 'Camcorder · Distortion', 'The lens barrel bend', 0, 2.5, 0.01, num2),
+    p('colorFringing', 'Camcorder · Color fringing', 'The lens RGB fringe', 0, 2, 0.01, num2),
+    p('wobble', 'Camcorder · Wobble', 'The handheld sway', 0, 2, 0.01, num2),
+    p('tapeCrease', 'Camcorder · Tape crease', 'The tape’s crease bands', 0, 2, 0.01, num2),
+    p('trackingNoise', 'Camcorder · Tracking noise', 'The tracking tear lines', 0, 2, 0.01, num2),
+    p('verticalJump', 'Camcorder · Vertical jump', 'The 29.97fps frame skips', 0, 2, 0.01, num2),
+    p('sparkle', 'Camcorder · Sparkle', 'The sensor glitter', 0, 2, 0.01, num2),
+    p('flicker', 'Camcorder · Flicker', 'The exposure flicker', 0, 2, 0.01, num2),
+    p('grain', 'Camcorder · Grain', 'The sensor noise', 0, 2, 0.01, num2),
+    p('saturation', 'Camcorder · Saturation', 'The tape’s color level', 0, 2.5, 0.01, num2),
+    p('colorShift', 'Camcorder · Color shift', 'The tape’s chroma bleed', 0, 2, 0.01, num2),
+    p('colorBlend', 'Camcorder · Color blend', 'The chroma smear into luma', 0, 1, 0.01, pct),
+    p('softness', 'Camcorder · Softness', 'The luma low-pass bandwidth', 0.4, 2, 0.01, num2),
+    p('colorDelay', 'Camcorder · Color delay', 'The chroma lag in tape pixels', 0, 8, 0.1, num1),
+    p('sharpening', 'Camcorder · Sharpening', 'The edge enhancement', 0, 2, 0.01, num2),
+    p('blur', 'Camcorder · Blur', 'The gaussian haze radius', 0.3, 50, 0.01, num2),
+    p('blurMix', 'Camcorder · Blur mix', 'The haze’s mix into the frame', 0, 1, 0.01, pct),
+    p('gradeStrength', 'Camcorder · Grade strength', 'The baked zone grade’s strength', 0, 1, 0.01, pct),
+    p('beatStrength', 'Camcorder · Tape jolt', 'Crease / tracking / jump punch on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Film', 'filmFilter', [
+    p('scratches', 'Film · Scratches', 'The emulsion scratches', 0, 1, 0.05, pct),
+    p('dust', 'Film · Dust & hair', 'The dust specks and hairs', 0, 1, 0.05, pct),
+    p('speed', 'Film · Reel speed', 'How fast the damage wanders', 0, 1, 0.05, pct),
+    p('flicker', 'Film · Flicker', 'The projector flicker', 0, 1, 0.05, pct),
+    p('beatStrength', 'Film · Beat pop', 'The reel jolts on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Texture', 'textureFilter', [
+    p('amount', 'Texture · Amount', 'How hard the material warps the picture', 0, 1, 0.05, pct),
+    p('scale', 'Texture · Scale', 'The material’s feature size (preset materials)', 0.4, 3, 0.1, times1),
+    p('customSize', 'Texture · Size', 'The custom texture’s zoom', 0.2, 4, 0.1, times1),
+    p('customX', 'Texture · Move X', 'The custom texture’s sideways nudge', -1, 1, 0.02, pct),
+    p('customY', 'Texture · Move Y', 'The custom texture’s vertical nudge', -1, 1, 0.02, pct),
+    p('customRotate', 'Texture · Rotate', 'The custom texture’s rotation', -180, 180, 1, deg),
+    p('customContrast', 'Texture · Contrast', 'How selective the lighting response is', 0, 2, 0.05, pct),
+    p('customHighlights', 'Texture · Highlights', 'The custom texture’s highlight push', 0, 2, 0.05, pct),
+    p('customShadows', 'Texture · Shadows', 'The custom texture’s shadow push', 0, 2, 0.05, pct),
+    p('customWarpStrength', 'Texture · Warp strength', 'The contour warp on the custom material (needs Warp on)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Halftone', 'halftoneFilter', [
+    p('dotSize', 'Halftone · Dot size', 'The print dot cell size', 3, 14, 1, px),
+    p('dotRange', 'Halftone · Shadow range', 'How dark a tone must sit before it dots', 0, 1, 0.05, pct),
+    p('strength', 'Halftone · Ink strength', 'The print ink’s punch', 0, 1, 0.05, pct),
+    p('contrast', 'Halftone · Contrast', 'The print’s contrast push', 0, 1, 0.05, pct),
+    p('gradientMotion', 'Halftone · Ink gradient motion', 'The ink gradient’s drift (needs Gradient ink)', 0, 1, 0.05, pct),
+    p('backdropMotion', 'Halftone · Backdrop gradient motion', 'The poster backdrop’s gradient drift (needs the poster + its gradient)', 0, 1, 0.05, pct),
+    p('flipSensitivity', 'Halftone · Kick sensitivity', 'How hard a hit flips the gradient (needs Beat flip)', 0, 1, 0.05, pct),
+    p('flipHold', 'Halftone · Flip hold', 'How long the flipped gradient holds (needs Beat flip)', 0, 1, 0.05, holdSec),
+    p('beatStrength', 'Halftone · Beat pop', 'The print lifts on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Glitch', 'glitchFilter', [
+    p('blocks', 'Glitch · Blocks', 'The corruption block density', 0, 1, 0.05, pct),
+    p('slices', 'Glitch · Slices', 'The slice-shift density', 0, 1, 0.05, pct),
+    p('rate', 'Glitch · Burst rate', 'How often a corruption burst fires', 0, 1, 0.05, pct),
+    p('randomStepMin', 'Glitch · Min step', 'The smallest random walk step (needs Randomize)', 0.01, 0.5, 0.01, pct),
+    p('randomStepMax', 'Glitch · Max step', 'The largest random walk step (needs Randomize)', 0.01, 0.5, 0.01, pct),
+    p('randomStepTime', 'Glitch · Step time', 'Seconds between walk steps (needs Randomize)', 0.1, 3, 0.1, sec1),
+    p('beatStrength', 'Glitch · Beat pop', 'Every kick forces a burst (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', '3D Glasses', 'anaglyphFilter', [
+    p('depth', '3D Glasses · Depth', 'The red / cyan separation — 100% is the classic glasses', 0, 5, 0.05, pct),
+    p('strength', '3D Glasses · Mix', "The re-projection's mix into the frame", 0, 1, 0.05, pct),
+    p('flipSensitivity', '3D Glasses · Kick sensitivity', 'How hard a hit flips the glasses (needs Beat flip)', 0, 1, 0.05, pct),
+    p('flipHold', '3D Glasses · Flip hold', 'How long the flipped glasses hold (needs Beat flip)', 0, 1, 0.05, holdSec),
+    p('popSensitivity', '3D Glasses · Hit sensitivity', 'How hard a hit pops the depth (needs Depth pop)', 0, 1, 0.05, pct),
+    p('popHold', '3D Glasses · Flat hold', 'How long the flat rest holds between pops (needs Depth pop)', 0, 1, 0.05, holdSec),
+    p('reactivity', '3D Glasses · Beat pop', 'The depth breathes with the music (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Water wave', 'waveWarpFilter', [
+    p('amplitude', 'Water wave · Amplitude', 'The ripple height in px', 0, 120, 1, px),
+    p('density', 'Water wave · Ripples', 'How many ripples cross the frame', 0.5, 8, 0.1, num1),
+    p('speed', 'Water wave · Flow speed', 'How fast the ripples travel', 0, 3, 0.05, num2),
+    p('blend', 'Water wave · Mix', "The ripple's mix into the frame", 0, 1, 0.05, pct),
+    p('beatStrength', 'Water wave · Beat wobble', 'The water surges on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Kaleidoscope', 'kaleidoscopeFilter', [
+    p('segments', 'Kaleidoscope · Segments', 'The mirror wedge count', 2, 24, 1, int),
+    p('spin', 'Kaleidoscope · Spin', 'The rotation speed in revolutions per second', -0.5, 0.5, 0.01, num2),
+    p('zoom', 'Kaleidoscope · Zoom', 'The lens zoom', 1, 4, 0.05, times2),
+    p('centerX', 'Kaleidoscope · Center X', 'Where the mirror pivots horizontally', 0, 100, 1, pct100),
+    p('centerY', 'Kaleidoscope · Center Y', 'Where the mirror pivots vertically', 0, 100, 1, pct100),
+    p('blend', 'Kaleidoscope · Mix', "The mirror's mix into the frame", 0, 1, 0.05, pct),
+    p('wander', 'Kaleidoscope · Wander', 'How far the source drifts', 0, 1, 0.05, pct),
+    p('wanderSpeed', 'Kaleidoscope · Wander speed', 'How fast the source drifts', 0, 3, 0.05, num2),
+    p('breathe', 'Kaleidoscope · Breathe', 'The slow zoom swell', 0, 1, 0.05, pct),
+    p('beatStrength', 'Kaleidoscope · Beat kick', 'The wedges kick on every hit (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Fish-eye', 'fisheyeFilter', [
+    p('curvature', 'Fish-eye · Curvature', 'The lens bulge strength', 0, 100, 1, pct100),
+    p('zoom', 'Fish-eye · Zoom', 'The lens zoom', 50, 200, 1, pct100),
+    p('lensSize', 'Fish-eye · Lens size', 'The circular lens’ diameter (needs Circular lens)', 30, 100, 1, pct100),
+    p('lensX', 'Fish-eye · Position X', 'Where the circular lens parks horizontally (needs Circular lens)', 0, 100, 1, pct100),
+    p('lensY', 'Fish-eye · Position Y', 'Where the circular lens parks vertically (needs Circular lens)', 0, 100, 1, pct100),
+    p('panX', 'Fish-eye · Pan X', 'The lens content’s sideways pan (needs Circular lens)', -100, 100, 1, pctSigned),
+    p('panY', 'Fish-eye · Pan Y', 'The lens content’s vertical pan (needs Circular lens)', -100, 100, 1, pctSigned),
+    p('beatStrength', 'Fish-eye · Beat bulge', 'The lens bulges on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Phosphor', 'phosphorFilter', [
+    p('cellSize', 'Phosphor · Line size', 'The dash column cell size', 3, 12, 1, px),
+    p('gap', 'Phosphor · Spacing', 'The gap between the dash columns', 0, 0.6, 0.05, pct),
+    p('contrast', 'Phosphor · Contrast', 'The monitor’s contrast push', 0, 1, 0.05, pct),
+    p('strength', 'Phosphor · Strength', "The monitor's mix into the frame", 0, 1, 0.05, pct),
+    p('glow', 'Phosphor · Glow', 'The phosphor bloom', 0, 1, 0.05, pct),
+    p('beatStrength', 'Phosphor · Beat flare', 'The bloom flares on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Contour', 'contourFilter', [
+    p('lines', 'Contour · Lines', 'The woven-thread waveform count', 24, 160, 2, int),
+    p('warp', 'Contour · Warp', 'The line distortion', 0, 1, 0.05, pct),
+    p('motion', 'Contour · Drift', 'How far the lines wander', 0, 1, 0.05, pct),
+    p('reactivity', 'Contour · Reactivity', 'Per-line ripple with the frequency bins', 0, 1, 0.05, pct),
+    p('glow', 'Contour · Glow', 'The thread bloom', 0, 1, 0.05, pct),
+    p('stillness', 'Contour · Stillness', 'How much the lines hold their shape', 0, 1, 0.05, pct),
+    p('waveSpread', 'Contour · Wave spread', 'How far the ripple travels along the lines', 0, 1, 0.05, pct),
+    p('strength', 'Contour · Strength', "The waveform's mix into the frame", 0, 1, 0.05, pct),
+    p('beatStrength', 'Contour · Beat swell', 'The lines swell on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Cubify', 'cubifyFilter', [
+    p('gaps', 'Cubify · Tile gaps', 'The gap between the cube tiles', 0, 1, 0.05, pct),
+    p('scale', 'Cubify · Cube size', 'The tile grid’s cube size', 0, 8, 0.01, num2),
+    p('stretch', 'Cubify · Cube stretch', 'The cubes’ squash / stretch', -1, 1, 0.01, num2),
+    p('depth', 'Cubify · Depth distortion', 'The fake-3D depth push', 0, 5, 0.01, num2),
+    p('angle', 'Cubify · Rotation angle', 'The tile grid’s rotation', 0, 90, 1, deg),
+    p('offsetX', 'Cubify · Position offset X', 'The grid’s sideways offset', -1, 1, 0.01, num2),
+    p('offsetY', 'Cubify · Position offset Y', 'The grid’s vertical offset', -1, 1, 0.01, num2),
+    p('speedX', 'Cubify · Animation speed X', 'The grid’s sideways crawl', -5, 5, 0.01, num2),
+    p('speedY', 'Cubify · Animation speed Y', 'The grid’s vertical crawl', -5, 5, 0.01, num2),
+    p('dispersion', 'Cubify · Dispersion', 'How far the cubes scatter off their grid', 0, 1, 0.001, (v) => `${(v * 100).toFixed(1)}%`),
+    p('blend', 'Cubify · Mix', "The cubes' mix into the frame", 0, 1, 0.05, pct),
+    p('beatStrength', 'Cubify · Beat lift', 'The cubes lift on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Pixelate', 'pixelateFilter', [
+    p('pixelSize', 'Pixelate · Pixel size', 'The block grid size', 1, 32, 1, px),
+    p('colorDepth', 'Pixelate · Color depth', 'The palette’s bit depth', 1, 8, 1, int),
+    p('dither', 'Pixelate · Dither', 'The Bayer ordered dither', 0, 1, 0.05, pct),
+    p('strength', 'Pixelate · Mix', "The pixel look's mix into the frame", 0, 1, 0.05, pct),
+    p('beatStrength', 'Pixelate · Beat chunk', 'The blocks grow on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Dither', 'ditherFilter', [
+    p('macBitmapWidth', 'Dither · Bitmap width', 'The MacPaint grid spanning the longer side', 32, 4096, 2, int),
+    p('macThreshold', 'Dither · Threshold', 'The MacPaint luminance cutoff', 0, 1, 0.01, pct),
+    p('macContrast', 'Dither · MacPaint contrast', 'The MacPaint input gain', 0.1, 4, 0.05, times2),
+    p('macGrain', 'Dither · Grain', 'The MacPaint paper grain', 0, 1, 0.05, pct),
+    p('macSmoothing', 'Dither · Smooth', 'The MacPaint pre-blur in cells', 0, 3, 1, int),
+    p('macSharpen', 'Dither · Sharpen', 'Denoise below zero, crisp above it', -1, 2, 0.05, times2),
+    p('macRadius', 'Dither · Radius', 'The sharpen / denoise radius in cells', 0.5, 5, 0.1, num1),
+    p('macEdgeThreshold', 'Dither · Edge threshold', 'The edge detector’s cutoff (needs an Edge mode)', 0.01, 1, 0.01, pct),
+    p('macEdgeWidth', 'Dither · Edge width', 'The traced edge’s width (needs an Edge mode)', 0.5, 3, 0.1, num1),
+    p('cellSize', 'Dither · Dot size', 'The Bayer dot cell size', 2, 14, 1, px),
+    p('contrast', 'Dither · Bayer contrast', 'The Bayer input gain', 0, 1, 0.05, pct),
+    p('strength', 'Dither · Strength', "The dither's mix into the frame", 0, 1, 0.05, pct),
+    p('glow', 'Dither · Glow', 'The retro bloom (Bayer modes)', 0, 1, 0.05, pct),
+    p('beatStrength', 'Dither · Beat pop', 'The dither jolts on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Vignette', 'vignetteFilter', [
+    p('amount', 'Vignette · Amount', 'The lens falloff’s darkness', 0, 1, 0.05, pct),
+    p('reach', 'Vignette · Reach', 'How far into the frame the falloff reaches', 0, 1, 0.05, pct),
+    p('softness', 'Vignette · Softness', 'The falloff’s edge feather', 0, 1, 0.05, pct),
+    p('beatStrength', 'Vignette · Beat pulse', 'The vignette breathes on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Camera shake', 'shakeFilter', [
+    p('amount', 'Shake · Drift', 'The handheld wander in px', 0, 60, 1, px),
+    p('speed', 'Shake · Drift speed', 'How fast the camera wanders', 0, 3, 0.05, num2),
+    p('wobble', 'Shake · Roll wobble', 'The camera roll in degrees', 0, 2, 0.05, deg2),
+    p('beatStrength', 'Shake · Beat jolt', 'The camera jolts on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Strobe', 'strobeFilter', [
+    p('frequency', 'Strobe · Frequency', 'Random inversions per second (0 = beat only)', 0, 8, 0.1, num1),
+    p('mix', 'Strobe · Mix', "The negative's mix into the frame", 0, 1, 0.05, pct),
+    p('beatStrength', 'Strobe · Beat flash', 'Every kick fires the strobe (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Thermal', 'thermalFilter', [
+    p('strength', 'Thermal · Strength', "The camera's mix into the frame", 0, 1, 0.05, pct),
+    p('sensor', 'Thermal · Sensor', 'The sensor resolution / melt', 0, 1, 0.05, pct),
+    p('contrast', 'Thermal · Contrast', 'The temperature ramp contrast', 0, 1, 0.05, pct),
+    p('glow', 'Thermal · Glow', 'The hot-end bloom', 0, 1, 0.05, pct),
+    p('beatStrength', 'Thermal · Beat surge', 'Temperatures surge on every kick (needs React to beat)', 0, 1, 0.05, pct),
+  ]),
+  ...d('filters', 'Layers', 'layers', [
+    p('filterAlpha', 'Layers · Filter alpha', "The whole filter chain's transparency", 0, 1, 0.05, pct),
+  ]),
+
+  /* ============================== LYRICS ============================= */
+  ...d('lyrics', 'Lyrics', 'lyrics', [
+    p('size', 'Lyrics · Size', 'The lyric text size in px (720p reference)', 20, 96, 1, px),
+    p('weight', 'Lyrics · Weight', 'The font weight', 300, 800, 100, int),
+    p('positionY', 'Lyrics · Position Y', 'Where the lyric block parks vertically', 0, 100, 1, pct100),
+    p('fade', 'Lyrics · Fade', 'The line fade duration', 0, 1.5, 0.05, sec2),
+    p('holdTime', 'Lyrics · Auto-hide', 'How long an unreplaced line lingers before fading', 1, 12, 0.5, sec1),
+    p('opacity', 'Lyrics · Opacity', 'The whole lyric layer’s transparency', 0, 1, 0.05, pct),
+    p('outlineWidth', 'Lyrics · Outline width', 'The stroke around the words (needs Outline on)', 1, 12, 0.5, px1),
+    p('glowStrength', 'Lyrics · Glow strength', 'The text halo (needs Glow on)', 0, 1, 0.05),
+  ]),
+  ...d('lyrics', 'Title card', 'title', [
+    p('duration', 'Title · Hold for', 'How long the card holds before fading out', 1, 30, 0.5, sec1),
+    p('fade', 'Title · Fade', 'The card’s fade in / out duration', 0, 3, 0.05, sec2),
+    p('size', 'Title · Size', 'The title text size in px (720p reference)', 24, 140, 1, px),
+    p('subtitleSize', 'Title · Subtitle size', 'The subtitle text size (needs a subtitle)', 10, 80, 1, px),
+    p('spacing', 'Title · Spacing', 'The title ↔ subtitle gap (needs a subtitle)', 0, 200, 1, px),
+    p('pulse', 'Title · Pulse with music', 'The card swells with the music', 0, 1, 0.05, pct),
+    p('blur', 'Title · Blur with music', 'The card smears with the music', 0, 1, 0.05, pct),
+    p('stretchX', 'Title · Stretch X', 'The card’s horizontal kick smear', 0, 1, 0.05, pct),
+    p('perspective', 'Title · 3D perspective', 'The alternating kick swing in fake 3D', 0, 1, 0.05, pct),
+    p('weight', 'Title · Weight', 'The font weight', 300, 800, 100, int),
+    p('positionX', 'Title · Position X', 'Where the card parks horizontally', 0, 100, 1, pct100),
+    p('positionY', 'Title · Position Y', 'Where the card parks vertically', 0, 100, 1, pct100),
+    p('swivelRange', 'Title · Swing', 'The block swing amplitude in degrees (needs Swivel)', 2, 180, 1, deg),
+    p('swivelSpeed', 'Title · Swivel speed', 'Full back-and-forth swings per second (needs Swivel)', 0.1, 2, 0.05, (v) => `${v.toFixed(2)}/s`),
+    p('outlineWidth', 'Title · Outline width', 'The stroke around the title (needs Outline on)', 1, 12, 0.5, px1),
+    p('glowStrength', 'Title · Glow strength', 'The text halo (needs Glow on)', 0, 1, 0.05),
+  ]),
 ]
 
 /** A lane's registry identity: slice + key. */
@@ -428,14 +534,27 @@ export function getAutomatableParam(slice: string, key: string): AutomatablePara
   return PARAMS_BY_ID.get(automationParamId(slice, key)) ?? null
 }
 
-/** The picker's group order (groups render in this order, entries in
- *  registry order inside each). */
-export function automatableGroups(): string[] {
-  const groups: string[] = []
-  for (const p of AUTOMATABLE_PARAMS) {
-    if (!groups.includes(p.group)) groups.push(p.group)
-  }
-  return groups
+/** The picker's section metadata — display labels in track order. */
+export const AUTOMATION_SECTIONS: readonly { id: AutomationSectionId; label: string }[] = [
+  { id: 'style', label: 'Style' },
+  { id: 'color', label: 'Color' },
+  { id: 'filters', label: 'Filters' },
+  { id: 'lyrics', label: 'Lyrics' },
+]
+
+/**
+ * The picker's structure: every section in track order with its card
+ * groups in registry order inside. Entries render in registry order
+ * within each group.
+ */
+export function automatableSections(): { id: AutomationSectionId; label: string; groups: string[] }[] {
+  return AUTOMATION_SECTIONS.map(({ id, label }) => {
+    const groups: string[] = []
+    for (const prm of AUTOMATABLE_PARAMS) {
+      if (prm.section === id && !groups.includes(prm.group)) groups.push(prm.group)
+    }
+    return { id, label, groups }
+  }).filter((s) => s.groups.length > 0)
 }
 
 /* -------------------------------- evaluation --------------------------------- */

@@ -932,14 +932,17 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Smoothing', key: 'smoothing', min: 0, max: 0.95, step: 0.05, when: notStyle('serato', 'dotsphere') },
   { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere') },
   { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'serato') },
-  { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 3, step: 0.1, when: notStyle('serato') },
+  { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 1, step: 0.1, when: notStyle('serato') },
+  // Sensitivity ceiling: the randomizer never rolls past 1.0 — beyond it
+  // the bars overreact into mush and the look reads broken. The UI slider
+  // keeps its full 0.1..3 track for hand-dialed looks; this is a
+  // randomizer window, like the taste ceilings. Serato's own window
+  // (0.2..0.7, below) already sits inside it.
   // Serato's Sensitivity window: the DJ strip only ever rolls a punch
-  // between 0.2 and 0.7 — the shared full track (0.1..3) overshoots this
-  // style into mush above ~0.7 and near-freeze below 0.2. The UI slider
-  // keeps its 0.1..3 track; this is a randomizer window, like the taste
-  // ceilings. Same key as the entry above — the `when`s are mutually
-  // exclusive, and the clean-slate sweep writes the factory default by key
-  // (duplicates are harmless).
+  // between 0.2 and 0.7 — the strip's usable punch; above ~0.7 the style
+  // mushes out and below 0.2 it near-freezes. Same key as the entry
+  // above — the `when`s are mutually exclusive, and the clean-slate
+  // sweep writes the factory default by key (duplicates are harmless).
   { label: 'Sensitivity', key: 'sensitivity', min: 0.2, max: 0.7, step: 0.1, when: isStyle('serato') },
   // Perspective & Terrain road dressing
   { label: 'Horizon', key: 'mirrorOffset', min: 0.1, max: 0.9, step: 0.01, when: isStyle('perspective', 'terrain') },

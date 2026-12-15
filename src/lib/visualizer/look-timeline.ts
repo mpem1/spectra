@@ -47,9 +47,10 @@ import { applyAutomations, sanitizeAutomations } from './look-automation'
 
 /**
  * The config keys each track owns, in capture order. The Filters track
- * carries the whole filter chain INCLUDING the Layers switches (the
- * Layers card lives on the Filters tab). The Title card track owns the
- * lyrics + title styling; the content fields are pinned at apply time.
+ * carries the whole filter chain INCLUDING the Texture card and the
+ * Layers switches (both cards live on the Filters tab; texture's custom
+ * image is stripped at capture). The Title card track owns the lyrics +
+ * title styling; the content fields are pinned at apply time.
  */
 export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof StudioConfig)[]> = {
   style: ['visualizer'],
@@ -81,6 +82,7 @@ export const TIMELINE_SECTION_KEYS: Record<TimelineSection, readonly (keyof Stud
     'kaleidoscopeFilter',
     'fisheyeFilter',
     'waveWarpFilter',
+    'textureFilter',
     'vignetteFilter',
     'shakeFilter',
     'strobeFilter',
