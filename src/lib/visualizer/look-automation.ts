@@ -557,6 +557,213 @@ export function automatableSections(): { id: AutomationSectionId; label: string;
   }).filter((s) => s.groups.length > 0)
 }
 
+/* ------------------------------- activity ------------------------------------ */
+
+/**
+ * The picker only lists dials that are ACTUALLY IN THE PROJECT — the
+ * user's ask: "only show the ones that are active in the project … so
+ * nothing is turned on or automated accidentally that isn't actually
+ * being used". Two things make a dial active:
+ *
+ *   1. its feature is switched ON right now (the card's enabled switch,
+ *      plus the panel's own "(needs X on)" sub-switches below), or
+ *   2. a look parked on the look timeline holds it ON mid-song — a
+ *      captured section replays the whole captured slice, so a filter
+ *      the base look keeps off still plays inside its hold.
+ *
+ * The check walks every state the project can play through (the base
+ * look + each section's captured look merged over the base, exactly the
+ * way applyLookTimeline composes a frame) and a dial joins the list if
+ * ANY of those states switches it on. Sections count whether or not the
+ * timeline's master switch is on — they are part of the arrangement.
+ */
+
+/** One dial's EXTRA activity condition — beyond its card's enabled
+ *  switch. Reads the dial's slice of one effective config state (the
+ *  panel's own "(needs X on)" hints as predicates). A dial without an
+ *  entry here is active whenever its card is on. */
+type ParamGate = (slice: Record<string, unknown>) => boolean
+
+const styleIs =
+  (...styles: string[]) =>
+  (slice: Record<string, unknown>) =>
+    styles.includes(slice.style as string)
+
+const beatGate: ParamGate = (s) => s.beatReactive === true
+const flipGate: ParamGate = (s) => s.beatFlip === true
+const subGate = (flag: string): ParamGate => (s) => s[flag] === true
+const hasSubtitle: ParamGate = (s) => typeof s.subtitle === 'string' && s.subtitle.trim().length > 0
+
+const PARAM_GATES: Record<string, ParamGate> = {
+  /* Style — the visualizer layer is always in the project, but its
+     dressing dials only matter for the style / sub-switch they dress. */
+  'visualizer.perspectiveDirection': subGate('perspectiveEnabled'),
+  'visualizer.perspectiveTilt': subGate('perspectiveEnabled'),
+  'visualizer.keyTolerance': subGate('keyColorEnabled'),
+  'visualizer.mirrorOffset': (s) => s.style === 'perspective' || s.style === 'terrain' || s.mirror !== 'none',
+  'visualizer.flowSpeed': styleIs('perspective', 'terrain'),
+  'visualizer.perspTexture': styleIs('perspective'),
+  'visualizer.perspEcho': styleIs('perspective'),
+  'visualizer.perspMirrorDrop': styleIs('perspective'),
+  'visualizer.terrainFill': styleIs('terrain'),
+  'visualizer.terrainMirrorDrop': styleIs('terrain'),
+  'visualizer.sphereSpin': styleIs('sphere'),
+  'visualizer.sphereQuills': styleIs('sphere'),
+  'visualizer.seratoWindow': styleIs('serato'),
+  'visualizer.seratoHeight': styleIs('serato'),
+  'visualizer.imgvizSize': styleIs('imgviz'),
+  'visualizer.imgvizDim': styleIs('imgviz'),
+  'visualizer.imgvizMotionAmount': styleIs('imgviz'),
+  'visualizer.imgvizInnerGain': styleIs('imgviz'),
+  'visualizer.imgvizInnerX': styleIs('imgviz'),
+  'visualizer.imgvizInnerY': styleIs('imgviz'),
+  'visualizer.imgvizGlowStrength': styleIs('imgviz'),
+  'visualizer.imgvizBoltDensity': styleIs('imgviz'),
+  'visualizer.imgvizBoltLength': styleIs('imgviz'),
+
+  /* Pulse image — the sub-switch dials */
+  'pulseImage.spinSpeed': subGate('spin'),
+  'pulseImage.bevelDepth': subGate('bevel'),
+  'pulseImage.watermarkOpacity': subGate('watermark'),
+  'pulseImage.watermarkBlur': subGate('watermark'),
+  'pulseImage.glowStrength': subGate('glow'),
+  'pulseImage.outlineWidth': subGate('outline'),
+
+  /* Color */
+  'adaptiveEqFilter.beatStrength': beatGate,
+  'colorGradeFilter.warmth': (s) => s.look === 'sepia',
+  'gradientMapFilter.shiftSpeed': (s) => s.shiftMode === 'continuous',
+  'gradientMapFilter.beatStep': (s) => s.shiftMode === 'beat',
+  'gradientMapFilter.beatSens': (s) => s.shiftMode === 'beat',
+  'gradientMapFilter.beatEase': (s) => s.shiftMode === 'beat',
+  'gradientMapFilter.randomStepMin': (s) => s.shiftMode === 'random',
+  'gradientMapFilter.randomStepMax': (s) => s.shiftMode === 'random',
+  'gradientMapFilter.randomStepTime': (s) => s.shiftMode === 'random',
+  'halationFilter.beatStrength': beatGate,
+  'halationFilter.flipSensitivity': flipGate,
+  'halationFilter.flipHold': flipGate,
+  'thresholdFilter.beatStrength': beatGate,
+  'thresholdFilter.beatMixStrength': subGate('beatMix'),
+
+  /* Filters */
+  'screenFilter.beatStrength': beatGate,
+  'vhsFilter.beatStrength': beatGate,
+  'camcorderFilter.beatStrength': beatGate,
+  'filmFilter.beatStrength': beatGate,
+  'textureFilter.customSize': (s) => s.type === 'custom',
+  'textureFilter.customX': (s) => s.type === 'custom',
+  'textureFilter.customY': (s) => s.type === 'custom',
+  'textureFilter.customRotate': (s) => s.type === 'custom',
+  'textureFilter.customContrast': (s) => s.type === 'custom',
+  'textureFilter.customHighlights': (s) => s.type === 'custom',
+  'textureFilter.customShadows': (s) => s.type === 'custom',
+  'textureFilter.customWarpStrength': (s) => s.type === 'custom' && s.customWarp === true,
+  'halftoneFilter.gradientMotion': subGate('gradient'),
+  'halftoneFilter.backdropMotion': (s) =>
+    (s.printOnly === true || s.imageFill === true || s.gradient === true) && s.backdropGradient === true,
+  'halftoneFilter.flipSensitivity': flipGate,
+  'halftoneFilter.flipHold': flipGate,
+  'halftoneFilter.beatStrength': beatGate,
+  'glitchFilter.randomStepMin': subGate('randomize'),
+  'glitchFilter.randomStepMax': subGate('randomize'),
+  'glitchFilter.randomStepTime': subGate('randomize'),
+  'glitchFilter.beatStrength': beatGate,
+  'anaglyphFilter.flipSensitivity': flipGate,
+  'anaglyphFilter.flipHold': flipGate,
+  'anaglyphFilter.popSensitivity': subGate('depthPop'),
+  'anaglyphFilter.popHold': subGate('depthPop'),
+  'anaglyphFilter.reactivity': beatGate,
+  'waveWarpFilter.beatStrength': beatGate,
+  'kaleidoscopeFilter.beatStrength': beatGate,
+  'fisheyeFilter.lensSize': subGate('circularLens'),
+  'fisheyeFilter.lensX': subGate('circularLens'),
+  'fisheyeFilter.lensY': subGate('circularLens'),
+  'fisheyeFilter.panX': subGate('circularLens'),
+  'fisheyeFilter.panY': subGate('circularLens'),
+  'fisheyeFilter.beatStrength': beatGate,
+  'phosphorFilter.beatStrength': beatGate,
+  'contourFilter.beatStrength': beatGate,
+  'cubifyFilter.beatStrength': beatGate,
+  'pixelateFilter.beatStrength': beatGate,
+  'ditherFilter.macEdgeThreshold': (s) => s.mode === 'macpaint' && Number(s.macEdgeMode) > 0,
+  'ditherFilter.macEdgeWidth': (s) => s.mode === 'macpaint' && Number(s.macEdgeMode) > 0,
+  'ditherFilter.beatStrength': beatGate,
+  'vignetteFilter.beatStrength': beatGate,
+  'shakeFilter.beatStrength': beatGate,
+  'strobeFilter.beatStrength': beatGate,
+  'thermalFilter.beatStrength': beatGate,
+
+  /* Lyrics */
+  'lyrics.outlineWidth': subGate('outline'),
+  'lyrics.glowStrength': subGate('glow'),
+  'title.subtitleSize': hasSubtitle,
+  'title.spacing': hasSubtitle,
+  'title.swivelRange': subGate('swivel'),
+  'title.swivelSpeed': subGate('swivel'),
+  'title.outlineWidth': subGate('outline'),
+  'title.glowStrength': subGate('glow'),
+}
+
+/**
+ * Every state the project can play through: the base look plus each look
+ * section's captured look merged over the base slice-by-slice (the same
+ * composition applyLookTimeline renders). The visualizer and layers
+ * slices carry no enabled switch — they ARE the project's layers.
+ */
+function activeConfigStates(config: StudioConfig): Record<string, unknown>[] {
+  const base = config as unknown as Record<string, unknown>
+  const states: Record<string, unknown>[] = [base]
+  const tracks = config.timeline?.tracks
+  if (tracks) {
+    for (const list of Object.values(tracks)) {
+      for (const section of list ?? []) {
+        const look = section?.look as Record<string, unknown> | undefined
+        if (!look || typeof look !== 'object') continue
+        const merged: Record<string, unknown> = { ...base }
+        for (const key of Object.keys(look)) {
+          const slice = look[key]
+          const baseSlice = base[key]
+          if (slice && typeof slice === 'object' && !Array.isArray(slice)) {
+            merged[key] =
+              baseSlice && typeof baseSlice === 'object' && !Array.isArray(baseSlice)
+                ? { ...(baseSlice as Record<string, unknown>), ...(slice as Record<string, unknown>) }
+                : slice
+          } else {
+            merged[key] = slice
+          }
+        }
+        states.push(merged)
+      }
+    }
+  }
+  return states
+}
+
+/**
+ * The dial ids (`slice.key`) that are active somewhere in the project —
+ * the picker's list. A feature is active in a state when its slice's
+ * enabled switch is on (absent switch = the visualizer / layers, always
+ * in) and the dial's own gate passes; any state passing is enough.
+ */
+export function activeAutomatableParamIds(config: StudioConfig): Set<string> {
+  const states = activeConfigStates(config)
+  const base = states[0]
+  const ids = new Set<string>()
+  for (const prm of AUTOMATABLE_PARAMS) {
+    const gate = PARAM_GATES[automationParamId(prm.slice, prm.key)]
+    const noSwitch = prm.slice === 'visualizer' || prm.slice === 'layers'
+    for (const state of states) {
+      const slice = (state[prm.slice] ?? base[prm.slice]) as Record<string, unknown> | undefined
+      if (!slice || typeof slice !== 'object') continue
+      if (!noSwitch && slice.enabled === false) continue
+      if (gate && !gate(slice)) continue
+      ids.add(automationParamId(prm.slice, prm.key))
+      break
+    }
+  }
+  return ids
+}
+
 /* -------------------------------- evaluation --------------------------------- */
 
 const EPS = 1e-6

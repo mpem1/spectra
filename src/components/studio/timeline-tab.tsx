@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CalendarClock,
   Copy,
@@ -31,6 +31,7 @@ import {
 } from '@/lib/visualizer/look-timeline'
 import {
   AUTOMATABLE_PARAMS,
+  activeAutomatableParamIds,
   automatableSections,
   automationParamId,
   evaluateLaneValue,
@@ -1343,6 +1344,7 @@ const EMPTY_LANES: AutomationLane[] = []
  * nudges and a transport.
  */
 function AutomationSection({ duration }: { duration: number }) {
+  const config = useStudioStore((s) => s.config)
   const automations = useStudioStore((s) => s.config.timeline.automations)
   const timelineEnabled = useStudioStore((s) => s.config.timeline.enabled)
   const patchTimeline = useStudioStore((s) => s.patchTimeline)
@@ -1376,8 +1378,39 @@ function AutomationSection({ duration }: { duration: number }) {
       : null
 
   const dur = Math.max(0.1, duration)
-  const sections = automatableSections()
   const [pickerSection, setPickerSection] = useState<AutomationSectionId | 'all'>('all')
+
+  /* ------------------------- the picker's dial list ------------------------- */
+
+  // The picker lists only the dials ACTUALLY IN THE PROJECT — the user's
+  // ask: "only show the ones that are active in the project … so nothing
+  // is turned on or automated accidentally that isn't actually being
+  // used". A dial is active when its feature is switched on right now OR
+  // a look parked on the look timeline switches it on mid-song; sub-switch
+  // dials ("needs Glow on", "needs React to beat" …) also demand their
+  // switch. A dial that already carries a lane ALWAYS shows (dimmed) so
+  // an existing lane never vanishes from its own picker.
+  const activeIds = useMemo(() => activeAutomatableParamIds(config), [config])
+  const pickerData = useMemo(() => {
+    const hasLane = (prm: AutomatableParam) => lanes.some((l) => l.slice === prm.slice && l.key === prm.key)
+    return automatableSections()
+      .map((s) => ({
+        id: s.id,
+        label: s.label,
+        groups: s.groups
+          .map((group) => ({
+            name: group,
+            params: AUTOMATABLE_PARAMS.filter(
+              (prm) =>
+                prm.section === s.id &&
+                prm.group === group &&
+                (activeIds.has(automationParamId(prm.slice, prm.key)) || hasLane(prm)),
+            ),
+          }))
+          .filter((g) => g.params.length > 0),
+      }))
+      .filter((s) => s.groups.length > 0)
+  }, [activeIds, lanes])
 
   /* ------------------------------- transport -------------------------------- */
 
@@ -1805,9 +1838,10 @@ function AutomationSection({ duration }: { duration: number }) {
         </p>
       ) : null}
 
-      {/* The picker — every automatable dial, organized by the app's
-          sections (Style / Color / Filters / Lyrics) and each tab's own
-          card groups; dials that already carry a lane are dimmed. */}
+      {/* The picker — the dials ACTUALLY IN THE PROJECT (feature switched
+          on right now or held by a look on the look timeline), organized
+          by the app's sections (Style / Color / Filters / Lyrics) and each
+          tab's own card groups; dials that already carry a lane are dimmed. */}
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
         <DialogContent className="dark w-[calc(100vw-2rem)] max-w-md rounded-xl border-zinc-800 bg-zinc-950 p-4 sm:w-full">
           <DialogHeader className="gap-1">
@@ -1819,6 +1853,9 @@ function AutomationSection({ duration }: { duration: number }) {
               Pick a dial to drive over song time. The lane starts with one
               keyframe holding the dial&apos;s current value at the playhead —
               add keys along the strip and the dial sweeps between them.
+              Only the dials actually IN the project are listed — switched
+              on right now or held by a look on the look timeline — so
+              nothing gets automated that isn&apos;t playing.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap gap-1" role="group" aria-label="Filter the dial list by section">
@@ -1835,7 +1872,7 @@ function AutomationSection({ duration }: { duration: number }) {
             >
               All
             </button>
-            {sections.map((s) => (
+            {pickerData.map((s) => (
               <button
                 key={s.id}
                 type="button"
@@ -1853,7 +1890,7 @@ function AutomationSection({ duration }: { duration: number }) {
             ))}
           </div>
           <div className="slim-scrollbar max-h-[52vh] space-y-3 overflow-y-auto pr-1">
-            {sections
+            {pickerData
               .filter((s) => pickerSection === 'all' || s.id === pickerSection)
               .map((s) => (
               <div key={s.id} className="space-y-2">
@@ -1866,9 +1903,9 @@ function AutomationSection({ duration }: { duration: number }) {
                   </div>
                 ) : null}
                 {s.groups.map((group) => (
-                  <div key={group} className="space-y-1">
-                    <MicroLabel className="text-zinc-500">{group}</MicroLabel>
-                    {AUTOMATABLE_PARAMS.filter((prm) => prm.section === s.id && prm.group === group).map((prm) => {
+                  <div key={group.name} className="space-y-1">
+                    <MicroLabel className="text-zinc-500">{group.name}</MicroLabel>
+                    {group.params.map((prm) => {
                       const taken = lanes.some((l) => l.slice === prm.slice && l.key === prm.key)
                       return (
                         <button
@@ -1899,6 +1936,17 @@ function AutomationSection({ duration }: { duration: number }) {
                 ))}
               </div>
             ))}
+            {pickerData.filter((s) => pickerSection === 'all' || s.id === pickerSection).length === 0 ? (
+              <p className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-2.5 py-2 text-[11px] leading-snug text-zinc-400">
+                Nothing here yet — switch a feature on (or park a look that
+                uses it on the look timeline) and its dials join the list.
+              </p>
+            ) : null}
+            <p className="px-1 pb-1 pt-1 text-[10px] leading-snug text-zinc-600">
+              Dials join this list when their feature is on — right now or
+              inside a look on the look timeline. Sub-switch dials ("needs
+              Glow on", "needs React to beat" …) also wait for their switch.
+            </p>
           </div>
         </DialogContent>
       </Dialog>
