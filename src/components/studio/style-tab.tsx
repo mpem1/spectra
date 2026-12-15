@@ -5,6 +5,7 @@ import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Lo
 import { toast } from 'sonner'
 import type { VisualizerStyle } from '@/lib/visualizer/types'
 import { extractPaletteFromArt } from '@/lib/visualizer/palette'
+import { formatTiltDirection } from '@/lib/visualizer/look-automation'
 import { useStudioStore } from '@/store/studio'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -35,30 +36,6 @@ const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] =
   { id: 'serato', label: 'Serato', icon: Disc3 },
   { id: 'imgviz', label: 'Image', icon: ImagePlus },
 ]
-
-/**
- * The Direction dial's readout — the tilt aimed like a compass around the
- * layer's center: 0° = the top edge dives into depth, 90° = the right edge,
- * 180° = the layer swings toward you (the bottom recedes), 270° = the left
- * edge, with the diagonal sectors named by the corner that recedes. The
- * dial itself is continuous; the name snaps to the nearest of the eight
- * 45° sectors.
- */
-const TILT_DIRECTION_NAMES = [
-  'Into depth',
-  'Top-right back',
-  'Right side back',
-  'Bottom-right back',
-  'Toward you',
-  'Bottom-left back',
-  'Left side back',
-  'Top-left back',
-] as const
-
-function formatTiltDirection(v: number): string {
-  const deg = (((Number.isFinite(v) ? v : 0) % 1) + 1) % 1
-  return TILT_DIRECTION_NAMES[Math.round(deg * 8) % 8]
-}
 
 /** Plain uppercase section label (VISUALIZER / GRADIENT / …) like the reference UI. */
 function SectionLabel({ children, accent }: { children: React.ReactNode; accent?: SectionAccent }) {

@@ -25,6 +25,13 @@
  *     starts (or the song finishes) — so holds can carry gaps (a filter
  *     on 0:10–0:20, base 0:20–0:30, another filter 0:30–0:40) and a
  *     section never has to ride to the very end of the song;
+ *   · AUTOMATION LANES ride on top of all of it: numeric dials driven by
+ *     keyframes over song time (the Perspective Direction / Depth sweep,
+ *     and the rest of the Style tab's sliders — see look-automation.ts).
+ *     They apply AFTER the sections, so an automated dial keeps sweeping
+ *     even inside a section's hold, while everything else honors the
+ *     captured look. They ride the same master switch: timeline off =
+ *     the base look plays untouched, automations included;
  *   · content is never overridden: lyric lines/text, the title's own text
  *     and schedule, the analyser's bar count/smoothing and uploaded
  *     artwork always come from the base config, so a section is a LOOK,
@@ -34,6 +41,7 @@
  */
 
 import type { LookSection, LookTimelineConfig, StudioConfig, TimelineSection } from './types'
+import { applyAutomations, sanitizeAutomations } from './look-automation'
 
 /* ------------------------------ section groups ------------------------------- */
 
@@ -226,6 +234,12 @@ export function freeSectionTime(
 export function applyLookTimeline(config: StudioConfig, time: number): StudioConfig {
   const tl = config.timeline
   if (!tl?.enabled || !tl.tracks) return config
+  // Automation lanes drive their dials even when NO section is active
+  // (all tracks empty / past every hold) — the lanes sweep over the base
+  // look exactly the same as over a captured one, so the check rides up
+  // front and the early-out below still lets them through.
+  const lanes = tl.automations
+  const hasLanes = !!lanes && lanes.length > 0
 
   let out: StudioConfig | null = null
   for (const section of TIMELINE_SECTION_ORDER) {
@@ -255,7 +269,7 @@ export function applyLookTimeline(config: StudioConfig, time: number): StudioCon
       }
     }
   }
-  if (!out) return config
+  if (!out) return hasLanes ? applyAutomations(config, time) : config
 
   // Pin the content/analysis/media fields back onto the base config — the
   // slices carry look state only (and older/hand-made sections may carry
@@ -286,7 +300,13 @@ export function applyLookTimeline(config: StudioConfig, time: number): StudioCon
     out.textureFilter = { ...out.textureFilter, customSrc: config.textureFilter.customSrc }
   }
 
-  return out
+  // Automation lanes ride LAST: each enabled lane writes its evaluated
+  // dial value over whatever the base look and the sections pinned — so
+  // an automated Perspective Direction / Depth (or any Style-tab slider)
+  // keeps sweeping even inside a section's hold. Pure — untouched slices
+  // keep their references, and the no-lane path hands the config back
+  // with the sections' overrides only.
+  return applyAutomations(out, time)
 }
 
 /* --------------------------------- sanitize ---------------------------------- */
@@ -346,9 +366,12 @@ export function sanitizeTimeline(input: unknown): LookTimelineConfig {
   const linkTracks =
     typeof input === 'object' && input !== null && (input as Record<string, unknown>).linkTracks === true
   if (typeof input !== 'object' || input === null) {
-    return { enabled: false, linkTracks: false, tracks: emptyTracks() }
+    return { enabled: false, linkTracks: false, tracks: emptyTracks(), automations: [] }
   }
   const raw = input as Record<string, unknown>
+  // Automation lanes ride with whichever shape arrives (old saves predate
+  // them — the field just reads as absent and lands as an empty list).
+  const automations = sanitizeAutomations(raw.automations)
 
   // Current shape: four track arrays.
   if (raw.tracks && typeof raw.tracks === 'object') {
@@ -362,7 +385,7 @@ export function sanitizeTimeline(input: unknown): LookTimelineConfig {
       }
       tracks[section].sort((a, b) => a.time - b.time)
     }
-    return { enabled, linkTracks, tracks }
+    return { enabled, linkTracks, tracks, automations }
   }
 
   // Legacy shape: one flat cue list with per-group ownership flags —
@@ -391,8 +414,8 @@ export function sanitizeTimeline(input: unknown): LookTimelineConfig {
       }
     }
     for (const section of TIMELINE_SECTION_ORDER) tracks[section].sort((a, b) => a.time - b.time)
-    return { enabled, linkTracks, tracks }
+    return { enabled, linkTracks, tracks, automations }
   }
 
-  return { enabled, linkTracks: false, tracks: emptyTracks() }
+  return { enabled, linkTracks: false, tracks: emptyTracks(), automations }
 }

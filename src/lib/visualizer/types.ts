@@ -2938,6 +2938,47 @@ export interface LookTimelineConfig {
    *  block-by-block geometry preserved). False = every lane moves alone. */
   linkTracks: boolean
   tracks: Record<TimelineSection, LookSection[]>
+  /** Automation lanes — numeric dials driven over song time by keyframes
+   *  (optional: older saves predate them; sanitize fills an empty list).
+   *  They ride the SAME enabled switch as the sections: timeline off = the
+   *  panels' base look plays untouched, automations included. */
+  automations?: AutomationLane[]
+}
+
+/* -------------------------------- Automation ---------------------------------- */
+
+/** One keyframe on an automation lane: the parameter holds `value` at
+ *  `time` (seconds). Between two keyframes the value interpolates LINEARLY;
+ *  before the first / after the last keyframe the end value HOLDS — so a
+ *  lane is a pure, deterministic function of song time and the live
+ *  preview and every offline export sweep on the exact same frames. */
+export interface AutomationKeyframe {
+  /** Song time, seconds */
+  time: number
+  /** The parameter's value at this moment (clamped to the dial's own
+   *  range at apply time) */
+  value: number
+}
+
+/** One automation lane: a numeric dial driven over song time by its
+ *  keyframes. `slice` names the config object the dial lives in
+ *  ('visualizer' — the Style tab's dials) and `key` the numeric field
+ *  inside it ('perspectiveTilt' — Perspective Depth). A lane drives ONLY
+ *  its own dial and composes with everything else: it applies AFTER the
+ *  look sections, so an automated dial sweeps even inside a section's
+ *  hold, and muting the lane hands the dial back to the base look. */
+export interface AutomationLane {
+  id: string
+  /** The config slice the automated dial lives in (e.g. 'visualizer') */
+  slice: string
+  /** The numeric field inside the slice (e.g. 'perspectiveTilt') */
+  key: string
+  /** Keyframes, kept sorted ascending by time (>= 1 — a fresh lane starts
+   *  with one key holding the dial's current value) */
+  keyframes: AutomationKeyframe[]
+  /** Muted lane stops driving (the dial returns to the base look / the
+   *  sections' captured value) without losing its keyframes. */
+  enabled: boolean
 }
 
 /* ------------------------------ Layers vs filters ----------------------------- */

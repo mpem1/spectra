@@ -54,6 +54,7 @@ import {
   type LookSection,
   type LookTimelineConfig,
   type TimelineSection,
+  type AutomationLane,
 } from '@/lib/visualizer/types'
 import {
   exportMP4,
@@ -64,6 +65,7 @@ import {
 } from '@/lib/export/exporter'
 import { transcodeMp4AudioToAac, muxWavIntoMp4 } from '@/lib/ffmpeg-wasm'
 import { sanitizeTimeline, TIMELINE_SECTION_ORDER } from '@/lib/visualizer/look-timeline'
+import { sortKeyframes } from '@/lib/visualizer/look-automation'
 import { getEngine, getPreviewControls } from '@/components/studio/engine-registry'
 import { getPreviewCanvas } from '@/components/studio/canvas-registry'
 import { toast } from 'sonner'
@@ -208,6 +210,13 @@ type StudioState = {
    *  end (a last section's `end` rides along and stops at the boundary
    *  with everything else). */
   shiftLookTimeline: (track: TimelineSection, id: string, targetTime: number) => void
+  /** Adds an automation lane (a numeric dial driven over song time by
+   *  keyframes) to config.timeline.automations */
+  addAutomationLane: (lane: AutomationLane) => void
+  /** Patches one automation lane by id (keyframes re-sort on write) */
+  patchAutomationLane: (id: string, partial: Partial<Omit<AutomationLane, 'id'>>) => void
+  /** Removes one automation lane by id */
+  removeAutomationLane: (id: string) => void
   /** Patches config.layers (the layers-vs-filters options) */
   patchLayers: (partial: Partial<LayersConfig>) => void
   /** Adds an imported font file to the shared lyrics/title library */
@@ -664,6 +673,55 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         },
       }
     }),
+
+  // Automation lanes — numeric dials driven over song time by keyframes
+  // (the Perspective Direction / Depth sweep and the Style tab's sliders).
+  // The lanes live in config.timeline.automations and ride the timeline's
+  // master switch; keyframes re-sort on every write so the evaluated
+  // curve stays a pure function of song time.
+
+  addAutomationLane: (lane) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: {
+          ...s.config.timeline,
+          automations: [...(s.config.timeline.automations ?? []), lane],
+        },
+      },
+    })),
+
+  patchAutomationLane: (id, partial) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: {
+          ...s.config.timeline,
+          automations: (s.config.timeline.automations ?? []).map((lane) =>
+            lane.id === id
+              ? {
+                  ...lane,
+                  ...partial,
+                  ...(partial.keyframes
+                    ? { keyframes: sortKeyframes(partial.keyframes) }
+                    : {}),
+                }
+              : lane,
+          ),
+        },
+      },
+    })),
+
+  removeAutomationLane: (id) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        timeline: {
+          ...s.config.timeline,
+          automations: (s.config.timeline.automations ?? []).filter((lane) => lane.id !== id),
+        },
+      },
+    })),
 
   patchLayers: (partial) =>
     set((s) => ({
