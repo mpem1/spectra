@@ -950,14 +950,374 @@ function formatParamValue(param: AutomatableParam, v: number): string {
   return param.format ? param.format(v) : String(Math.round(v * 100) / 100)
 }
 
-/** A keyframe drag gesture in flight: the lane, the dragged keyframe's
- *  CURRENT time (it follows the pointer and re-matches on every move)
- *  and the strip rect snapshot the drag converts pixels against. */
+/** A keyframe drag gesture in flight: the dragged keyframe's CURRENT time
+ *  (it follows the pointer and re-matches on every move) and the strip
+ *  rect snapshot the drag converts pixels against. */
 interface KfDragState {
-  laneId: string
   time: number
   rectLeft: number
   rectW: number
+}
+
+/* -------------------------------------------------------------------------- */
+/*                          one lane's keyframe strip                         */
+/* -------------------------------------------------------------------------- */
+
+interface AutomationStripProps {
+  lane: AutomationLane
+  param: AutomatableParam
+  duration: number
+  variant: 'compact' | 'expanded'
+  /** The lane is selected: empty-space clicks DROP keys. Unselected strips
+   *  (the pop-out editor shows every lane) only select their lane. */
+  interactive: boolean
+  /** The selected keyframe's time — diamonds within KF_MATCH highlight. */
+  selKfTime: number | null
+  /** Snap drops + drags to the half-second grid (pop-out editor only). */
+  snap: boolean
+  /** Compact renders its own playhead; the pop-out shares one global
+   *  playhead line across the ruler and every lane. */
+  showPlayhead?: boolean
+  className?: string
+  /** Empty-space pointer down on an INTERACTIVE strip: drop a key at `t`
+   *  capturing the curve's value there (the strip starts the drag). */
+  onEmptyPointerDown?: (t: number) => void
+  /** Empty-space pointer down on a NON-interactive strip: select the lane. */
+  onLaneActivate?: () => void
+  /** A diamond was pressed: select it (and its lane) in the parent. */
+  onKeyPointerDown: (kf: AutomationKeyframe) => void
+  /** The drag's write channel: move the keyframe at `fromTime` to `toTime`. */
+  onKeyMove: (fromTime: number, toTime: number) => void
+}
+
+/**
+ * One automation lane's keyframe strip — the violet sweep curve with its
+ * diamond keys and the red playhead. One component at two sizes: compact
+ * lives in the sidebar's lane editor; expanded fills the pop-out editor
+ * where every lane's strip shares one zoomable time ruler. Click empty
+ * space to drop a key capturing the curve's value there (so nothing
+ * jumps), drag diamonds to retime, tap a diamond to edit its value. The
+ * playhead rides the preview clock via direct DOM writes — the rAF loop
+ * never re-renders the panel.
+ */
+function AutomationStrip({
+  lane,
+  param,
+  duration,
+  variant,
+  interactive,
+  selKfTime,
+  snap,
+  showPlayhead = true,
+  className,
+  onEmptyPointerDown,
+  onLaneActivate,
+  onKeyPointerDown,
+  onKeyMove,
+}: AutomationStripProps) {
+  const stripRef = useRef<HTMLDivElement | null>(null)
+  const playheadRef = useRef<HTMLDivElement | null>(null)
+  const dragRef = useRef<KfDragState | null>(null)
+  const expanded = variant === 'expanded'
+  const dur = Math.max(0.1, duration)
+
+  /* The playhead line rides the preview clock via direct DOM writes. */
+  useEffect(() => {
+    if (!showPlayhead) return
+    let raf = 0
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const t = getPreviewControls()?.getTime() ?? 0
+      if (playheadRef.current) {
+        playheadRef.current.style.left = `${Math.min(100, Math.max(0, (t / dur) * 100))}%`
+      }
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [showPlayhead, dur])
+
+  const timeFromClientX = (clientX: number): number | null => {
+    const el = stripRef.current
+    if (!el) return null
+    const rect = el.getBoundingClientRect()
+    let t = ((clientX - rect.left) / Math.max(1, rect.width)) * duration
+    if (snap) t = Math.round(t / SNAP_STEP) * SNAP_STEP
+    return Math.max(0, Math.min(duration, t))
+  }
+
+  /** One window-listener drag loop shared by drop-and-shape and diamond
+   *  drags: the key re-matches by time on every move so it follows the
+   *  pointer across the store's re-sorts. */
+  const beginKfDrag = (time: number) => {
+    const el = stripRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    dragRef.current = { time, rectLeft: rect.left, rectW: rect.width }
+    const onMove = (ev: PointerEvent) => {
+      const drag = dragRef.current
+      if (!drag) return
+      let t = ((ev.clientX - drag.rectLeft) / Math.max(1, drag.rectW)) * duration
+      if (snap) t = Math.round(t / SNAP_STEP) * SNAP_STEP
+      t = Math.max(0, Math.min(duration, t))
+      onKeyMove(drag.time, t)
+      drag.time = t
+    }
+    const onUp = () => {
+      dragRef.current = null
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const onStripPointerDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('[data-kf-diamond]')) return
+    const t = timeFromClientX(e.clientX)
+    if (t == null) return
+    if (interactive && onEmptyPointerDown) {
+      onEmptyPointerDown(t)
+      beginKfDrag(t)
+    } else {
+      onLaneActivate?.()
+    }
+  }
+
+  const onKfPointerDown = (e: React.PointerEvent, kf: AutomationKeyframe) => {
+    e.stopPropagation()
+    onKeyPointerDown(kf)
+    beginKfDrag(kf.time)
+  }
+
+  return (
+    <div
+      ref={stripRef}
+      role="group"
+      aria-label={
+        interactive
+          ? `${param.label} keyframe strip — click to drop a keyframe at that moment, drag diamonds to retime them`
+          : `${param.label} keyframe strip — click to select this lane`
+      }
+      onPointerDown={onStripPointerDown}
+      className={cn(
+        'relative select-none rounded-lg border touch-none',
+        expanded ? 'h-24' : 'h-16',
+        interactive
+          ? 'cursor-copy border-zinc-800 bg-zinc-950/70'
+          : 'cursor-pointer border-zinc-800/70 bg-zinc-950/50 hover:border-zinc-700/80',
+        interactive && selKfTime != null && 'border-violet-500/40',
+        className,
+      )}
+    >
+      <svg
+        aria-hidden
+        className="pointer-events-none absolute inset-0 h-full w-full"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+      >
+        <line x1="0" y1="50" x2="100" y2="50" stroke="#27272a" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+        {lane.keyframes.length > 1 ? (
+          <polyline
+            points={lane.keyframes
+              .map((k) => {
+                const x = (k.time / dur) * 100
+                const span = param.max - param.min || 1
+                const y = 100 - ((Math.max(param.min, Math.min(param.max, k.value)) - param.min) / span) * 100
+                return `${x},${y}`
+              })
+              .join(' ')}
+            fill="none"
+            stroke="#a78bfa"
+            strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
+          />
+        ) : null}
+      </svg>
+      {lane.keyframes.map((kf, i) => {
+        const isSel = selKfTime != null && Math.abs(kf.time - selKfTime) < KF_MATCH
+        return (
+          <button
+            key={`${kf.time}-${i}`}
+            data-kf-diamond
+            type="button"
+            aria-label={`${param.label} keyframe at ${formatTimeFine(kf.time)} holding ${formatParamValue(param, kf.value)} — drag to retime, tap to edit`}
+            onPointerDown={(e) => onKfPointerDown(e, kf)}
+            className={cn(
+              'absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] border transition-colors touch-none',
+              expanded ? 'size-3.5' : 'size-3',
+            )}
+            style={{
+              left: `${(kf.time / dur) * 100}%`,
+              background: isSel ? '#c4b5fd' : '#8b5cf6',
+              borderColor: isSel ? '#ede9fe' : '#6d28d9',
+            }}
+          />
+        )
+      })}
+      {showPlayhead ? (
+        <div
+          ref={playheadRef}
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-red-400/90"
+          style={{ left: 0 }}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/*                            the live value readout                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The selected lane's live readout — the dial's automated value at the
+ * playhead, written by rAF directly into the span (never a re-render).
+ * Shared by the compact lane editor and the pop-out.
+ */
+function LaneValueReadout({ lane, param }: { lane: AutomationLane; param: AutomatableParam }) {
+  const valueRef = useRef<HTMLSpanElement | null>(null)
+  const laneRef = useRef(lane)
+  useEffect(() => {
+    laneRef.current = lane
+  }, [lane])
+  useEffect(() => {
+    let raf = 0
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const t = getPreviewControls()?.getTime() ?? 0
+      const l = laneRef.current
+      if (valueRef.current) {
+        const v = evaluateLaneValue(l, t)
+        valueRef.current.textContent = v == null ? '—' : formatParamValue(param, v)
+      }
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [lane?.id, param])
+  return (
+    <>
+      now: <span ref={valueRef}>—</span>
+    </>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/*                          the selected key's editor                         */
+/* -------------------------------------------------------------------------- */
+
+interface KeyframeEditorProps {
+  param: AutomatableParam
+  selKf: AutomationKeyframe | null
+  duration: number
+  /** Drops a key at the playhead capturing the curve's current value. */
+  onKeyAtPlayhead: () => void
+  /** Patches the SELECTED keyframe (value slider, nudges, At playhead). */
+  onPatchKf: (patch: Partial<AutomationKeyframe>) => void
+  /** Deletes the selected keyframe (the last one takes the lane). */
+  onDeleteKf: () => void
+}
+
+/**
+ * The selected keyframe's editor — the toolbar (drop a key at the
+ * playhead, move/delete the selected one) plus the value slider built
+ * from the dial's own range and step. Shared by the compact lane editor
+ * and the pop-out.
+ */
+function KeyframeEditor({ param, selKf, duration, onKeyAtPlayhead, onPatchKf, onDeleteKf }: KeyframeEditorProps) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          aria-label="Drop a keyframe at the playhead capturing the curve's current value"
+          onClick={onKeyAtPlayhead}
+          className="flex h-8 items-center gap-1.5 rounded-md border border-violet-500/40 bg-violet-500/10 px-2 text-[11px] font-medium text-violet-300 transition-colors hover:border-violet-400 hover:bg-violet-500 hover:text-zinc-950"
+        >
+          <Plus className="size-3" aria-hidden />
+          Key at playhead
+        </button>
+        {selKf ? (
+          <>
+            <button
+              type="button"
+              aria-label="Move this keyframe to the playhead"
+              onClick={() =>
+                onPatchKf({
+                  time: Math.max(0, Math.min(duration, getPreviewControls()?.getTime() ?? 0)),
+                })
+              }
+              className="flex h-8 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-zinc-400 transition-colors hover:border-violet-500/60 hover:text-violet-300"
+            >
+              <Crosshair className="size-3" aria-hidden />
+              At playhead
+            </button>
+            <button
+              type="button"
+              aria-label="Delete this keyframe"
+              onClick={onDeleteKf}
+              className="flex h-8 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-rose-400/80 transition-colors hover:border-rose-500/60 hover:text-rose-300"
+            >
+              <Trash2 className="size-3" aria-hidden />
+              Delete key
+            </button>
+            <span className="ml-auto text-[10px] tabular-nums text-zinc-500">
+              key at {formatTimeFine(selKf.time)}
+            </span>
+          </>
+        ) : (
+          <span className="ml-auto text-[10px] text-zinc-600">
+            Tap a diamond to edit a key
+          </span>
+        )}
+      </div>
+
+      {selKf ? (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <MicroLabel>Key value</MicroLabel>
+            <span className="text-[10px] tabular-nums text-violet-300">
+              {formatParamValue(param, selKf.value)}
+            </span>
+          </div>
+          <Slider
+            aria-label={`${param.label} keyframe value`}
+            min={param.min}
+            max={param.max}
+            step={param.step}
+            value={[Math.max(param.min, Math.min(param.max, selKf.value))]}
+            onValueChange={(v) => {
+              const nv = v[0]
+              if (Number.isFinite(nv)) onPatchKf({ value: nv })
+            }}
+          />
+          <div className="flex items-center gap-1.5">
+            {[-1, -0.1, 0.1, 1].map((dt) => (
+              <button
+                key={dt}
+                type="button"
+                aria-label={`Move the keyframe ${Math.abs(dt)} seconds ${dt < 0 ? 'earlier' : 'later'}`}
+                onClick={() =>
+                  onPatchKf({
+                    time: Math.max(0, Math.min(duration, selKf.time + dt)),
+                  })
+                }
+                className="h-7 rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 text-[10px] tabular-nums text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+              >
+                {dt < 0 ? '−' : '+'}
+                {Math.abs(dt) < 1 ? '0.1' : '1'}s
+              </button>
+            ))}
+            <span className="ml-auto text-[10px] leading-snug text-zinc-600">
+              linear between keys · holds past the ends
+            </span>
+          </div>
+        </div>
+      ) : null}
+    </>
+  )
 }
 
 /** A stable empty lane list — the selector must never fabricate a new
@@ -972,10 +1332,11 @@ const EMPTY_LANES: AutomationLane[] = []
  * key, move, drop another — the dial sweeps linearly between keys and
  * holds past the ends. Lanes ride the look timeline's master switch and
  * apply AFTER the look sections, so an automated dial sweeps even inside
- * a section's hold. The strip mirrors the arrangement strip's grammar:
- * click empty space to drop a key there (it captures the curve's current
- * value, so nothing jumps), drag keys to retime, tap a key to edit its
- * value with the panel's own range and step.
+ * a section's hold. Like the arrangement strip above, the editor pops
+ * out: the compact sidebar card gives the quick glance and the Expand
+ * button opens a full-width editor where every lane's strip shares one
+ * zoomable, scrubbable ruler — with snapping, keyboard nudges and a
+ * transport.
  */
 function AutomationSection({ duration }: { duration: number }) {
   const automations = useStudioStore((s) => s.config.timeline.automations)
@@ -988,12 +1349,18 @@ function AutomationSection({ duration }: { duration: number }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [selKfTime, setSelKfTime] = useState<number | null>(null)
+  // The pop-out editor (the automation answer to the arrangement's
+  // Expand): every lane on one zoomable, scrubbable ruler.
+  const [expanded, setExpanded] = useState(false)
+  const [snap, setSnap] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [viewW, setViewW] = useState(320)
+  const [playing, setPlaying] = useState(false)
 
-  const stripRef = useRef<HTMLDivElement | null>(null)
-  const playheadRef = useRef<HTMLDivElement | null>(null)
-  const valueRef = useRef<HTMLSpanElement | null>(null)
-  const dragRef = useRef<KfDragState | null>(null)
-  const laneRef = useRef<AutomationLane | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const scrollCleanRef = useRef<(() => void) | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const xpPlayheadRef = useRef<HTMLDivElement | null>(null)
 
   const lanes = automations ?? EMPTY_LANES
 
@@ -1004,37 +1371,129 @@ function AutomationSection({ duration }: { duration: number }) {
       ? lane.keyframes.find((k) => Math.abs(k.time - selKfTime) < KF_MATCH) ?? null
       : null
 
-  useEffect(() => {
-    laneRef.current = lane
-  }, [lane])
+  const dur = Math.max(0.1, duration)
+  const groups = automatableGroups()
 
-  /* --------------------------- playhead + live value ----------------------- */
+  /* ------------------------------- transport -------------------------------- */
 
-  // The editor's playhead line and the lane's current value ride the
-  // preview clock via direct DOM writes — the rAF loop never re-renders
-  // the panel (the same contract as the arrangement strip).
+  // The pop-out's play/pause button polls the preview clock's playing state.
   useEffect(() => {
-    if (!lane) return
+    if (!expanded) return
+    const id = window.setInterval(() => setPlaying(getPreviewControls()?.isPlaying() ?? false), 250)
+    return () => window.clearInterval(id)
+  }, [expanded])
+
+  const toggleTransport = () => {
+    const ctl = getPreviewControls()
+    if (!ctl) return
+    if (ctl.isPlaying()) ctl.pause()
+    else ctl.play()
+    setPlaying(ctl.isPlaying())
+  }
+
+  const seekTo = (t: number) => {
+    getPreviewControls()?.seek(clampTime(t, duration))
+  }
+
+  /* --------------------- pop-out measurement + rAF clock -------------------- */
+
+  // Measurement + the sideways wheel ride a CALLBACK ref on the scroll
+  // container: the portal's content can mount a commit after the
+  // `expanded` flip, so an effect keyed on the flip would run while the
+  // ref is still null and never re-run. A callback ref fires exactly when
+  // the element itself mounts — and its cleanup on unmount.
+  const attachScrollRef = useCallback((el: HTMLDivElement | null) => {
+    scrollCleanRef.current?.()
+    scrollCleanRef.current = null
+    scrollRef.current = el
+    if (!el) return
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) setViewW(Math.max(1, entry.contentRect.width))
+    })
+    ro.observe(el)
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault()
+        el.scrollLeft += e.deltaY
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    scrollCleanRef.current = () => {
+      ro.disconnect()
+      el.removeEventListener('wheel', onWheel)
+    }
+  }, [])
+
+  const contentW = Math.max(viewW, viewW * zoom)
+  const pxPerSec = contentW / dur
+  const pxPerSecRef = useRef(pxPerSec)
+  useEffect(() => {
+    pxPerSecRef.current = pxPerSec
+  }, [pxPerSec])
+
+  // The pop-out's shared playhead rides the preview clock; while playing
+  // and zoomed the lanes auto-follow (the arrangement's convention).
+  useEffect(() => {
+    if (!expanded) return
     let raf = 0
-    const dur = Math.max(0.1, duration)
     const tick = () => {
       raf = requestAnimationFrame(tick)
-      const t = getPreviewControls()?.getTime() ?? 0
-      if (playheadRef.current) {
-        playheadRef.current.style.left = `${Math.min(100, Math.max(0, (t / dur) * 100))}%`
-      }
-      const l = laneRef.current
-      const p = l ? getAutomatableParam(l.slice, l.key) : null
-      if (valueRef.current && p) {
-        const v = l ? evaluateLaneValue(l, t) : null
-        valueRef.current.textContent = v == null ? '—' : formatParamValue(p, v)
+      const ctl = getPreviewControls()
+      const t = ctl?.getTime() ?? 0
+      const px = t * pxPerSecRef.current
+      if (xpPlayheadRef.current) xpPlayheadRef.current.style.left = `${px}px`
+      const el = scrollRef.current
+      if (el && zoom > 1 && ctl?.isPlaying()) {
+        const view = el.clientWidth
+        if (px < el.scrollLeft + 20) el.scrollLeft = Math.max(0, px - 56)
+        else if (px > el.scrollLeft + view - 20) el.scrollLeft = px - view + 56
       }
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [lane?.id, duration])
+  }, [expanded, zoom])
 
-  /* ------------------------------- key writes ------------------------------ */
+  // Zoom changes re-anchor at the playhead, so zooming dives into where
+  // you are; viewW rides along so the anchor also re-runs once the
+  // container has actually been measured.
+  const centerOnPlayhead = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (zoom <= 1) {
+      el.scrollLeft = 0
+      return
+    }
+    const t = getPreviewControls()?.getTime() ?? 0
+    el.scrollLeft = Math.max(0, t * pxPerSecRef.current - el.clientWidth / 2)
+  }, [zoom])
+
+  useEffect(() => {
+    if (!expanded) return
+    centerOnPlayhead()
+  }, [zoom, viewW, expanded, centerOnPlayhead])
+
+  // Clicking / dragging the ruler scrubs the preview to that moment.
+  const seekFromClientX = (clientX: number) => {
+    const rect = contentRef.current?.getBoundingClientRect()
+    if (!rect) return
+    seekTo((clientX - rect.left) / pxPerSecRef.current)
+  }
+
+  const onRulerPointerDown = (e: React.PointerEvent) => {
+    seekFromClientX(e.clientX)
+    const onMove = (ev: PointerEvent) => seekFromClientX(ev.clientX)
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  /* ------------------------------- key writes ------------------------------- */
 
   /** The dial's value RIGHT NOW (the base look's setting) — a fresh
    *  keyframe captures it so arming an automation never jumps the look. */
@@ -1047,18 +1506,16 @@ function AutomationSection({ duration }: { duration: number }) {
   }
 
   /** Drops a keyframe at `t` capturing the curve's value there (or the
-   *  dial's current value on an empty lane). Returns the key's value. */
-  const addKeyAt = (l: AutomationLane, p: AutomatableParam, t: number): number | null => {
-    const value =
-      Math.max(p.min, Math.min(p.max, evaluateLaneValue(l, t) ?? currentDialValue(p)))
+   *  dial's current value on an empty lane). */
+  const addKeyAt = (l: AutomationLane, p: AutomatableParam, t: number) => {
+    const value = Math.max(p.min, Math.min(p.max, evaluateLaneValue(l, t) ?? currentDialValue(p)))
     const next = [...l.keyframes.filter((k) => Math.abs(k.time - t) >= KF_MATCH), { time: t, value }]
     patchAutomationLane(l.id, { keyframes: next })
-    return value
   }
 
-  /** Moves the keyframe sitting at `fromTime` to `toTime` (the drag's
-   *  write channel — the key re-matches by time each move so it follows
-   *  the pointer across re-sorts). */
+  /** Moves the keyframe sitting at `fromTime` to `toTime` (the strips'
+   *  drag write channel — the key re-matches by time each move so it
+   *  follows the pointer across re-sorts). */
   const moveKf = (laneId: string, fromTime: number, toTime: number) => {
     const cur = (useStudioStore.getState().config.timeline.automations ?? EMPTY_LANES).find(
       (l) => l.id === laneId,
@@ -1070,61 +1527,7 @@ function AutomationSection({ duration }: { duration: number }) {
     patchAutomationLane(laneId, { keyframes: next })
   }
 
-  const timeFromClientX = (clientX: number): number | null => {
-    const el = stripRef.current
-    if (!el) return null
-    const rect = el.getBoundingClientRect()
-    const t = ((clientX - rect.left) / Math.max(1, rect.width)) * duration
-    return Math.max(0, Math.min(duration, t))
-  }
-
-  const beginKfDrag = (laneId: string, time: number) => {
-    const el = stripRef.current
-    if (!el) return
-    const rect = el.getBoundingClientRect()
-    dragRef.current = { laneId, time, rectLeft: rect.left, rectW: rect.width }
-    const onMove = (ev: PointerEvent) => {
-      const drag = dragRef.current
-      if (!drag) return
-      const t = Math.max(
-        0,
-        Math.min(duration, ((ev.clientX - drag.rectLeft) / Math.max(1, drag.rectW)) * duration),
-      )
-      moveKf(drag.laneId, drag.time, t)
-      drag.time = t
-      setSelKfTime(t)
-    }
-    const onUp = () => {
-      dragRef.current = null
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
-  }
-
-  const onStripPointerDown = (e: React.PointerEvent) => {
-    if (!lane || !param) return
-    if ((e.target as HTMLElement).closest('[data-kf-diamond]')) return
-    const t = timeFromClientX(e.clientX)
-    if (t == null) return
-    const value = addKeyAt(lane, param, t)
-    if (value == null) return
-    setSelKfTime(t)
-    beginKfDrag(lane.id, t)
-  }
-
-  const onKfPointerDown = (e: React.PointerEvent, kf: AutomationKeyframe) => {
-    e.stopPropagation()
-    if (!lane) return
-    setSelKfTime(kf.time)
-    beginKfDrag(lane.id, kf.time)
-  }
-
-  /** Writes the SELECTED keyframe's value (the editor's value slider and
-   *  its nudge buttons all land here). */
+  /** Writes the SELECTED keyframe (the value slider, nudges, At playhead). */
   const patchSelKf = (l: AutomationLane, patch: Partial<AutomationKeyframe>) => {
     if (selKfTime == null) return
     const next = l.keyframes.map((k) =>
@@ -1143,7 +1546,7 @@ function AutomationSection({ duration }: { duration: number }) {
       removeAutomationLane(l.id)
       setSelectedId(null)
       setSelKfTime(null)
-      toast.success(`${l.slice === 'visualizer' ? 'Lane' : 'Lane'} removed`, {
+      toast.success('Lane removed', {
         description: 'Its last keyframe was deleted — a lane with no keys cannot drive a dial.',
       })
       return
@@ -1152,7 +1555,33 @@ function AutomationSection({ duration }: { duration: number }) {
     setSelKfTime(null)
   }
 
-  /* -------------------------------- picker --------------------------------- */
+  /** Drops a key on `l` at `t` and selects it — the strips' drop channel. */
+  const dropKey = (l: AutomationLane, t: number) => {
+    const p = getAutomatableParam(l.slice, l.key)
+    if (!p) return
+    addKeyAt(l, p, t)
+    setSelKfTime(t)
+  }
+
+  /** The per-lane handler set handed to every strip (the compact editor
+   *  wires the selected lane's; the pop-out builds one per lane row). */
+  const laneHandlers = (l: AutomationLane) => ({
+    onEmptyPointerDown: (t: number) => dropKey(l, t),
+    onLaneActivate: () => {
+      setSelectedId(l.id)
+      setSelKfTime(null)
+    },
+    onKeyPointerDown: (kf: AutomationKeyframe) => {
+      setSelectedId(l.id)
+      setSelKfTime(kf.time)
+    },
+    onKeyMove: (from: number, to: number) => {
+      moveKf(l.id, from, to)
+      setSelKfTime(to)
+    },
+  })
+
+  /* -------------------------------- picker ---------------------------------- */
 
   const addLane = (p: AutomatableParam) => {
     const t = Math.max(0, Math.min(duration, getPreviewControls()?.getTime() ?? 0))
@@ -1173,10 +1602,45 @@ function AutomationSection({ duration }: { duration: number }) {
     })
   }
 
-  /* --------------------------------- view ---------------------------------- */
+  /* ------------------------ pop-out keyboard shelf -------------------------- */
 
-  const dur = Math.max(0.1, duration)
-  const groups = automatableGroups()
+  const onAutoDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const tgt = e.target as HTMLElement
+    if (
+      tgt.tagName === 'INPUT' ||
+      tgt.tagName === 'TEXTAREA' ||
+      tgt.tagName === 'SELECT' ||
+      tgt.isContentEditable ||
+      tgt.closest('[role="slider"]')
+    ) {
+      return
+    }
+    if (!lane || !param) return
+    // stopPropagation keeps the preview's window-level handlers out (they
+    // listen on window, which fires AFTER React's root listener —
+    // preventDefault alone would still let them run). Space is deliberately
+    // NOT handled here: the window handler already toggles transport
+    // everywhere (and ignores typing targets).
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && selKf) {
+      e.preventDefault()
+      e.stopPropagation()
+      const dt = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1)
+      patchSelKf(lane, { time: Math.max(0, Math.min(duration, selKf.time + dt)) })
+      return
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selKf) {
+      e.preventDefault()
+      e.stopPropagation()
+      deleteSelKf(lane)
+    }
+  }
+
+  /* --------------------------------- view ----------------------------------- */
+
+  const tickStep = pickTickStep(pxPerSec)
+  const tickCount = Math.floor(duration / tickStep)
+  const ticks: number[] = []
+  for (let i = 0; i <= tickCount; i++) ticks.push(i * tickStep)
 
   return (
     <section
@@ -1188,22 +1652,34 @@ function AutomationSection({ duration }: { duration: number }) {
           <Waypoints className="size-3.5 text-violet-400" aria-hidden />
           <MicroLabel className="text-violet-300/80">Automation</MicroLabel>
         </div>
-        <button
-          type="button"
-          aria-label="Add an automation lane for a slider"
-          title="Automate a slider — drive it over song time with keyframes"
-          onClick={() => setPickerOpen(true)}
-          className="flex h-8 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-2.5 text-xs font-semibold text-violet-300 transition-colors hover:border-violet-400 hover:bg-violet-500 hover:text-zinc-950"
-        >
-          <Plus className="size-3.5" aria-hidden />
-          Add lane
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Open the automation editor in a large view with zoom, snapping and keyboard nudges"
+            title="Expand — author the automation lanes at full width"
+            onClick={() => setExpanded(true)}
+            className="flex size-7 items-center justify-center rounded-md border border-zinc-800 bg-zinc-950/70 text-zinc-400 transition-colors hover:border-violet-500/60 hover:text-violet-300"
+          >
+            <Maximize2 className="size-3.5" aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="Add an automation lane for a slider"
+            title="Automate a slider — drive it over song time with keyframes"
+            onClick={() => setPickerOpen(true)}
+            className="flex h-8 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-2.5 text-xs font-semibold text-violet-300 transition-colors hover:border-violet-400 hover:bg-violet-500 hover:text-zinc-950"
+          >
+            <Plus className="size-3.5" aria-hidden />
+            Add lane
+          </button>
+        </div>
       </div>
       <p className="text-[11px] leading-snug text-zinc-600">
         Drive a dial over song time: drop keyframes on a lane&apos;s strip and
         the dial sweeps between them — perspective direction and depth, size,
         position, sensitivity and the rest of the Style sliders. Rides the
-        look timeline&apos;s switch above (and bakes into every export).
+        look timeline&apos;s switch above (and bakes into every export). Hit
+        Expand for the full-width editor.
       </p>
 
       {lanes.length === 0 ? (
@@ -1276,167 +1752,43 @@ function AutomationSection({ duration }: { duration: number }) {
         </div>
       )}
 
-      {/* The selected lane's keyframe editor */}
+      {/* The selected lane's keyframe editor (compact) */}
       {lane && param ? (
         <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950/50 p-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-[11px] font-medium text-zinc-200">{param.label}</span>
             <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
-              now: <span ref={valueRef}>—</span>
+              <LaneValueReadout lane={lane} param={param} />
             </span>
           </div>
 
-          {/* The keyframe strip — click empty space drops a key capturing
-              the curve's value there, drag keys to retime, tap a key to
-              edit its value below. The polyline sketches the sweep. */}
-          <div
-            ref={stripRef}
-            role="group"
-            aria-label={`${param.label} keyframe strip — click to drop a keyframe at that moment, drag diamonds to retime them`}
-            onPointerDown={onStripPointerDown}
-            className="relative h-16 cursor-copy select-none rounded-lg border border-zinc-800 bg-zinc-950/70 touch-none"
-          >
-            <svg
-              aria-hidden
-              className="pointer-events-none absolute inset-0 h-full w-full"
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-            >
-              <line x1="0" y1="50" x2="100" y2="50" stroke="#27272a" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-              {lane.keyframes.length > 1 ? (
-                <polyline
-                  points={lane.keyframes
-                    .map((k) => {
-                      const x = (k.time / dur) * 100
-                      const span = param.max - param.min || 1
-                      const y = 100 - ((Math.max(param.min, Math.min(param.max, k.value)) - param.min) / span) * 100
-                      return `${x},${y}`
-                    })
-                    .join(' ')}
-                  fill="none"
-                  stroke="#a78bfa"
-                  strokeWidth="1.5"
-                  vectorEffect="non-scaling-stroke"
-                />
-              ) : null}
-            </svg>
-            {lane.keyframes.map((kf, i) => {
-              const isSel = selKf != null && Math.abs(kf.time - selKf.time) < KF_MATCH
-              return (
-                <button
-                  key={`${kf.time}-${i}`}
-                  data-kf-diamond
-                  type="button"
-                  aria-label={`${param.label} keyframe at ${formatTimeFine(kf.time)} holding ${formatParamValue(param, kf.value)} — drag to retime, tap to edit`}
-                  onPointerDown={(e) => onKfPointerDown(e, kf)}
-                  className="absolute top-1/2 z-10 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] border transition-colors touch-none"
-                  style={{
-                    left: `${(kf.time / dur) * 100}%`,
-                    background: isSel ? '#c4b5fd' : '#8b5cf6',
-                    borderColor: isSel ? '#ede9fe' : '#6d28d9',
-                  }}
-                />
-              )
-            })}
-            <div
-              ref={playheadRef}
-              aria-hidden
-              className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-red-400/90"
-              style={{ left: 0 }}
-            />
-          </div>
+          <AutomationStrip
+            lane={lane}
+            param={param}
+            duration={duration}
+            variant="compact"
+            interactive
+            selKfTime={selKfTime}
+            snap={false}
+            onEmptyPointerDown={(t) => dropKey(lane, t)}
+            onKeyPointerDown={(kf) => setSelKfTime(kf.time)}
+            onKeyMove={(from, to) => {
+              moveKf(lane.id, from, to)
+              setSelKfTime(to)
+            }}
+          />
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="Drop a keyframe at the playhead capturing the curve's current value"
-              onClick={() => {
-                const t = Math.max(0, Math.min(duration, getPreviewControls()?.getTime() ?? 0))
-                const value = addKeyAt(lane, param, t)
-                if (value != null) setSelKfTime(t)
-              }}
-              className="flex h-8 items-center gap-1.5 rounded-md border border-violet-500/40 bg-violet-500/10 px-2 text-[11px] font-medium text-violet-300 transition-colors hover:border-violet-400 hover:bg-violet-500 hover:text-zinc-950"
-            >
-              <Plus className="size-3" aria-hidden />
-              Key at playhead
-            </button>
-            {selKf ? (
-              <>
-                <button
-                  type="button"
-                  aria-label="Move this keyframe to the playhead"
-                  onClick={() =>
-                    patchSelKf(lane, {
-                      time: Math.max(0, Math.min(duration, getPreviewControls()?.getTime() ?? 0)),
-                    })
-                  }
-                  className="flex h-8 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-zinc-400 transition-colors hover:border-violet-500/60 hover:text-violet-300"
-                >
-                  <Crosshair className="size-3" aria-hidden />
-                  At playhead
-                </button>
-                <button
-                  type="button"
-                  aria-label="Delete this keyframe"
-                  onClick={() => deleteSelKf(lane)}
-                  className="flex h-8 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-rose-400/80 transition-colors hover:border-rose-500/60 hover:text-rose-300"
-                >
-                  <Trash2 className="size-3" aria-hidden />
-                  Delete key
-                </button>
-                <span className="ml-auto text-[10px] tabular-nums text-zinc-500">
-                  key at {formatTimeFine(selKf.time)}
-                </span>
-              </>
-            ) : (
-              <span className="ml-auto text-[10px] text-zinc-600">
-                Tap a diamond to edit a key
-              </span>
-            )}
-          </div>
-
-          {selKf ? (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <MicroLabel>Key value</MicroLabel>
-                <span className="text-[10px] tabular-nums text-violet-300">
-                  {formatParamValue(param, selKf.value)}
-                </span>
-              </div>
-              <Slider
-                aria-label={`${param.label} keyframe value`}
-                min={param.min}
-                max={param.max}
-                step={param.step}
-                value={[Math.max(param.min, Math.min(param.max, selKf.value))]}
-                onValueChange={(v) => {
-                  const nv = v[0]
-                  if (Number.isFinite(nv)) patchSelKf(lane, { value: nv })
-                }}
-              />
-              <div className="flex items-center gap-1.5">
-                {[-1, -0.1, 0.1, 1].map((dt) => (
-                  <button
-                    key={dt}
-                    type="button"
-                    aria-label={`Move the keyframe ${Math.abs(dt)} seconds ${dt < 0 ? 'earlier' : 'later'}`}
-                    onClick={() =>
-                      patchSelKf(lane, {
-                        time: Math.max(0, Math.min(duration, selKf.time + dt)),
-                      })
-                    }
-                    className="h-7 rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 text-[10px] tabular-nums text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
-                  >
-                    {dt < 0 ? '−' : '+'}
-                    {Math.abs(dt) < 1 ? '0.1' : '1'}s
-                  </button>
-                ))}
-                <span className="ml-auto text-[10px] leading-snug text-zinc-600">
-                  linear between keys · holds past the ends
-                </span>
-              </div>
-            </div>
-          ) : null}
+          <KeyframeEditor
+            param={param}
+            selKf={selKf}
+            duration={duration}
+            onKeyAtPlayhead={() => {
+              const t = Math.max(0, Math.min(duration, getPreviewControls()?.getTime() ?? 0))
+              dropKey(lane, t)
+            }}
+            onPatchKf={(patch) => patchSelKf(lane, patch)}
+            onDeleteKf={() => deleteSelKf(lane)}
+          />
         </div>
       ) : null}
 
@@ -1496,6 +1848,285 @@ function AutomationSection({ duration }: { duration: number }) {
               </div>
             ))}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* --------------------- the expanded automation editor --------------------- */}
+
+      <Dialog open={expanded} onOpenChange={setExpanded}>
+        <DialogContent
+          onKeyDown={onAutoDialogKeyDown}
+          className="dark flex h-[100dvh] w-screen flex-col gap-3 overflow-y-auto rounded-none border-0 bg-background p-3 text-foreground sm:h-[min(800px,94vh)] sm:w-[min(1240px,96vw)] sm:max-w-[calc(100vw-2rem)] sm:overflow-hidden sm:rounded-xl sm:border sm:p-5"
+        >
+          <DialogHeader className="shrink-0 gap-1">
+            <DialogTitle className="flex items-center gap-2 text-base text-zinc-100">
+              <Waypoints className="size-4 text-violet-400" aria-hidden />
+              Automate sliders along the song
+            </DialogTitle>
+            <DialogDescription className="text-xs text-zinc-500">
+              Every lane drives ONE dial with keyframes: park the playhead on
+              the ruler, click the selected lane&apos;s strip to drop a key,
+              move and drop another — the dial sweeps linearly between keys
+              and holds past the ends. Zoom in for surgical placement, snap
+              keys to the half-second grid, drag diamonds to retime, tap one
+              to set its value below. Automations ride the timeline&apos;s
+              master switch and exports sweep the exact same frames as this
+              preview.
+            </DialogDescription>
+          </DialogHeader>
+
+          {/* Toolbar */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-label="Add an automation lane for a slider"
+              onClick={() => setPickerOpen(true)}
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 text-xs font-semibold text-violet-300 transition-colors hover:border-violet-400 hover:bg-violet-500 hover:text-zinc-950"
+            >
+              <Plus className="size-3.5" aria-hidden />
+              Add lane
+            </button>
+
+            <button
+              type="button"
+              aria-label={playing ? 'Pause the preview' : 'Play the preview'}
+              onClick={toggleTransport}
+              className="flex size-9 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950/70 text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+            >
+              {playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
+            </button>
+
+            <span className="mx-1 h-6 w-px bg-zinc-800" aria-hidden />
+
+            <div className="flex items-center gap-1.5" role="group" aria-label="Automation editor zoom">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => setZoom((z) => Math.max(1, z - 1))}
+                className="flex size-8 items-center justify-center rounded-md border border-zinc-800 bg-zinc-950/70 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+              >
+                <ZoomOut className="size-3.5" aria-hidden />
+              </button>
+              <Slider
+                className="w-28"
+                aria-label="Automation editor zoom"
+                min={1}
+                max={12}
+                step={0.25}
+                value={[zoom]}
+                onValueChange={(v) => setZoom(v[0] ?? 1)}
+              />
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => setZoom((z) => Math.min(12, z + 1))}
+                className="flex size-8 items-center justify-center rounded-md border border-zinc-800 bg-zinc-950/70 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+              >
+                <ZoomIn className="size-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom to fit the whole song"
+                onClick={() => setZoom(1)}
+                className="flex h-8 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+              >
+                <Scan className="size-3.5" aria-hidden />
+                Fit
+              </button>
+              <span className="w-9 text-right text-[10px] tabular-nums text-zinc-500">{Number(zoom.toFixed(2))}×</span>
+            </div>
+
+            <span className="mx-1 h-6 w-px bg-zinc-800" aria-hidden />
+
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+              Snap {SNAP_STEP}s
+              <Switch
+                checked={snap}
+                onCheckedChange={setSnap}
+                aria-label="Snap keyframe drops and drags to a half-second grid"
+              />
+            </label>
+
+            <div className="ml-auto flex items-center gap-2">
+              {lane && param ? (
+                <span className="hidden items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 sm:flex">
+                  <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-violet-400" aria-hidden />
+                  <span className="max-w-[220px] truncate font-semibold">Editing: {param.label}</span>
+                </span>
+              ) : null}
+              <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                Timeline
+                <Switch
+                  checked={timelineEnabled}
+                  onCheckedChange={(enabled) => patchTimeline({ enabled })}
+                  aria-label="Enable look timeline"
+                />
+              </span>
+            </div>
+          </div>
+
+          {/* The lanes — one zoomable, scrubbable ruler above every strip */}
+          <div
+            ref={attachScrollRef}
+            className="slim-scrollbar shrink-0 overflow-auto rounded-lg border border-zinc-800 bg-zinc-950/40 sm:flex-1"
+          >
+            <div ref={contentRef} className="relative py-2" style={{ width: `${contentW}px` }}>
+              {/* Ruler */}
+              <div
+                role="group"
+                aria-label="Time ruler — click or drag to scrub the preview"
+                onPointerDown={onRulerPointerDown}
+                className="relative mb-2 h-6 cursor-crosshair select-none"
+              >
+                {ticks.map((t) => (
+                  <div key={t} className="absolute top-0 h-full" style={{ left: `${t * pxPerSec}px` }} aria-hidden>
+                    <div className="h-3 w-px bg-zinc-800" />
+                    <span className="absolute left-1 top-0.5 text-[10px] tabular-nums text-zinc-600">
+                      {formatTime(t)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {lanes.length === 0 ? (
+                <div className="mx-2 flex h-28 items-center justify-center rounded-lg border border-dashed border-zinc-800 px-4 text-center text-[11px] leading-snug text-zinc-600">
+                  No automation lanes yet — hit Add lane and pick a dial to
+                  drive over song time (the Perspective Direction and Depth
+                  dials lead the list).
+                </div>
+              ) : (
+                <div className="space-y-2 pb-1">
+                  {lanes.map((l) => {
+                    const p = getAutomatableParam(l.slice, l.key)
+                    const isSel = l.id === selectedId
+                    if (!p) return null
+                    return (
+                      <div key={l.id} className="space-y-1">
+                        <div className="flex items-center gap-2 px-0.5">
+                          <button
+                            type="button"
+                            aria-label={`${p.label} automation lane, ${l.keyframes.length} keyframes — ${isSel ? 'deselect it' : 'select it'}`}
+                            aria-pressed={isSel}
+                            onClick={() => {
+                              setSelectedId(isSel ? null : l.id)
+                              setSelKfTime(null)
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <span
+                              className={cn('size-2 shrink-0 rounded-full', l.enabled ? 'bg-violet-400' : 'bg-zinc-600')}
+                              aria-hidden
+                            />
+                            <span className={cn('truncate text-xs', isSel ? 'font-medium text-violet-200' : 'text-zinc-200')}>
+                              {p.label}
+                            </span>
+                            <span className="shrink-0 text-[10px] tabular-nums text-zinc-500">
+                              {l.keyframes.length} key{l.keyframes.length === 1 ? '' : 's'}
+                              {l.enabled ? '' : ' · muted'}
+                            </span>
+                          </button>
+                          <Switch
+                            aria-label={`${p.label} automation on/off — muted hands the dial back to the base look`}
+                            checked={l.enabled}
+                            onCheckedChange={(enabled) => patchAutomationLane(l.id, { enabled })}
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Delete the ${p.label} automation lane`}
+                            title="Delete this lane"
+                            onClick={() => {
+                              removeAutomationLane(l.id)
+                              if (isSel) {
+                                setSelectedId(null)
+                                setSelKfTime(null)
+                              }
+                            }}
+                            className="flex size-7 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-rose-300"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden />
+                          </button>
+                        </div>
+                        <AutomationStrip
+                          lane={l}
+                          param={p}
+                          duration={duration}
+                          variant="expanded"
+                          interactive={isSel}
+                          selKfTime={selKfTime}
+                          snap={snap}
+                          showPlayhead={false}
+                          className={isSel ? 'border-violet-500/50 shadow-[0_0_0_1px_rgba(139,92,246,0.35)]' : undefined}
+                          {...laneHandlers(l)}
+                        />
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* The shared playhead across the ruler and every lane */}
+              <div
+                ref={xpPlayheadRef}
+                aria-hidden
+                className="pointer-events-none absolute inset-y-2 z-20 w-0.5 bg-red-400/90"
+                style={{ left: 0 }}
+              />
+            </div>
+          </div>
+
+          {/* Legend + shortcuts */}
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-500">
+            <span className="flex items-center gap-1">
+              <span className="size-2 rounded-full bg-red-400" aria-hidden />
+              playhead
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block size-2 rotate-45 rounded-[1px] bg-[#8b5cf6]" aria-hidden />
+              keyframe
+            </span>
+            <span className="ml-auto hidden md:inline">
+              Click a selected lane&apos;s strip to drop a key · drag diamonds
+              to retime · tap a diamond to edit its value · Arrows nudge the
+              selected key ±0.1s (Shift ±1s) · Delete removes it · Space
+              play/pause
+            </span>
+          </div>
+
+          {/* The selected keyframe's editor */}
+          {lane && param ? (
+            <div className="shrink-0 space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950/50 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[11px] font-medium text-zinc-200">{param.label}</span>
+                <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
+                  <LaneValueReadout lane={lane} param={param} />
+                </span>
+              </div>
+              <KeyframeEditor
+                param={param}
+                selKf={selKf}
+                duration={duration}
+                onKeyAtPlayhead={() => {
+                  const t = Math.max(0, Math.min(duration, getPreviewControls()?.getTime() ?? 0))
+                  dropKey(lane, t)
+                }}
+                onPatchKf={(patch) => patchSelKf(lane, patch)}
+                onDeleteKf={() => deleteSelKf(lane)}
+              />
+            </div>
+          ) : (
+            <div className="flex shrink-0 items-center rounded-lg border border-dashed border-zinc-800 bg-zinc-950/50 p-3 text-[11px] leading-snug text-zinc-600">
+              Select a lane (click its name or strip) to drop keys and edit
+              them — the violet curve sketches each lane&apos;s sweep.
+            </div>
+          )}
+
+          {lanes.length > 0 && !timelineEnabled ? (
+            <p className="shrink-0 rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-2.5 py-2 text-[10px] leading-snug text-amber-200/80">
+              The timeline is switched off — automations ride the same switch,
+              so the dials hold their base values until you enable it
+              (toolbar, right).
+            </p>
+          ) : null}
         </DialogContent>
       </Dialog>
     </section>
@@ -2137,9 +2768,10 @@ export function TimelineTab() {
               opening a gap until the next block (or the song&apos;s end). Link
               the lanes to move all four together, unlink to move one;
               Alt-drag duplicates, the corner buttons duplicate and delete.
-              Automation lanes (in the sidebar) drive dials like the
-              perspective tilt over song time. Exports switch on the exact
-              same frames.
+              Automation lanes drive dials like the
+              perspective tilt over song time — they pop out into their own
+              full-width editor from the Automation card below. Exports
+              switch on the exact same frames.
             </DialogDescription>
           </DialogHeader>
 
