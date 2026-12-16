@@ -2932,6 +2932,10 @@ export interface LookSection {
  *  drives that element, and nothing else. Disabled (or all-empty) = the
  *  panels' base look plays all the way through, exactly as before. */
 export interface LookTimelineConfig {
+  /** On by default: an empty timeline changes nothing (the base look
+   *  plays untouched), so the switch only ever matters once a section or
+   *  an automation lane lands on it — no pre-arming step before using
+   *  automation. Saves carrying an explicit `false` keep it off. */
   enabled: boolean
   /** Link the four lanes: dragging / nudging any block slides ALL four
    *  tracks by the same delta (the whole arrangement moves together,
@@ -4007,11 +4011,13 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     watermarkBlur: 0.5,
     layer: 'front',
   },
-  // The look timeline starts off with four empty tracks — the base look
-  // plays all the way through until a section is captured onto a track.
-  // Lanes start unlinked (each moves alone).
+  // The look timeline starts ON with four empty tracks — an empty timeline
+  // is a no-op (the base look plays all the way through), so the switch
+  // only matters once a section is captured or an automation lane is
+  // added; nothing to pre-arm before using automation. Lanes start
+  // unlinked (each moves alone).
   timeline: {
-    enabled: false,
+    enabled: true,
     linkTracks: false,
     tracks: { style: [], color: [], filters: [], lyrics: [] },
   },

@@ -2563,8 +2563,10 @@ export function TimelineTab() {
         </div>
         <p className="text-[11px] leading-snug text-zinc-600">
           Four tracks — Style, Color, Filters, Title card — each with its
-          own timeline. Capture one track at the playhead to move just that
-          element, or all four at once. Hit Expand for the full editor.
+          own timeline. On by default: nothing changes until a section or
+          an automation lane lands on it. Capture one track at the playhead
+          to move just that element, or all four at once. Hit Expand for
+          the full editor.
         </p>
 
         {/* Capture all + clear */}

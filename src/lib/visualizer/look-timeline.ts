@@ -362,15 +362,36 @@ function toSection(item: Record<string, unknown>): LookSection {
  * of the four groups — those cues expand into one per-track section per
  * owned group (same id roots, same times, slices split per group), so old
  * projects keep switching exactly the elements they used to.
+ *
+ * DEFAULT-ON MIGRATION: the timeline switch defaults to ON — an empty
+ * timeline is a render no-op (the base look plays untouched), so nothing
+ * changes until a section or an automation lane lands on it. Only an
+ * explicit `false` keeps it off, and even one that arrives with ZERO
+ * content (the old factory state, saved by projects that never touched
+ * the timeline) graduates to the new default — visually identical, and it
+ * spares those projects the pre-arming step before using automation. A
+ * `false` that arrives WITH content stays off: that off paused live
+ * sections/lanes on purpose.
  */
 export function sanitizeTimeline(input: unknown): LookTimelineConfig {
-  const enabled = typeof input === 'object' && input !== null && (input as Record<string, unknown>).enabled === true
-  const linkTracks =
-    typeof input === 'object' && input !== null && (input as Record<string, unknown>).linkTracks === true
-  if (typeof input !== 'object' || input === null) {
-    return { enabled: false, linkTracks: false, tracks: emptyTracks(), automations: [] }
+  const raw = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : null
+  const enabled = raw?.enabled !== false
+  const linkTracks = raw?.linkTracks === true
+  if (!raw) {
+    return { enabled: true, linkTracks: false, tracks: emptyTracks(), automations: [] }
   }
-  const raw = input as Record<string, unknown>
+
+  /** Empty-timeline graduation: an off timeline holding nothing plays the
+   *  exact same frames as an on one — flip those to the default-on so old
+   *  never-used projects inherit it. */
+  const graduateEmptyOff = (out: LookTimelineConfig): LookTimelineConfig => {
+    if (out.enabled) return out
+    const empty =
+      (out.automations?.length ?? 0) === 0 &&
+      TIMELINE_SECTION_ORDER.every((s) => (out.tracks[s]?.length ?? 0) === 0)
+    return empty ? { ...out, enabled: true } : out
+  }
+
   // Automation lanes ride with whichever shape arrives (old saves predate
   // them — the field just reads as absent and lands as an empty list).
   const automations = sanitizeAutomations(raw.automations)
@@ -387,7 +408,7 @@ export function sanitizeTimeline(input: unknown): LookTimelineConfig {
       }
       tracks[section].sort((a, b) => a.time - b.time)
     }
-    return { enabled, linkTracks, tracks, automations }
+    return graduateEmptyOff({ enabled, linkTracks, tracks, automations })
   }
 
   // Legacy shape: one flat cue list with per-group ownership flags —
@@ -416,8 +437,8 @@ export function sanitizeTimeline(input: unknown): LookTimelineConfig {
       }
     }
     for (const section of TIMELINE_SECTION_ORDER) tracks[section].sort((a, b) => a.time - b.time)
-    return { enabled, linkTracks, tracks, automations }
+    return graduateEmptyOff({ enabled, linkTracks, tracks, automations })
   }
 
-  return { enabled, linkTracks: false, tracks: emptyTracks(), automations }
+  return graduateEmptyOff({ enabled, linkTracks: false, tracks: emptyTracks(), automations })
 }

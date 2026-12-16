@@ -172,6 +172,7 @@ import {
   type WaveWarpFilterConfig,
 } from '@/lib/visualizer/types'
 import { CUBIFY_SHAPE_ORDER } from '@/lib/visualizer/types'
+import { TIMELINE_SECTION_ORDER } from '@/lib/visualizer/look-timeline'
 import { useStudioStore } from '@/store/studio'
 import { RAMPS } from '@/lib/visualizer/neon-split-data'
 import { EXPOSURE_STOCKS } from '@/lib/visualizer/exposure-filter'
@@ -2516,11 +2517,18 @@ export function randomizeLook(): RandomizeSummary {
   for (const effect of COLOR_EFFECTS) effect.reset()
   for (const effect of FILTER_EFFECTS) effect.reset()
 
-  // The look timeline: switched off on the clean slate so the rolled look
-  // actually plays — a stale cue owning a section would hide the roll
-  // behind it. The captured cues survive; flipping the strip back on
-  // brings the arrangement right back.
-  useStudioStore.getState().patchTimeline({ enabled: false })
+  // The look timeline: CONTENT switches off on the clean slate — a stale
+  // section owning the frame (or a lane driving its dial) would hide the
+  // roll behind it. The captured cues survive; flipping the strip back on
+  // brings the arrangement right back. An EMPTY timeline stays untouched:
+  // nothing in it can hide the roll, and the switch now defaults on —
+  // flipping it off after every roll on a bare project would just be the
+  // old pre-arming confusion again.
+  const parkedTimeline = useStudioStore.getState().config.timeline
+  const timelineHasContent =
+    TIMELINE_SECTION_ORDER.some((s) => (parkedTimeline.tracks[s]?.length ?? 0) > 0) ||
+    (parkedTimeline.automations?.length ?? 0) > 0
+  if (timelineHasContent) useStudioStore.getState().patchTimeline({ enabled: false })
 
   /* -------------------------- fresh roll -------------------------- */
 
