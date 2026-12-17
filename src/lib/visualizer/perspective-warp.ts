@@ -622,6 +622,158 @@ export function makeElementWarp(
   return { kind: 'warp', stage: { ox: x0, oy: y0, w, h, map } }
 }
 
+/**
+ * The SHARED-SURFACE stage: element passes riding ONE angle (the synced
+ * vinyl & cover, Separate-mode elements with matching dials, 'W/
+ * visualizer' followers) tilt on the WORKSPACE's own plane — the exact map
+ * the visualizer's stage tilt builds (makePerspectiveMap on the full
+ * canvas, fill framing) — so everything sharing an angle sits on ONE
+ * continuous 3D surface and turns together, the way a real sleeve+record
+ * photographed at an angle reads: the record's foreshortening follows its
+ * POSITION ON THE PLANE (its far side pulls back harder than the sleeve's
+ * near edge), which per-element pivots can never produce. This is also the
+ * geometry the per-element tilts SHIPPED with, so the direction/depth
+ * dials map to the same looks they always did — no angle was lost, the
+ * framing under them was.
+ *
+ * The stage holds the pass's FULL content (`content` — everything the
+ * group can draw: artwork rects, shadow throw, halo reach) plus its
+ * projected bbox under the canvas-anchored map, so oversized cards and
+ * edge parks draw whole at their TRUE size and the workspace border crops
+ * the FINAL blit only — no box chop anywhere, and no containment rescale
+ * (the map never folds a park-dependent factor into the projection; a card
+ * pushed off the workspace runs past the border at constant size, exactly
+ * like the in-place stage does).
+ *
+ * RASTER PRECISION — the canvas map's projection is anchored to the
+ * workspace (the fill k pins the plane's span to the canvas dims, the
+ * projected bbox re-centers on the canvas middle), so it CANNOT be rebuilt
+ * at stage dims: the returned map wraps the canvas map into stage
+ * coordinates (translatePerspectiveMap), which reproduces the canvas
+ * projection exactly — the stage raster and the full-frame raster agree to
+ * float noise at every stage pixel.
+ */
+export function makeSharedElementWarp(
+  W: number,
+  H: number,
+  tilt: number,
+  direction: number,
+  content: PerspectivePlane,
+  margin = 4,
+): ElementWarpResult {
+  // The canvas-anchored map — the exact call the visualizer's stage tilt
+  // makes, so a shared angle IS one surface with the bars in 'W/
+  // visualizer' mode (at the factory framing) and one rigid object in sync
+  // mode.
+  const canvasMap = makePerspectiveMap(W, H, tilt, direction)
+  if (!canvasMap) return { kind: 'off' }
+  const q = warpPerspRect(content, canvasMap)
+  let x0 = Math.floor(Math.min(content.x, q.x) - margin)
+  let y0 = Math.floor(Math.min(content.y, q.y) - margin)
+  let x1 = Math.ceil(Math.max(content.x + content.w, q.x + q.w) + margin)
+  let y1 = Math.ceil(Math.max(content.y + content.h, q.y + q.h) + margin)
+  // Nothing this pass can draw reaches the canvas — skip it honestly
+  // (the same cull a flat draw gets from the canvas clip).
+  if (x1 <= 0 || y1 <= 0 || x0 >= W || y0 >= H) return { kind: 'hidden' }
+  if (x1 - x0 > STAGE_MAX || y1 - y0 > STAGE_MAX) return { kind: 'off' }
+  // Snap the rect outward onto the block grid (stable canvas sizes across
+  // slow drifts).
+  x0 = Math.floor(x0 / STAGE_BLOCK) * STAGE_BLOCK
+  y0 = Math.floor(y0 / STAGE_BLOCK) * STAGE_BLOCK
+  x1 = Math.ceil(x1 / STAGE_BLOCK) * STAGE_BLOCK
+  y1 = Math.ceil(y1 / STAGE_BLOCK) * STAGE_BLOCK
+  const w = x1 - x0
+  const h = y1 - y0
+  const map = translatePerspectiveMap(canvasMap, W, H, x0, y0, w, h)
+  if (!map) return { kind: 'off' }
+  return { kind: 'warp', stage: { ox: x0, oy: y0, w, h, map } }
+}
+
+/**
+ * Wrap a canvas-anchored map into stage coordinates. The stage pixel
+ * (sx, sy) holds the canvas pixel (sx + ox, sy + oy) — the caller draws
+ * with translate(−ox, −oy) — and the warped stage blits back at (ox, oy),
+ * so every projection input shifts by (+ox, +oy) and every output by
+ * (−ox, −oy):
+ *
+ *   proj_stage(x, y) = proj_canvas(x + ox, y + oy) − (ox, oy)
+ *
+ * rows / cols — exact by substitution: the projections are affine along
+ * each band axis at fixed depth, and the band raster only ever evaluates
+ * them at stage-coordinate inputs, so the wrapped closures rasterize the
+ * canvas projection of the stage content exactly.
+ *
+ * rotSlice — the rotated frame needs one more constant. The canvas map's
+ * band warp rotates around the CANVAS center C_c into the rotated canvas
+ * M_c = (rotW_c/2, rotH_c/2); the stage raster rotates around the STAGE
+ * center C_s into M_s = (rotW_s/2, rotH_s/2) (the wrapped rotW/rotH grow
+ * to bound the rotated stage). With P = S + O (the canvas point behind a
+ * stage point), both frames relate by the constant
+ *
+ *   D = R(−ψ)·(C_c − C_s − O) + M_s − M_c
+ *
+ * so rotated-stage coords = rotated-canvas coords + D in BOTH the band
+ * source (ra) and the band dest (rb) — substituting b_c = b_s − D_y into
+ * the canvas map's rotYAt/rotXAt and shifting their outputs back by D
+ * reproduces the canvas raster identity at every stage pixel. Sanity: at
+ * O = 0, C_s = C_c, M_s = M_c (the stage IS the canvas) D = 0 and the
+ * wrap reduces to the identity.
+ */
+function translatePerspectiveMap(
+  map: PerspectiveMap,
+  canvasW: number,
+  canvasH: number,
+  ox: number,
+  oy: number,
+  w: number,
+  h: number,
+): PerspectiveMap | null {
+  const projX = (x: number, y: number): number => map.projX(x + ox, y + oy) - ox
+  const projY = (x: number, y: number): number => map.projY(x + ox, y + oy) - oy
+  if (map.mode === 'rows') {
+    return {
+      mode: 'rows',
+      projX,
+      projY,
+      widthAt: map.widthAt ? (y: number) => map.widthAt!(y + oy) : undefined,
+      slices: Math.min(1080, Math.max(160, Math.round(h))),
+    }
+  }
+  if (map.mode === 'cols') {
+    return {
+      mode: 'cols',
+      projX,
+      projY,
+      heightAt: map.heightAt ? (x: number) => map.heightAt!(x + ox) : undefined,
+      slices: Math.min(1080, Math.max(160, Math.round(w))),
+    }
+  }
+  if (map.mode === 'rotSlice') {
+    const psi = map.psi!
+    const cos = Math.cos(psi)
+    const sin = Math.sin(psi)
+    const rotW = Math.ceil(w * Math.abs(cos) + h * Math.abs(sin))
+    const rotH = Math.ceil(w * Math.abs(sin) + h * Math.abs(cos))
+    const dcx = canvasW / 2 - ox - w / 2
+    const dcy = canvasH / 2 - oy - h / 2
+    const dx = dcx * cos + dcy * sin + (rotW - map.rotW!) / 2
+    const dy = -dcx * sin + dcy * cos + (rotH - map.rotH!) / 2
+    return {
+      mode: 'rotSlice',
+      projX,
+      projY,
+      psi,
+      rotW,
+      rotH,
+      rotYAt: (yRot: number): number => map.rotYAt!(yRot - dy) + dy,
+      rotXAt: (xRot: number, yRot: number): number =>
+        map.rotXAt!(xRot - dx, yRot - dy) + dx,
+      slices: Math.min(1080, Math.max(160, Math.round(rotH))),
+    }
+  }
+  return null
+}
+
 /** The two reused rotated-frame work canvases (module-level — the warp
  *  runs synchronously per layer draw, so two slots never collide; they
  *  resize on demand and every use overwrites them completely, which keeps

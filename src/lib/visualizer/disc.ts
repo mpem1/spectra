@@ -25,26 +25,28 @@
  *
  * Perspective — each element (cover, disc) can tip into depth: its own
  * angle ('own'), one shared angle ('sync'), or the main visualizer's tilt
- * angle ('visualizer'). Every mode uses the IN-PLACE ELEMENT CARD model:
- * the element draws into a padded STAGE (an offscreen canvas covering the
- * element's full extent plus everything its tilt can land on the canvas),
- * the stage keystones through the slice warp with the element's own
- * footprint as the 3D plane and NO fill normalization — the card pivots
- * about its own center and tilts where it was drawn, at its TRUE size:
- * a card pushed to the workspace edge recedes/swells PAST the border
- * honestly (the border crops the final blit only) instead of being shrunk
- * back inside it, and there is no box anywhere to chop it mid-air, at ANY
- * size or park position. (The visualizer's own tilt keeps the fill
- * framing: that one draws a full-bleed STAGE, where running past the
- * borders is the point.) Elements resolving to the same plane (same angle
- * AND same footprint) share one warp pass.
+ * angle ('visualizer'). Every mode rides the SHARED-SURFACE model: the 3D
+ * plane is the WORKSPACE itself — the exact map the visualizer's stage
+ * tilt builds (makePerspectiveMap on the full canvas, fill framing) — and
+ * consecutive passes resolving to the SAME angle draw into ONE padded
+ * stage and warp together, so a synced (or manually matched) cover+record
+ * sit on ONE continuous 3D surface: the record's foreshortening follows
+ * its position on the plane, exactly like a real sleeve+record photographed
+ * at an angle — and the angle dials map to the same looks they shipped
+ * with. The padded stage covers the group's full drawn extent (artwork +
+ * shadow throw) plus everything its tilt can land on the canvas, so the
+ * card keeps its TRUE size everywhere: a card pushed to the workspace edge
+ * runs past the border honestly (the border crops the final blit only),
+ * never shrinks to fit, and there is no box anywhere to chop it mid-air,
+ * at ANY size or park position. (The pulse image keeps the in-place
+ * element-card model — a single element with no surface partner.)
  */
 import type { AudioFrame, DiscConfig, RenderContext, VisualizerConfig } from './types'
 import { getBackgroundImage } from './image-cache'
 import { drawImageCover, paintFaceShadow } from './cover-fit'
 import { drawCassette } from './cassette'
-import { applyPerspectiveWarp, makeElementWarp } from './perspective-warp'
-import type { ElementWarpStage, PerspectivePlane } from './perspective-warp'
+import { applyPerspectiveWarp, makeSharedElementWarp } from './perspective-warp'
+import type { PerspectivePlane } from './perspective-warp'
 import { getWork, resetWork } from './filter-utils'
 import { ASPECT as CASSETTE_ASPECT } from './cassette'
 
@@ -292,75 +294,65 @@ export function drawDisc(
         { tilt: tilts.disc, rect: cassette ? cassetteRect : discRect, draw: drawDiscArt },
         { tilt: tilts.cover, rect: coverRect, draw: drawCoverArt },
       ]
+  // The face shadow's reach past each card (shared — one shadow depth
+  // dial): offset (52·S·d) + ~2 blur radii (2·110·S·d) — the same
+  // calibration faceShadow uses.
+  const shadowD = Math.max(0, Math.min(100, disc.shadowDepth ?? 55)) / 100
+  const reach = shadowD > 0.001 ? (52 + 220) * shadowD * S + 2 : 2
   let i = 0
   while (i < passes.length) {
     const pass = passes[i]
-    // The in-place element-card warp through a PADDED STAGE: the stage
-    // covers the element's full drawn extent (artwork + shadow throw)
-    // plus everything the tilt can land on the canvas, so the card keeps
-    // its TRUE size everywhere — pushed to the workspace edge it runs off
-    // it honestly (the border crops the final blit only), and no box ever
-    // chops it mid-air, however large it is or wherever it is parked.
-    let stage: ElementWarpStage | null = null
-    if (pass.tilt) {
-      // The face shadow's reach past the card: offset (52·S·d) + ~2 blur
-      // radii (2·110·S·d) — the same calibration faceShadow uses.
-      const shadowD = Math.max(0, Math.min(100, disc.shadowDepth ?? 55)) / 100
-      const reach = shadowD > 0.001 ? (52 + 220) * shadowD * S + 2 : 2
-      const res = makeElementWarp(
-        W,
-        H,
-        pass.tilt.tilt,
-        pass.tilt.direction,
-        pass.rect,
-        {
-          x: pass.rect.x - reach,
-          y: pass.rect.y - reach,
-          w: pass.rect.w + 2 * reach,
-          h: pass.rect.h + 2 * reach,
-        },
-      )
-      if (res.kind === 'warp') stage = res.stage
-      else if (res.kind === 'hidden') {
-        // Fully off-workspace — the flat draw would clip to nothing too.
-        i++
-        continue
-      }
-    }
-    // Consecutive passes on the SAME plane (same angle AND same footprint)
-    // share one warp — a shared plane is one 3D surface, and warping the
-    // pair together is pixel-identical to warping them apart while costing
-    // one full-frame pass, not two.
-    let j = i + 1
-    if (stage && pass.tilt) {
-      while (
-        j < passes.length &&
-        passes[j].tilt !== null &&
-        passes[j].tilt!.tilt === pass.tilt.tilt &&
-        passes[j].tilt!.direction === pass.tilt.direction &&
-        passes[j].rect.x === pass.rect.x &&
-        passes[j].rect.y === pass.rect.y &&
-        passes[j].rect.w === pass.rect.w &&
-        passes[j].rect.h === pass.rect.h
-      ) {
-        j++
-      }
-    }
-    const drawGroup = (c: CanvasRenderingContext2D): void => {
-      for (let k = i; k < j; k++) passes[k].draw(c)
-    }
-    if (!stage) {
+    if (!pass.tilt) {
       // The classic flat draw — no work canvases, pixel-identical to the
       // pre-perspective renderer.
-      drawGroup(ctx)
-    } else {
-      // Stage-then-frame, in place: the element draws into a padded stage
-      // (canvas space translated by −ox, −oy), the stage keystones through
-      // the element's own footprint warp (pivoting about the element
-      // center, no fill normalization, no rescale), and the warped card
-      // blits back at the stage origin — the canvas clips whatever
-      // honestly runs past the workspace border.
-      const { ox, oy, w: EW, h: EH, map } = stage
+      pass.draw(ctx)
+      i++
+      continue
+    }
+    // Consecutive passes riding the SAME angle (sync mode, Separate
+    // elements with matching dials, the W/ visualizer pair) share ONE
+    // surface: they draw into a single padded stage and warp together
+    // through the workspace-anchored map — the shared angle is one rigid
+    // 3D surface, and warping the pair together is what makes the synced
+    // cover+record read as one object instead of two self-tilted cards.
+    let j = i + 1
+    while (
+      j < passes.length &&
+      passes[j].tilt !== null &&
+      passes[j].tilt!.tilt === pass.tilt.tilt &&
+      passes[j].tilt!.direction === pass.tilt.direction
+    ) {
+      j++
+    }
+    const group = passes.slice(i, j)
+    let cx0 = Infinity
+    let cy0 = Infinity
+    let cx1 = -Infinity
+    let cy1 = -Infinity
+    for (const p of group) {
+      cx0 = Math.min(cx0, p.rect.x - reach)
+      cy0 = Math.min(cy0, p.rect.y - reach)
+      cx1 = Math.max(cx1, p.rect.x + p.rect.w + reach)
+      cy1 = Math.max(cy1, p.rect.y + p.rect.h + reach)
+    }
+    const content: PerspectivePlane = { x: cx0, y: cy0, w: cx1 - cx0, h: cy1 - cy0 }
+    const res = makeSharedElementWarp(W, H, pass.tilt.tilt, pass.tilt.direction, content)
+    if (res.kind === 'hidden') {
+      // Fully off-workspace — the flat draw would clip to nothing too.
+      i = j
+      continue
+    }
+    const drawGroup = (c: CanvasRenderingContext2D): void => {
+      for (const p of group) p.draw(c)
+    }
+    if (res.kind === 'warp') {
+      // Stage-then-frame on the shared plane: the group draws into a
+      // padded stage (canvas space translated by −ox, −oy), the stage
+      // keystones through the workspace-anchored warp (one surface, no
+      // fill re-framing of the elements' own sizes, no rescale), and the
+      // warped surface blits back at the stage origin — the canvas clips
+      // whatever honestly runs past the workspace border.
+      const { ox, oy, w: EW, h: EH, map } = res.stage
       const src = getWork('disc:perspSrc', EW, EH)
       const srcCtx = resetWork(src.getContext('2d')!)
       srcCtx.clearRect(0, 0, EW, EH)
@@ -372,6 +364,9 @@ export function drawDisc(
       outCtx.clearRect(0, 0, EW, EH)
       applyPerspectiveWarp(src, outCtx, EW, EH, map)
       ctx.drawImage(out, ox, oy)
+    } else {
+      // Stage cap tripped — the flat fallback (the classic bleed).
+      drawGroup(ctx)
     }
     i = j
   }
