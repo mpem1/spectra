@@ -752,31 +752,63 @@ export function drawPulseImage(
 
   // Perspective — the in-place element card, the same model the vinyl &
   // cover use: the finished composition (frost, aura, ring, artwork) tips
-  // into depth about its own center, the artwork's box being the 3D plane.
-  // No fill normalization, so the emblem tilts where it was drawn and the
-  // projected span shrinks in the tilt axis — a large emblem is never
-  // magnified into the canvas box. The spin bakes into the source BEFORE
+  // into depth about its own center, the artwork's box (padded by the
+  // outline ring's reach so the crisp stroke stays inside too — the aura
+  // and frost are soft-edged and may kiss the borders) being the 3D plane.
+  // No fill normalization; the map's CONTAIN factor measures both overflow
+  // sources — the projection's near-half swell and the plane's own flat
+  // footprint — against the canvas, and the emblem redraws scaled by it
+  // (about the plane center) with the map rebuilt from the scaled plane:
+  // the FULL artwork exists inside the canvas before the warp, so the
+  // tilted emblem lands whole — no floating crop line, no box cut-off,
+  // however large it is. The spin bakes into the source BEFORE
   // the tilt (spin about the card's normal, then the card tips — the
   // physical order), and the aura/ring/frost ride the same plane so the
   // whole composition reads as one tilted card.
-  const perspMap = makePerspectiveMap(
+  const nw = img.naturalWidth || 1
+  const nh = img.naturalHeight || 1
+  const entry = cfg.glow ? glowEntryOf(img, cfg) : null
+  const ring = cfg.outline ? outlineRing(img, cfg) : null
+  const ringPadX = ring ? (w * (ring.width / nw - 1)) / 2 : 0
+  const ringPadY = ring ? (h * (ring.height / nh - 1)) / 2 : 0
+  const plane: { x: number; y: number; w: number; h: number } = {
+    x: cx - w / 2 - ringPadX,
+    y: cy - h / 2 - ringPadY,
+    w: w + 2 * ringPadX,
+    h: h + 2 * ringPadY,
+  }
+  const perspMap0 = makePerspectiveMap(
     W,
     H,
     cfg.perspectiveEnabled === true ? clamp01(cfg.perspectiveTilt ?? 0.6) : 0,
     cfg.perspectiveDirection ?? 0,
-    { x: cx - w / 2, y: cy - h / 2, w, h },
+    plane,
     { fit: 'inPlace' },
   )
+  const kFit = perspMap0?.contain ?? 1
+  const perspMap =
+    perspMap0 && kFit < 1
+      ? makePerspectiveMap(
+          W,
+          H,
+          cfg.perspectiveEnabled === true ? clamp01(cfg.perspectiveTilt ?? 0.6) : 0,
+          cfg.perspectiveDirection ?? 0,
+          {
+            x: plane.x + (plane.w * (1 - kFit)) / 2,
+            y: plane.y + (plane.h * (1 - kFit)) / 2,
+            w: plane.w * kFit,
+            h: plane.h * kFit,
+          },
+          { fit: 'inPlace' },
+        )
+      : perspMap0
 
   // Stage 2 — outline layers, both derived from the artwork's silhouette
   // and painted BEHIND the image, so nothing ever sits beneath its pixels:
   // a halo (the aura, when glowing) blurred from the full outlined shape
   // and radiating outward from the stroke, then the crisp ring. The
-  // artwork is drawn last, untouched, at full detail.
-  const nw = img.naturalWidth || 1
-  const nh = img.naturalHeight || 1
-  const entry = cfg.glow ? glowEntryOf(img, cfg) : null
-  const ring = cfg.outline ? outlineRing(img, cfg) : null
+  // artwork is drawn last, untouched, at full detail. (nw/nh/entry/ring
+  // are computed up by the perspective plane — the ring's reach pads it.)
 
   const paintFrost = (c: CanvasRenderingContext2D): void => {
     if (frost) {
@@ -880,13 +912,25 @@ export function drawPulseImage(
   // source-over compositing is associative, so frost-under-artwork stays
   // pixel-identical), the copy keystones through the emblem's own footprint
   // warp, and the tilted card lands back on the layer where it was drawn.
+  // When the containment shrank the plane, the whole composition redraws
+  // scaled by the same factor about the plane center — the artwork box the
+  // frost/ring/aura hang on shrinks with them, and the rebuilt map keeps
+  // the keystone's exact shape (the projection is scale-invariant about
+  // the pivot).
   const src = getWork('pulse:perspSrc', W, H)
-  const srcCtx = resetWork(src.getContext('2d'))
+  const srcCtx = resetWork(src.getContext('2d')!)
   srcCtx.clearRect(0, 0, W, H)
+  if (kFit < 1) {
+    srcCtx.save()
+    srcCtx.translate(cx, cy)
+    srcCtx.scale(kFit, kFit)
+    srcCtx.translate(-cx, -cy)
+  }
   paintFrost(srcCtx)
   paintBody(srcCtx)
+  if (kFit < 1) srcCtx.restore()
   const out = getWork('pulse:perspDst', W, H)
-  const outCtx = resetWork(out.getContext('2d'))
+  const outCtx = resetWork(out.getContext('2d')!)
   outCtx.clearRect(0, 0, W, H)
   applyPerspectiveWarp(src, outCtx, W, H, perspMap)
   ctx.drawImage(out, 0, 0)

@@ -122,18 +122,25 @@ export interface PerspectivePlane {
  *  and the near edge runs past them like a real stage floor. 'inPlace' —
  *  the model for DISCRETE elements (the vinyl & cover, the pulse image) —
  *  applies no fill scaling and no re-centering: the plane pivots about its
- *  OWN center (k = 1, the center point is on the tilt axis and projects to
- *  itself), so the element tilts exactly where it was drawn — the far edge
- *  recedes, the near edge swells a little, and the projected bbox SHRINKS
- *  in the tilt axis instead of magnifying past the borders. That is what
- *  keeps a large cover or record from being chopped at the canvas box: the
- *  tilt trades span for depth in place, it never blows the element up. */
+ *  OWN center (the center point is on the tilt axis and projects to
+ *  itself), so the element tilts exactly where it was drawn — and the
+ *  CONTAIN factor (see containK) scales the whole projection about that
+ *  pivot by exactly the factor that keeps the projected card inside the
+ *  canvas, so the tilt never chops the element at the display box: the
+ *  far edge recedes, the near edge swells, and the card always stays
+ *  whole. */
 export interface PerspectiveMapOptions {
   fit?: 'fill' | 'inPlace'
 }
 
 export interface PerspectiveMap {
   mode: PerspectiveMode
+  /** The containment factor this in-place map folded into its projection
+   *  (1 for fill maps): the caller must draw the element scaled by this
+   *  factor about the plane center and rebuild the map from the scaled
+   *  footprint — that is what keeps the FULL artwork inside the canvas so
+   *  the warp source never carries a floating crop line. */
+  contain?: number
   /** Dest x for a source point (CANVAS px coords, x 0..W, y 0..H). Rows:
    *  y picks the row's scale; cols: y is ignored; rotSlice: both matter. */
   projX: (x: number, y: number) => number
@@ -161,6 +168,39 @@ export interface PerspectiveMap {
   slices: number
 }
 
+/** The containment factor for the in-place fit: how much the plane's OWN
+ *  rect must shrink (uniformly, about its center) so the given corner set
+ *  lands fully inside the canvas. Each overflowing side contributes the
+ *  exact ratio that pulls it back to the border about the pivot; k is the
+ *  smallest of them, capped at 1 (never magnify — a card that already
+ *  fits stays at full size). A pivot parked outside the canvas on an axis
+ *  skips that side's constraint: the card is genuinely parked off-screen
+ *  there and pivots honestly. */
+function containK(
+  corners: [number, number][],
+  pivotX: number,
+  pivotY: number,
+  W: number,
+  H: number,
+): number {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const [qx, qy] of corners) {
+    if (qx < minX) minX = qx
+    if (qx > maxX) maxX = qx
+    if (qy < minY) minY = qy
+    if (qy > maxY) maxY = qy
+  }
+  let k = 1
+  if (minX < 0 && pivotX > 0) k = Math.min(k, pivotX / (pivotX - minX))
+  if (maxX > W && pivotX < W) k = Math.min(k, (W - pivotX) / (maxX - pivotX))
+  if (minY < 0 && pivotY > 0) k = Math.min(k, pivotY / (pivotY - minY))
+  if (maxY > H && pivotY < H) k = Math.min(k, (H - pivotY) / (maxY - pivotY))
+  return k > 0 && Number.isFinite(k) ? k : 1
+}
+
 /** The perspective map for a layer canvas W×H at tilt 0..1 pointing along
  *  direction 0..1 (0 = top edge receding), with the 3D plane taken as the
  *  layer's own footprint `plane` (canvas pixels — the layout transform's
@@ -170,7 +210,9 @@ export interface PerspectiveMap {
  *  for discrete elements pivoting about their own center. With 'inPlace'
  *  the plane rect is used AS GIVEN (an element's true footprint — it may
  *  extend past the canvas; the tilt pivots about the element's real
- *  center), while 'fill' intersects it with the canvas defensively. All
+ *  center) and the contain factor keeps the projected card inside the
+ *  canvas (containK), while 'fill' intersects the rect with the canvas
+ *  defensively and fills the display. All
  *  coordinates in and out are CANVAS pixels — the centered-axis math
  *  lives inside. */
 export function makePerspectiveMap(
@@ -265,16 +307,40 @@ export function makePerspectiveMap(
     // The in-place framing: no fill scaling, no re-centering — the plane
     // pivots about its own center line (the center point sits on the tilt
     // axis, depth zero, and projects to itself), so the element tilts
-    // where it was drawn. projY keeps the cosA foreshortening + pinhole;
-    // the projected span SHRINKS in the tilt axis (the far edge recedes
-    // faster than the near edge swells), which is precisely why a large
-    // element never grows into the canvas box.
+    // where it was drawn. The CONTAIN factor measures BOTH overflow sources
+    // against the canvas and folds the binding one into the projection:
+    // the pinhole's near-half swell (up to ~8% of the span in the tilt
+    // axis around the mid dials, ~52% across the near edge's width at full
+    // tilt) crossing a border, and the element's own flat footprint doing
+    // the same — the second one is what kills the floating crop line: the
+    // caller redraws the element scaled by `contain` and rebuilds the map
+    // from the scaled footprint, so the FULL artwork exists inside the
+    // canvas before the warp and the tilted card lands whole.
     if (inPlace) {
+      const rectCorners: [number, number][] = [
+        [px0, py0],
+        [px0 + pw, py0],
+        [px0, py0 + ph],
+        [px0 + pw, py0 + ph],
+      ]
+      const k = Math.min(
+        containK(
+          rectCorners.map(
+            ([x, y]) => [rx + (x - rx) * p(y), ry + (y - ry) * cosA * p(y)] as [number, number],
+          ),
+          rx,
+          ry,
+          W,
+          H,
+        ),
+        containK(rectCorners, rx, ry, W, H),
+      )
       return {
         mode: 'rows',
-        projX: (x, y) => rx + (x - rx) * p(y),
-        projY: (x, y) => ry + (y - ry) * cosA * p(y),
-        widthAt: (y) => p(y),
+        projX: (x, y) => rx + (x - rx) * p(y) * k,
+        projY: (x, y) => ry + (y - ry) * cosA * p(y) * k,
+        widthAt: (y) => p(y) * k,
+        contain: k,
         slices: Math.min(1080, Math.max(160, Math.round(H))),
       }
     }
@@ -314,13 +380,34 @@ export function makePerspectiveMap(
     // span to the left/right borders exactly and the near edge runs past
     // the top/bottom ones (the height term covers clipped planes).
     // In-place (the rows family's mirror): pivot about the plane's own
-    // vertical center line, no fill scaling, no re-centering.
+    // vertical center line, no fill scaling, no re-centering — plus the
+    // same double CONTAIN factor (projected card + flat footprint) keeping
+    // the element inside the canvas, projection and source alike.
     if (inPlace) {
+      const rectCorners: [number, number][] = [
+        [px0, py0],
+        [px0 + pw, py0],
+        [px0, py0 + ph],
+        [px0 + pw, py0 + ph],
+      ]
+      const k = Math.min(
+        containK(
+          rectCorners.map(
+            ([x, y]) => [rx + (x - rx) * cosA * p(x), ry + (y - ry) * p(x)] as [number, number],
+          ),
+          rx,
+          ry,
+          W,
+          H,
+        ),
+        containK(rectCorners, rx, ry, W, H),
+      )
       return {
         mode: 'cols',
-        projX: (x, y) => rx + (x - rx) * cosA * p(x),
-        projY: (x, y) => ry + (y - ry) * p(x),
-        heightAt: (x) => p(x),
+        projX: (x, y) => rx + (x - rx) * cosA * p(x) * k,
+        projY: (x, y) => ry + (y - ry) * p(x) * k,
+        heightAt: (x) => p(x) * k,
+        contain: k,
         slices: Math.min(1080, Math.max(160, Math.round(W))),
       }
     }
@@ -429,25 +516,45 @@ export function makePerspectiveMap(
   const pAt = (bRel: number): number => d / (d - bRel * sinA)
   // In-place: the plane center lands at its own rotated position (aP, bP)
   // — no bbox re-centering, no fill scaling — and every other point
-  // displaces by its plane-relative projected offset (k = 1). The map's
-  // projection is the raw pivot-about-plane-center projection itself.
+  // displaces by its plane-relative projected offset. The CONTAIN factor
+  // (measured on the raw canvas-coords corner bbox AND the flat footprint
+  // — the same pair the cardinal families use) scales the whole projection
+  // about the pivot, so a diagonal tilt keeps the card inside the canvas
+  // too, source and projection alike.
   if (inPlace) {
+    const rectCorners: [number, number][] = [
+      [px0, py0],
+      [px0 + pw, py0],
+      [px0, py0 + ph],
+      [px0 + pw, py0 + ph],
+    ]
+    const k = Math.min(
+      containK(
+        rectCorners.map(([x, y]) => [rawX(x, y), rawY(x, y)] as [number, number]),
+        rx,
+        ry,
+        W,
+        H,
+      ),
+      containK(rectCorners, rx, ry, W, H),
+    )
     return {
       mode: 'rotSlice',
-      projX: rawX,
-      projY: rawY,
+      projX: (x, y) => rx + (rawX(x, y) - rx) * k,
+      projY: (x, y) => ry + (rawY(x, y) - ry) * k,
       psi,
       rotW,
       rotH,
       rotYAt: (yRot: number): number => {
         const bRel = yRot - rotH / 2 - bP
-        return rotH / 2 + bP + bRel * cosA * pAt(bRel)
+        return rotH / 2 + bP + k * bRel * cosA * pAt(bRel)
       },
       rotXAt: (xRot: number, yRot: number): number => {
         const bRel = yRot - rotH / 2 - bP
         const aRel = xRot - rotW / 2 - aP
-        return rotW / 2 + aP + aRel * pAt(bRel)
+        return rotW / 2 + aP + k * aRel * pAt(bRel)
       },
+      contain: k,
       slices: Math.min(1080, Math.max(160, Math.round(rotH))),
     }
   }
