@@ -116,6 +116,22 @@ export interface PerspectivePlane {
   h: number
 }
 
+/** How the projection is framed. 'fill' (the default — the full-bleed
+ *  visualizer stage) scales the projected plane to COVER the canvas and
+ *  re-centers its bbox on the canvas middle, so the stage pins the borders
+ *  and the near edge runs past them like a real stage floor. 'inPlace' —
+ *  the model for DISCRETE elements (the vinyl & cover, the pulse image) —
+ *  applies no fill scaling and no re-centering: the plane pivots about its
+ *  OWN center (k = 1, the center point is on the tilt axis and projects to
+ *  itself), so the element tilts exactly where it was drawn — the far edge
+ *  recedes, the near edge swells a little, and the projected bbox SHRINKS
+ *  in the tilt axis instead of magnifying past the borders. That is what
+ *  keeps a large cover or record from being chopped at the canvas box: the
+ *  tilt trades span for depth in place, it never blows the element up. */
+export interface PerspectiveMapOptions {
+  fit?: 'fill' | 'inPlace'
+}
+
 export interface PerspectiveMap {
   mode: PerspectiveMode
   /** Dest x for a source point (CANVAS px coords, x 0..W, y 0..H). Rows:
@@ -149,7 +165,12 @@ export interface PerspectiveMap {
  *  direction 0..1 (0 = top edge receding), with the 3D plane taken as the
  *  layer's own footprint `plane` (canvas pixels — the layout transform's
  *  image of the canvas rect; omitted → the whole canvas), or null when
- *  the tilt is the identity (the caller skips the whole pass). All
+ *  the tilt is the identity (the caller skips the whole pass). `opts.fit`
+ *  picks the framing — 'fill' (default) for the full-bleed stage, 'inPlace'
+ *  for discrete elements pivoting about their own center. With 'inPlace'
+ *  the plane rect is used AS GIVEN (an element's true footprint — it may
+ *  extend past the canvas; the tilt pivots about the element's real
+ *  center), while 'fill' intersects it with the canvas defensively. All
  *  coordinates in and out are CANVAS pixels — the centered-axis math
  *  lives inside. */
 export function makePerspectiveMap(
@@ -158,6 +179,7 @@ export function makePerspectiveMap(
   tilt: number,
   direction = 0,
   plane?: PerspectivePlane,
+  opts?: PerspectiveMapOptions,
 ): PerspectiveMap | null {
   const t = Number.isFinite(tilt) ? Math.min(1, Math.max(0, tilt)) : 0
   if (t <= EPS || W <= 0 || H <= 0) return null
@@ -170,11 +192,15 @@ export function makePerspectiveMap(
   // The plane: intersect the caller's footprint with the canvas (the
   // composed draw clips to the canvas, so the visible content lives in
   // the intersection), falling back to the whole canvas when the rect is
-  // garbage or degenerate.
+  // garbage or degenerate — EXCEPT in-place fit, which takes the rect as
+  // given (a discrete element's own card: it pivots about its true center
+  // even when that center sits outside the canvas or the element runs
+  // past the borders, exactly like a real card held there).
   let px0 = 0
   let py0 = 0
   let pw = W
   let ph = H
+  const inPlace = opts?.fit === 'inPlace'
   if (
     plane &&
     Number.isFinite(plane.x) &&
@@ -184,15 +210,22 @@ export function makePerspectiveMap(
     plane.w > 0 &&
     plane.h > 0
   ) {
-    const ax0 = Math.max(0, Math.min(plane.x, W))
-    const ay0 = Math.max(0, Math.min(plane.y, H))
-    const ax1 = Math.max(ax0, Math.min(plane.x + plane.w, W))
-    const ay1 = Math.max(ay0, Math.min(plane.y + plane.h, H))
-    if (ax1 - ax0 > 1 && ay1 - ay0 > 1) {
-      px0 = ax0
-      py0 = ay0
-      pw = ax1 - ax0
-      ph = ay1 - ay0
+    if (inPlace) {
+      px0 = plane.x
+      py0 = plane.y
+      pw = plane.w
+      ph = plane.h
+    } else {
+      const ax0 = Math.max(0, Math.min(plane.x, W))
+      const ay0 = Math.max(0, Math.min(plane.y, H))
+      const ax1 = Math.max(ax0, Math.min(plane.x + plane.w, W))
+      const ay1 = Math.max(ay0, Math.min(plane.y + plane.h, H))
+      if (ax1 - ax0 > 1 && ay1 - ay0 > 1) {
+        px0 = ax0
+        py0 = ay0
+        pw = ax1 - ax0
+        ph = ay1 - ay0
+      }
     }
   }
   // Canvas center — the fill's re-center anchor: the projected plane's
@@ -229,6 +262,22 @@ export function makePerspectiveMap(
     // toggle lands straight on the full-screen stage and Depth only
     // shapes the keystone). Same formula for both aims (the span is
     // aim-symmetric; only the s sign flips inside p).
+    // The in-place framing: no fill scaling, no re-centering — the plane
+    // pivots about its own center line (the center point sits on the tilt
+    // axis, depth zero, and projects to itself), so the element tilts
+    // where it was drawn. projY keeps the cosA foreshortening + pinhole;
+    // the projected span SHRINKS in the tilt axis (the far edge recedes
+    // faster than the near edge swells), which is precisely why a large
+    // element never grows into the canvas box.
+    if (inPlace) {
+      return {
+        mode: 'rows',
+        projX: (x, y) => rx + (x - rx) * p(y),
+        projY: (x, y) => ry + (y - ry) * cosA * p(y),
+        widthAt: (y) => p(y),
+        slices: Math.min(1080, Math.max(160, Math.round(H))),
+      }
+    }
     const span = (ph / 2) * cosA * (p(py0) + p(py0 + ph))
     const nearRow = nearBottom ? py0 + ph : py0
     const k = Math.max(H / span, W / (pw * p(nearRow)))
@@ -264,6 +313,17 @@ export function makePerspectiveMap(
     // turn squashes the HORIZONTAL span, so k pins the PLANE's projected
     // span to the left/right borders exactly and the near edge runs past
     // the top/bottom ones (the height term covers clipped planes).
+    // In-place (the rows family's mirror): pivot about the plane's own
+    // vertical center line, no fill scaling, no re-centering.
+    if (inPlace) {
+      return {
+        mode: 'cols',
+        projX: (x, y) => rx + (x - rx) * cosA * p(x),
+        projY: (x, y) => ry + (y - ry) * p(x),
+        heightAt: (x) => p(x),
+        slices: Math.min(1080, Math.max(160, Math.round(W))),
+      }
+    }
     const hspan = (pw / 2) * cosA * (p(px0) + p(px0 + pw))
     const nearCol = nearLeft ? px0 : px0 + pw
     const k = Math.max(W / hspan, H / (ph * p(nearCol)))
@@ -367,6 +427,30 @@ export function makePerspectiveMap(
   const MA = k * (mdx * cosPsi + mdy * sinPsi)
   const MB = k * (-mdx * sinPsi + mdy * cosPsi)
   const pAt = (bRel: number): number => d / (d - bRel * sinA)
+  // In-place: the plane center lands at its own rotated position (aP, bP)
+  // — no bbox re-centering, no fill scaling — and every other point
+  // displaces by its plane-relative projected offset (k = 1). The map's
+  // projection is the raw pivot-about-plane-center projection itself.
+  if (inPlace) {
+    return {
+      mode: 'rotSlice',
+      projX: rawX,
+      projY: rawY,
+      psi,
+      rotW,
+      rotH,
+      rotYAt: (yRot: number): number => {
+        const bRel = yRot - rotH / 2 - bP
+        return rotH / 2 + bP + bRel * cosA * pAt(bRel)
+      },
+      rotXAt: (xRot: number, yRot: number): number => {
+        const bRel = yRot - rotH / 2 - bP
+        const aRel = xRot - rotW / 2 - aP
+        return rotW / 2 + aP + aRel * pAt(bRel)
+      },
+      slices: Math.min(1080, Math.max(160, Math.round(rotH))),
+    }
+  }
   const rotYAt = (yRot: number): number => {
     const bRel = yRot - rotH / 2 - bP
     return rotH / 2 + bRel * cosA * pAt(bRel) * k - MB

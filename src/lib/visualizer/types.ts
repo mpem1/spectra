@@ -739,6 +739,14 @@ export interface PulseImageConfig {
   watermarkBlur: number
   /** Layer order vs. the vinyl & visualizer (same semantics as the bars) */
   layer: 'front' | 'back'
+  /** Tilt the whole emblem into depth about its own center — the in-place
+   *  element-card model the vinyl & cover use (never clipped at the canvas
+   *  box; missing on old saves → the classic flat draw) */
+  perspectiveEnabled: boolean
+  /** Tilt direction 0..1 — the same compass as the visualizer's */
+  perspectiveDirection: number
+  /** Tilt depth 0..1 (0 = flat); missing on old saves → 0.6 */
+  perspectiveTilt: number
 }
 
 /* --------------------------------- Watermark --------------------------------- */
@@ -4087,6 +4095,9 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     watermarkOpacity: 0.3,
     watermarkBlur: 0.5,
     layer: 'front',
+    perspectiveEnabled: false,
+    perspectiveDirection: 0,
+    perspectiveTilt: 0.6,
   },
   // The look timeline starts ON with four empty tracks — an empty timeline
   // is a no-op (the base look plays all the way through), so the switch

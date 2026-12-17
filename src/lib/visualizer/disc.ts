@@ -24,20 +24,28 @@
  * the sleeve. Deterministic — a pure function of (rc, frame, disc).
  *
  * Perspective — each element (cover, disc) can tip into depth: its own
- * angle ('own'), one shared angle ('sync'), or the main visualizer's stage
- * tilt ('visualizer'). The tilt reuses the visualizer's stage-then-frame
- * warp — the element draws into a full-bleed copy of the canvas, the copy
- * keystones through the exact slice warp of the Style tab's tilt, and the
- * warped frame lands back on the layer — so a linked vinyl & cover sit on
- * the SAME 3D plane as the bars. Elements resolving to the same plane
- * (synced / linked / coincidentally equal angles) share one warp pass.
+ * angle ('own'), one shared angle ('sync'), or the main visualizer's tilt
+ * angle ('visualizer'). Every mode uses the IN-PLACE ELEMENT CARD model:
+ * the element draws into a full-bleed copy of the canvas, the copy
+ * keystones through the slice warp with the element's own footprint as the
+ * 3D plane and NO fill normalization — the card pivots about its own
+ * center and tilts where it was drawn (the far edge recedes, the near
+ * edge swells a little, the projected span shrinks in the tilt axis), so
+ * a large cover or record is never magnified past the canvas borders —
+ * nothing lands on the hard box cut-off the full-bleed stage's fill
+ * framing produces. (The visualizer's own tilt keeps the fill framing:
+ * that one draws a full-bleed STAGE, where running past the borders is
+ * the point.) Elements resolving to the same plane (same angle AND same
+ * footprint) share one warp pass.
  */
 import type { AudioFrame, DiscConfig, RenderContext, VisualizerConfig } from './types'
 import { getBackgroundImage } from './image-cache'
 import { drawImageCover, paintFaceShadow } from './cover-fit'
 import { drawCassette } from './cassette'
 import { applyPerspectiveWarp, makePerspectiveMap } from './perspective-warp'
+import type { PerspectivePlane } from './perspective-warp'
 import { getWork, resetWork } from './filter-utils'
+import { ASPECT as CASSETTE_ASPECT } from './cassette'
 
 const TWO_PI = Math.PI * 2
 
@@ -120,6 +128,35 @@ export function drawDisc(
   // Shared pulse calibration with the title card: real-music RMS lands
   // ~0.1–0.4, stretched to full scale by 0.5 so the slider feels alive.
   const pulseScale = 1 + clamp01(disc.pulse) * clamp01(frame.energy * 2)
+
+  // Each element's own footprint — the 3D card the in-place tilt pivots
+  // about (computed from the same geometry the draws use, pulse included,
+  // so the tilted card follows the audio swell).
+  const coverSide = (disc.coverSize / 100) * H
+  const coverRect: PerspectivePlane = {
+    x: (disc.coverX / 100) * W - coverSide / 2,
+    y: (disc.coverY / 100) * H - coverSide / 2,
+    w: coverSide,
+    h: coverSide,
+  }
+  const discCx = (disc.discX / 100) * W
+  const discCy = (disc.discY / 100) * H
+  const discR = ((disc.discSize / 100) * H / 2) * pulseScale
+  const discRect: PerspectivePlane = {
+    x: discCx - discR,
+    y: discCy - discR,
+    w: discR * 2,
+    h: discR * 2,
+  }
+  // The cassette body (same CW/CH geometry drawCassette uses).
+  const casW = (disc.discSize / 100) * H * pulseScale
+  const casH = casW / CASSETTE_ASPECT
+  const cassetteRect: PerspectivePlane = {
+    x: discCx - casW / 2,
+    y: discCy - casH / 2,
+    w: casW,
+    h: casH,
+  }
 
   const drawDiscArt = (c: CanvasRenderingContext2D): void => {
     /* ------------------------------- The disc ------------------------------- */
@@ -240,30 +277,47 @@ export function drawDisc(
   // record rides on top of the sleeve — both passes are self-contained, so
   // swapping them is pixel-identical apart from the overlap.
   const tilts = resolveTilts(disc, viz)
-  const passes: { tilt: ElementTilt | null; draw: (c: CanvasRenderingContext2D) => void }[] =
-    disc.discInFront
-      ? [
-          { tilt: tilts.cover, draw: drawCoverArt },
-          { tilt: tilts.disc, draw: drawDiscArt },
-        ]
-      : [
-          { tilt: tilts.disc, draw: drawDiscArt },
-          { tilt: tilts.cover, draw: drawCoverArt },
-        ]
+  const cassette = disc.mode === 'cassette'
+  const passes: {
+    tilt: ElementTilt | null
+    rect: PerspectivePlane
+    draw: (c: CanvasRenderingContext2D) => void
+  }[] = disc.discInFront
+    ? [
+        { tilt: tilts.cover, rect: coverRect, draw: drawCoverArt },
+        { tilt: tilts.disc, rect: cassette ? cassetteRect : discRect, draw: drawDiscArt },
+      ]
+    : [
+        { tilt: tilts.disc, rect: cassette ? cassetteRect : discRect, draw: drawDiscArt },
+        { tilt: tilts.cover, rect: coverRect, draw: drawCoverArt },
+      ]
   let i = 0
   while (i < passes.length) {
     const pass = passes[i]
-    const map = pass.tilt ? makePerspectiveMap(W, H, pass.tilt.tilt, pass.tilt.direction) : null
-    // Consecutive passes on the SAME plane share one warp — a shared angle
-    // is one 3D surface, and warping the pair together is pixel-identical
-    // to warping them apart while costing one full-frame pass, not two.
+    // The in-place element-card warp: the element's own footprint is the
+    // 3D plane, pivoting about the element's center with no fill
+    // normalization — the tilt never magnifies the element past the
+    // canvas borders (no box cut-off, any size, any park).
+    const map = pass.tilt
+      ? makePerspectiveMap(W, H, pass.tilt.tilt, pass.tilt.direction, pass.rect, {
+          fit: 'inPlace',
+        })
+      : null
+    // Consecutive passes on the SAME plane (same angle AND same footprint)
+    // share one warp — a shared plane is one 3D surface, and warping the
+    // pair together is pixel-identical to warping them apart while costing
+    // one full-frame pass, not two.
     let j = i + 1
     if (map && pass.tilt) {
       while (
         j < passes.length &&
         passes[j].tilt !== null &&
         passes[j].tilt!.tilt === pass.tilt.tilt &&
-        passes[j].tilt!.direction === pass.tilt.direction
+        passes[j].tilt!.direction === pass.tilt.direction &&
+        passes[j].rect.x === pass.rect.x &&
+        passes[j].rect.y === pass.rect.y &&
+        passes[j].rect.w === pass.rect.w &&
+        passes[j].rect.h === pass.rect.h
       ) {
         j++
       }
@@ -276,10 +330,10 @@ export function drawDisc(
       // pre-perspective renderer.
       drawGroup(ctx)
     } else {
-      // Stage-then-frame: the elements draw into a full-bleed copy of the
-      // canvas, the copy keystones through the tilt's slice warp, and the
-      // warped frame lands back on the layer (the same pipeline the
-      // visualizer's tilt runs — a linked vinyl & cover share its plane).
+      // Stage-then-frame, in place: the element draws into a full-bleed
+      // copy of the canvas, the copy keystones through its own footprint's
+      // slice warp (pivoting about the element center, no fill), and the
+      // warped card lands back on the layer exactly where it was drawn.
       const src = getWork('disc:perspSrc', W, H)
       const srcCtx = resetWork(src.getContext('2d'))
       srcCtx.clearRect(0, 0, W, H)

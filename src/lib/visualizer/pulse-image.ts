@@ -31,6 +31,8 @@
 import type { AudioFrame, GradientConfig, PulseImageConfig, RenderContext } from './types'
 import { getBackgroundImage } from './image-cache'
 import { sampleGradient } from './gradients'
+import { applyPerspectiveWarp, makePerspectiveMap } from './perspective-warp'
+import { getWork, resetWork } from './filter-utils'
 
 /* ----------------------------- beat tint utils ----------------------------- */
 
@@ -730,8 +732,13 @@ export function drawPulseImage(
   // pane is a look, not a bug.
   const wmAlpha = cfg.watermark ? clamp01(cfg.watermarkOpacity ?? 0.3) : 1
   const spinAngle = cfg.spin ? frame.styleTime * 0.45 * Math.max(0, cfg.spinSpeed ?? 1) : 0
+  // The frost pane — built from the LIVE canvas (it melts the backdrop
+  // behind the logo), then painted into whatever surface the layer lands
+  // on. With the tilt on that surface is the warp source, so the melt
+  // tilts with the pane and its silhouette follows the keystone.
+  let frost: FrostLayer | null = null
   if (cfg.watermark && wmAlpha < 1) {
-    const frost = frostOf(
+    frost = frostOf(
       rc,
       sprite,
       clamp01(cfg.watermarkBlur ?? 0.5) * FROST_BLUR_SPAN * Math.max(w, h),
@@ -741,12 +748,25 @@ export function drawPulseImage(
       h,
       spinAngle,
     )
-    if (frost) {
-      ctx.globalAlpha = 1 - wmAlpha
-      ctx.drawImage(frost.canvas, frost.x, frost.y, frost.w, frost.h)
-      ctx.globalAlpha = 1
-    }
   }
+
+  // Perspective — the in-place element card, the same model the vinyl &
+  // cover use: the finished composition (frost, aura, ring, artwork) tips
+  // into depth about its own center, the artwork's box being the 3D plane.
+  // No fill normalization, so the emblem tilts where it was drawn and the
+  // projected span shrinks in the tilt axis — a large emblem is never
+  // magnified into the canvas box. The spin bakes into the source BEFORE
+  // the tilt (spin about the card's normal, then the card tips — the
+  // physical order), and the aura/ring/frost ride the same plane so the
+  // whole composition reads as one tilted card.
+  const perspMap = makePerspectiveMap(
+    W,
+    H,
+    cfg.perspectiveEnabled === true ? clamp01(cfg.perspectiveTilt ?? 0.6) : 0,
+    cfg.perspectiveDirection ?? 0,
+    { x: cx - w / 2, y: cy - h / 2, w, h },
+    { fit: 'inPlace' },
+  )
 
   // Stage 2 — outline layers, both derived from the artwork's silhouette
   // and painted BEHIND the image, so nothing ever sits beneath its pixels:
@@ -758,84 +778,116 @@ export function drawPulseImage(
   const entry = cfg.glow ? glowEntryOf(img, cfg) : null
   const ring = cfg.outline ? outlineRing(img, cfg) : null
 
-  ctx.save()
-  ctx.translate(cx, cy)
-  if (cfg.spin) ctx.rotate(spinAngle)
-  // Aura color: either the visualizer palette at the image's height (so the
-  // emblem stays glued to the scene's color story) or the glow's own color
-  // when the user picked one. Missing mode = old save → palette tint.
-  let aura: string | null = null
-  let halo: HTMLCanvasElement | null = null
-  let haloW = 0
-  let haloH = 0
-  if (cfg.glow) {
-    aura =
-      (cfg.glowColorMode ?? 'palette') === 'custom'
-        ? cfg.glowColor || '#ffffff'
-        : sampleGradient(
-            gradient.stops,
-            H > 0 ? cy / H : 0.5,
-            frame.styleTime,
-            gradient.cycleColors,
-            gradient.cycleSpeed,
-          )
-    if (entry) {
-      const tinted = tintedGlow(entry, aura)
-      if (tinted) {
-        halo = tinted
-        haloW = (w * entry.totalW) / nw
-        haloH = (h * entry.totalH) / nh
+  const paintFrost = (c: CanvasRenderingContext2D): void => {
+    if (frost) {
+      c.globalAlpha = 1 - wmAlpha
+      c.drawImage(frost.canvas, frost.x, frost.y, frost.w, frost.h)
+      c.globalAlpha = 1
+    }
+  }
+
+  const paintBody = (c: CanvasRenderingContext2D): void => {
+    c.save()
+    c.translate(cx, cy)
+    if (cfg.spin) c.rotate(spinAngle)
+    // Aura color: either the visualizer palette at the image's height (so the
+    // emblem stays glued to the scene's color story) or the glow's own color
+    // when the user picked one. Missing mode = old save → palette tint.
+    let aura: string | null = null
+    let halo: HTMLCanvasElement | null = null
+    let haloW = 0
+    let haloH = 0
+    if (cfg.glow) {
+      aura =
+        (cfg.glowColorMode ?? 'palette') === 'custom'
+          ? cfg.glowColor || '#ffffff'
+          : sampleGradient(
+              gradient.stops,
+              H > 0 ? cy / H : 0.5,
+              frame.styleTime,
+              gradient.cycleColors,
+              gradient.cycleSpeed,
+            )
+      if (entry) {
+        const tinted = tintedGlow(entry, aura)
+        if (tinted) {
+          halo = tinted
+          haloW = (w * entry.totalW) / nw
+          haloH = (h * entry.totalH) / nh
+        }
       }
     }
-  }
-  if (halo) {
-    // The halo carries the aura — painted first, spread freely around the
-    // outlined shape. Two passes: a normal-blend haze that keeps the color
-    // readable even over bright artwork or a light background, then an
-    // additive pass that makes the glow actually radiate on dark scenes
-    // (plain source-over caps the wash at its own alpha — additive light
-    // is what turns a tint into a shine). Strength follows the slider and
-    // breathes a little with the drive, so the aura pulses with the music.
-    ctx.shadowColor = 'rgba(0,0,0,0)'
-    ctx.shadowBlur = 0
-    const s = Math.min(1, Math.max(0, (cfg.glowStrength ?? 0.7) * (0.8 + 0.25 * drive)))
-    if (s > 0.004) {
-      ctx.globalAlpha = s * 0.45
-      ctx.drawImage(halo, -haloW / 2, -haloH / 2, haloW, haloH)
-      ctx.globalAlpha = s
-      ctx.globalCompositeOperation = 'lighter'
-      ctx.drawImage(halo, -haloW / 2, -haloH / 2, haloW, haloH)
-      ctx.globalCompositeOperation = 'source-over'
-      ctx.globalAlpha = 1
+    if (halo) {
+      // The halo carries the aura — painted first, spread freely around the
+      // outlined shape. Two passes: a normal-blend haze that keeps the color
+      // readable even over bright artwork or a light background, then an
+      // additive pass that makes the glow actually radiate on dark scenes
+      // (plain source-over caps the wash at its own alpha — additive light
+      // is what turns a tint into a shine). Strength follows the slider and
+      // breathes a little with the drive, so the aura pulses with the music.
+      c.shadowColor = 'rgba(0,0,0,0)'
+      c.shadowBlur = 0
+      const s = Math.min(1, Math.max(0, (cfg.glowStrength ?? 0.7) * (0.8 + 0.25 * drive)))
+      if (s > 0.004) {
+        c.globalAlpha = s * 0.45
+        c.drawImage(halo, -haloW / 2, -haloH / 2, haloW, haloH)
+        c.globalAlpha = s
+        c.globalCompositeOperation = 'lighter'
+        c.drawImage(halo, -haloW / 2, -haloH / 2, haloW, haloH)
+        c.globalCompositeOperation = 'source-over'
+        c.globalAlpha = 1
+      }
     }
-  }
-  if (aura && !halo) {
-    // Fallback for images the halo can't be built for (SVGs without an
-    // intrinsic size): the artwork casts its own classic soft shadow.
-    ctx.shadowColor = aura
-    ctx.shadowBlur = Math.max(w, h) * 0.45
-  }
-  if (ring) {
-    // Ring box = artwork box plus the stroke on every side; drawn over the
-    // halo, under the sprite. Then the shadow is dropped: with the outline
-    // on, the halo IS the aura — the artwork casts no second, competing one.
-    const rw = w * (ring.width / nw)
-    const rh = h * (ring.height / nh)
-    ctx.drawImage(ring, -rw / 2, -rh / 2, rw, rh)
-    if (cfg.glow) {
-      ctx.shadowColor = 'rgba(0,0,0,0)'
-      ctx.shadowBlur = 0
+    if (aura && !halo) {
+      // Fallback for images the halo can't be built for (SVGs without an
+      // intrinsic size): the artwork casts its own classic soft shadow.
+      c.shadowColor = aura
+      c.shadowBlur = Math.max(w, h) * 0.45
     }
-  } else if (halo && cfg.glow) {
-    ctx.shadowColor = 'rgba(0,0,0,0)'
-    ctx.shadowBlur = 0
+    if (ring) {
+      // Ring box = artwork box plus the stroke on every side; drawn over the
+      // halo, under the sprite. Then the shadow is dropped: with the outline
+      // on, the halo IS the aura — the artwork casts no second, competing one.
+      const rw = w * (ring.width / nw)
+      const rh = h * (ring.height / nh)
+      c.drawImage(ring, -rw / 2, -rh / 2, rw, rh)
+      if (cfg.glow) {
+        c.shadowColor = 'rgba(0,0,0,0)'
+        c.shadowBlur = 0
+      }
+    } else if (halo && cfg.glow) {
+      c.shadowColor = 'rgba(0,0,0,0)'
+      c.shadowBlur = 0
+    }
+    // The sprite as-is: globalAlpha carries the pane's transparency when the
+    // watermark toggle is on (and stays 1 — a no-op — when it's off). The
+    // frost behind it was already blitted in canvas space; the artwork keeps
+    // its crisp silhouette over the melted backdrop.
+    c.globalAlpha = wmAlpha
+    c.drawImage(sprite, -w / 2, -h / 2, w, h)
+    c.globalAlpha = 1
+    c.restore()
   }
-  // The sprite as-is: globalAlpha carries the pane's transparency when the
-  // watermark toggle is on (and stays 1 — a no-op — when it's off). The
-  // frost behind it was already blitted in canvas space; the artwork keeps
-  // its crisp silhouette over the melted backdrop.
-  ctx.globalAlpha = wmAlpha
-  ctx.drawImage(sprite, -w / 2, -h / 2, w, h)
-  ctx.globalAlpha = 1
-  ctx.restore()
+
+  if (!perspMap) {
+    paintFrost(ctx)
+    paintBody(ctx)
+    return
+  }
+
+  // The tilt is on: the composition paints into a full-bleed copy of the
+  // canvas (frost in canvas space, body in its translated/rotated space —
+  // source-over compositing is associative, so frost-under-artwork stays
+  // pixel-identical), the copy keystones through the emblem's own footprint
+  // warp, and the tilted card lands back on the layer where it was drawn.
+  const src = getWork('pulse:perspSrc', W, H)
+  const srcCtx = resetWork(src.getContext('2d'))
+  srcCtx.clearRect(0, 0, W, H)
+  paintFrost(srcCtx)
+  paintBody(srcCtx)
+  const out = getWork('pulse:perspDst', W, H)
+  const outCtx = resetWork(out.getContext('2d'))
+  outCtx.clearRect(0, 0, W, H)
+  applyPerspectiveWarp(src, outCtx, W, H, perspMap)
+  ctx.drawImage(out, 0, 0)
 }

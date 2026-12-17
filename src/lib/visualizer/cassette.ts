@@ -33,8 +33,10 @@ import { getBackgroundImage } from './image-cache'
 import { drawImageCover, paintFaceShadow, shadeHex, roundRectPath } from './cover-fit'
 
 const TWO_PI = Math.PI * 2
-/** Real compact cassette proportion: 100 × 63.5 mm. */
-const ASPECT = 1.575
+/** Real compact cassette proportion: 100 × 63.5 mm. Exported so the disc
+ *  layer's perspective pass can take the cassette's own footprint as the
+ *  3D card (the in-place tilt pivots about the same geometry). */
+export const ASPECT = 1.575
 const FALLBACK_STRIPES = ['#e5325c', '#2bb3e6', '#f2c722']
 
 function clamp01(v: number): number {

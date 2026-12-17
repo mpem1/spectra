@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { ColorPickerButton } from '@/components/studio/color-picker'
 import { MicroLabel, SliderRow, ImageDropzone, sectionShell } from '@/components/studio/controls'
+import { formatTiltDirection } from '@/lib/visualizer/look-automation'
 import { cn } from '@/lib/utils'
 
 /**
@@ -206,6 +207,48 @@ export function PulseImageSection() {
               format={(v) => `${Math.round(v * 100)}%`}
             />
           ) : null}
+
+          {/* Perspective — the emblem tips into depth about its own center
+              (the same in-place card tilt the vinyl & cover use) */}
+          <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-2">
+            <div className="flex h-6 items-center justify-between">
+              <MicroLabel className="text-violet-300/80">Perspective</MicroLabel>
+              <Switch
+                aria-label="Tilt pulse image into depth"
+                checked={pulseImage.perspectiveEnabled === true}
+                onCheckedChange={(perspectiveEnabled) => patchPulseImage({ perspectiveEnabled })}
+              />
+            </div>
+            {pulseImage.perspectiveEnabled ? (
+              <>
+                <SliderRow
+                  label="Direction"
+                  value={pulseImage.perspectiveDirection ?? 0}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  onChange={(perspectiveDirection) => patchPulseImage({ perspectiveDirection })}
+                  format={formatTiltDirection}
+                />
+                <SliderRow
+                  label="Depth"
+                  value={pulseImage.perspectiveTilt ?? 0.6}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  onChange={(perspectiveTilt) => patchPulseImage({ perspectiveTilt })}
+                  format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
+                />
+              </>
+            ) : null}
+            <p className="text-[11px] leading-snug text-zinc-600">
+              Tips the emblem into depth about its own center — the far edge
+              recedes while the near edge swells, and the whole composition
+              (glow, outline, spin and all) rides the same tilted card. It
+              tilts in place, so it never gets clipped at the screen's box
+              the way the full-screen visualizer stage can.
+            </p>
+          </div>
 
           {pulseImage.bevel ? (
             <div className="space-y-1.5">

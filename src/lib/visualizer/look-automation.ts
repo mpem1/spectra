@@ -218,6 +218,8 @@ export const AUTOMATABLE_PARAMS: readonly AutomatableParam[] = [
     p('glowStrength', 'Pulse image · Glow strength', 'How hard the aura shines (needs Glow on)', 0, 1, 0.05, pct),
     p('outlineWidth', 'Pulse image · Outline width', 'The stroke traced around the artwork (needs Outline on)', 0.05, 1, 0.05, pct),
     p('tint', 'Pulse image · Beat tint', 'The beat-color wash over the image — quiet color to loud color', 0, 1, 0.05, pct),
+    p('perspectiveDirection', 'Pulse image · Tilt direction', 'Which edge of the emblem dives into depth — the same compass as the visualizer (needs Perspective on)', 0, 1, 0.01, formatTiltDirection),
+    p('perspectiveTilt', 'Pulse image · Tilt depth', 'How far the emblem tips — 0% flat to 100% the full keystone (needs Perspective on)', 0, 1, 0.01, pct),
   ]),
 
   /* ============================== COLOR ============================== */
@@ -663,6 +665,8 @@ const PARAM_GATES: Record<string, ParamGate> = {
   'pulseImage.watermarkBlur': subGate('watermark'),
   'pulseImage.glowStrength': subGate('glow'),
   'pulseImage.outlineWidth': subGate('outline'),
+  'pulseImage.perspectiveDirection': subGate('perspectiveEnabled'),
+  'pulseImage.perspectiveTilt': subGate('perspectiveEnabled'),
 
   /* Color */
   'adaptiveEqFilter.beatStrength': beatGate,
