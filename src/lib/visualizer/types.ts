@@ -837,6 +837,22 @@ export interface DiscConfig {
   grooves: boolean
   /** Fixed light sheen across the face 0..1 */
   sheen: number
+  /** Perspective link: the cover and the disc each tilt on their own angle
+   *  ('own'), share one angle ('sync'), or both ride the main visualizer's
+   *  stage tilt ('visualizer') */
+  perspectiveMode: 'own' | 'sync' | 'visualizer'
+  /** Tilt the square cover into depth (own / sync modes) */
+  coverPerspectiveEnabled: boolean
+  /** Cover tilt direction 0..1 — the same compass as the visualizer's */
+  coverPerspectiveDirection: number
+  /** Cover tilt depth 0..1 (0 = flat) */
+  coverPerspectiveTilt: number
+  /** Tilt the spinning disc / CD / cassette into depth (own / sync modes) */
+  discPerspectiveEnabled: boolean
+  /** Disc tilt direction 0..1 — the same compass as the visualizer's */
+  discPerspectiveDirection: number
+  /** Disc tilt depth 0..1 (0 = flat) */
+  discPerspectiveTilt: number
 }
 
 /* ------------------------------- Screen filter ------------------------------- */
@@ -3551,6 +3567,15 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     pulse: 0,
     grooves: true,
     sheen: 0.35,
+    // Perspective — factory flat; the per-element tilts opt in through the
+    // Vinyl & cover section's Perspective block (or a roll that landed one).
+    perspectiveMode: 'own',
+    coverPerspectiveEnabled: false,
+    coverPerspectiveDirection: 0,
+    coverPerspectiveTilt: 0.6,
+    discPerspectiveEnabled: false,
+    discPerspectiveDirection: 0,
+    discPerspectiveTilt: 0.6,
   },
   watermark: {
     enabled: false,

@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ColorPickerButton } from '@/components/studio/color-picker'
 import { MicroLabel, SectionTitle, SliderRow, ImageDropzone, sectionShell } from '@/components/studio/controls'
+import { formatTiltDirection } from '@/lib/visualizer/look-automation'
 import { cn } from '@/lib/utils'
 
 /** Read a File into a data URL (for the canvas + project persistence). */
@@ -35,10 +36,40 @@ const RPM_PRESETS: { label: string; value: number }[] = [
 export function VinylSection() {
   const disc = useStudioStore((s) => s.config.disc)
   const patchDisc = useStudioStore((s) => s.patchDisc)
-  const vizLayer = useStudioStore((s) => s.config.visualizer.layer ?? 'front')
+  const viz = useStudioStore((s) => s.config.visualizer)
   const patchVisualizer = useStudioStore((s) => s.patchVisualizer)
+  const vizLayer = viz.layer ?? 'front'
+  const perspMode = disc.perspectiveMode ?? 'own'
   const inputRef = useRef<HTMLInputElement | null>(null)
   const discInputRef = useRef<HTMLInputElement | null>(null)
+
+  // The perspective link switch. Entering 'sync' picks the shared angle —
+  // the cover's if it was tilted, else the record's — and writes it to BOTH
+  // pairs, so leaving sync later keeps the angle on screen and the pairs
+  // stay identical from that moment on.
+  const switchPerspMode = (mode: 'own' | 'sync' | 'visualizer'): void => {
+    if (mode === 'sync' && perspMode !== 'sync') {
+      const coverWasTilted = disc.coverPerspectiveEnabled === true
+      const sharedEnabled = coverWasTilted || disc.discPerspectiveEnabled === true
+      const sharedDirection = coverWasTilted
+        ? (disc.coverPerspectiveDirection ?? 0)
+        : (disc.discPerspectiveDirection ?? 0)
+      const sharedTilt = coverWasTilted
+        ? (disc.coverPerspectiveTilt ?? 0.6)
+        : (disc.discPerspectiveTilt ?? 0.6)
+      patchDisc({
+        perspectiveMode: mode,
+        coverPerspectiveEnabled: sharedEnabled,
+        coverPerspectiveDirection: sharedDirection,
+        coverPerspectiveTilt: sharedTilt,
+        discPerspectiveEnabled: sharedEnabled,
+        discPerspectiveDirection: sharedDirection,
+        discPerspectiveTilt: sharedTilt,
+      })
+      return
+    }
+    patchDisc({ perspectiveMode: mode })
+  }
 
   const handleFile = async (
     file: File | undefined,
@@ -539,6 +570,182 @@ export function VinylSection() {
               />
             </>
           ) : null}
+
+          {/* Perspective — the layer's own depth tilt: the cover and the
+              record each on their own angle, sharing one, or riding the
+              main visualizer's stage tilt */}
+          <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-2">
+            <MicroLabel>Perspective</MicroLabel>
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+              {(
+                [
+                  { id: 'own', label: 'Separate' },
+                  { id: 'sync', label: 'Synced' },
+                  { id: 'visualizer', label: 'W/ visualizer' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={perspMode === m.id}
+                  aria-label={`Perspective link: ${m.label}`}
+                  onClick={() => switchPerspMode(m.id)}
+                  className={cn(
+                    'h-7 rounded-md text-xs transition-colors',
+                    perspMode === m.id
+                      ? 'bg-violet-500 font-medium text-zinc-950'
+                      : 'text-zinc-300 hover:text-zinc-100',
+                  )}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] leading-snug text-zinc-600">
+              {perspMode === 'own'
+                ? 'The cover and the record each tilt on their own angle.'
+                : perspMode === 'sync'
+                  ? 'One angle for both — the cover and the record tilt together.'
+                  : 'They ride the main visualizer tilt — drag here or in Style ▸ Perspective, both stay linked.'}
+            </p>
+            {perspMode === 'own' ? (
+              <>
+                <div className="flex h-6 items-center justify-between">
+                  <MicroLabel>Tilt cover into depth</MicroLabel>
+                  <Switch
+                    aria-label="Tilt cover into depth"
+                    checked={disc.coverPerspectiveEnabled === true}
+                    onCheckedChange={(coverPerspectiveEnabled) => patchDisc({ coverPerspectiveEnabled })}
+                  />
+                </div>
+                {disc.coverPerspectiveEnabled ? (
+                  <>
+                    <SliderRow
+                      label="Cover direction"
+                      value={disc.coverPerspectiveDirection ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(coverPerspectiveDirection) => patchDisc({ coverPerspectiveDirection })}
+                      format={formatTiltDirection}
+                    />
+                    <SliderRow
+                      label="Cover depth"
+                      value={disc.coverPerspectiveTilt ?? 0.6}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(coverPerspectiveTilt) => patchDisc({ coverPerspectiveTilt })}
+                      format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
+                    />
+                  </>
+                ) : null}
+                <div className="flex h-6 items-center justify-between">
+                  <MicroLabel>Tilt record into depth</MicroLabel>
+                  <Switch
+                    aria-label="Tilt disc into depth"
+                    checked={disc.discPerspectiveEnabled === true}
+                    onCheckedChange={(discPerspectiveEnabled) => patchDisc({ discPerspectiveEnabled })}
+                  />
+                </div>
+                {disc.discPerspectiveEnabled ? (
+                  <>
+                    <SliderRow
+                      label="Disc direction"
+                      value={disc.discPerspectiveDirection ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(discPerspectiveDirection) => patchDisc({ discPerspectiveDirection })}
+                      format={formatTiltDirection}
+                    />
+                    <SliderRow
+                      label="Disc depth"
+                      value={disc.discPerspectiveTilt ?? 0.6}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(discPerspectiveTilt) => patchDisc({ discPerspectiveTilt })}
+                      format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
+                    />
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {perspMode === 'sync' ? (
+              <>
+                <div className="flex h-6 items-center justify-between">
+                  <MicroLabel>Tilt into depth</MicroLabel>
+                  <Switch
+                    aria-label="Tilt vinyl and cover into depth"
+                    checked={disc.coverPerspectiveEnabled === true}
+                    onCheckedChange={(tilt) => patchDisc({ coverPerspectiveEnabled: tilt, discPerspectiveEnabled: tilt })}
+                  />
+                </div>
+                {disc.coverPerspectiveEnabled ? (
+                  <>
+                    <SliderRow
+                      label="Direction"
+                      value={disc.coverPerspectiveDirection ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(v) => patchDisc({ coverPerspectiveDirection: v, discPerspectiveDirection: v })}
+                      format={formatTiltDirection}
+                    />
+                    <SliderRow
+                      label="Depth"
+                      value={disc.coverPerspectiveTilt ?? 0.6}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(v) => patchDisc({ coverPerspectiveTilt: v, discPerspectiveTilt: v })}
+                      format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
+                    />
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {perspMode === 'visualizer' ? (
+              <>
+                <div className="flex h-6 items-center justify-between">
+                  <MicroLabel>Match visualizer tilt</MicroLabel>
+                  <Switch
+                    aria-label="Match visualizer tilt"
+                    checked={viz.perspectiveEnabled === true}
+                    onCheckedChange={(perspectiveEnabled) => patchVisualizer({ perspectiveEnabled })}
+                  />
+                </div>
+                {viz.perspectiveEnabled ? (
+                  <>
+                    <SliderRow
+                      label="Direction"
+                      value={viz.perspectiveDirection ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(perspectiveDirection) => patchVisualizer({ perspectiveDirection })}
+                      format={formatTiltDirection}
+                    />
+                    <SliderRow
+                      label="Depth"
+                      value={viz.perspectiveTilt ?? 0.6}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(perspectiveTilt) => patchVisualizer({ perspectiveTilt })}
+                      format={(v) => (v <= 0.005 ? 'Flat' : `${Math.round(v * 100)}%`)}
+                    />
+                  </>
+                ) : (
+                  <p className="text-[11px] leading-snug text-zinc-600">
+                    The visualizer tilt is off — flip it on here (or in Style ▸
+                    Perspective) and the whole scene tips as one.
+                  </p>
+                )}
+              </>
+            ) : null}
+          </div>
 
           {/* Drop shadows behind every face — cover, record/CD, cassette */}
           <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-2">

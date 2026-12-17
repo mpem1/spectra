@@ -149,6 +149,13 @@ export const AUTOMATABLE_PARAMS: readonly AutomatableParam[] = [
     p('perspectiveDirection', 'Perspective · Direction', 'Which edge dives into depth — a 0..360° compass sweep around the layer', 0, 1, 0.01, formatTiltDirection),
     p('perspectiveTilt', 'Perspective · Depth', 'How far the layer tips — 0% flat to 100% the full keystone', 0, 1, 0.01, pct),
   ]),
+  /* Vinyl & cover perspective — the album art layer's own depth tilt */
+  ...d('style', 'Vinyl & cover perspective', 'disc', [
+    p('coverPerspectiveDirection', 'Cover tilt · Direction', 'Which edge of the square cover dives into depth — the same compass as the visualizer', 0, 1, 0.01, formatTiltDirection),
+    p('coverPerspectiveTilt', 'Cover tilt · Depth', 'How far the cover tips — 0% flat to 100% the full keystone', 0, 1, 0.01, pct),
+    p('discPerspectiveDirection', 'Disc tilt · Direction', 'Which edge of the record dives into depth — the same compass as the visualizer', 0, 1, 0.01, formatTiltDirection),
+    p('discPerspectiveTilt', 'Disc tilt · Depth', 'How far the record tips — 0% flat to 100% the full keystone', 0, 1, 0.01, pct),
+  ]),
   /* Layout */
   ...d('style', 'Layout', 'visualizer', [
     p('positionX', 'Layout · Position X', 'Where the layer parks horizontally', 0, 100, 1, pct100),
@@ -638,6 +645,16 @@ const PARAM_GATES: Record<string, ParamGate> = {
   'visualizer.imgvizGlowStrength': styleIs('imgviz'),
   'visualizer.imgvizBoltDensity': styleIs('imgviz'),
   'visualizer.imgvizBoltLength': styleIs('imgviz'),
+
+  /* Vinyl & cover — each tilt follows its own switch. In 'sync' mode the
+     cover's pair IS the shared angle (the panel mirrors it to the disc's
+     fields, which the renderer ignores there), so only the cover dials
+     automate; in 'visualizer' mode both elements ride the main tilt —
+     automate the visualizer's perspective dials instead. */
+  'disc.coverPerspectiveDirection': subGate('coverPerspectiveEnabled'),
+  'disc.coverPerspectiveTilt': subGate('coverPerspectiveEnabled'),
+  'disc.discPerspectiveDirection': (s) => s.discPerspectiveEnabled === true && s.perspectiveMode !== 'sync',
+  'disc.discPerspectiveTilt': (s) => s.discPerspectiveEnabled === true && s.perspectiveMode !== 'sync',
 
   /* Pulse image — the sub-switch dials */
   'pulseImage.spinSpeed': subGate('spin'),

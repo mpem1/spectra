@@ -22,11 +22,22 @@
  * The square cover is drawn AFTER the disc by default so the sleeve overlaps
  * the record; `discInFront` flips the order so the record rides on top of
  * the sleeve. Deterministic — a pure function of (rc, frame, disc).
+ *
+ * Perspective — each element (cover, disc) can tip into depth: its own
+ * angle ('own'), one shared angle ('sync'), or the main visualizer's stage
+ * tilt ('visualizer'). The tilt reuses the visualizer's stage-then-frame
+ * warp — the element draws into a full-bleed copy of the canvas, the copy
+ * keystones through the exact slice warp of the Style tab's tilt, and the
+ * warped frame lands back on the layer — so a linked vinyl & cover sit on
+ * the SAME 3D plane as the bars. Elements resolving to the same plane
+ * (synced / linked / coincidentally equal angles) share one warp pass.
  */
-import type { AudioFrame, DiscConfig, RenderContext } from './types'
+import type { AudioFrame, DiscConfig, RenderContext, VisualizerConfig } from './types'
 import { getBackgroundImage } from './image-cache'
 import { drawImageCover, paintFaceShadow } from './cover-fit'
 import { drawCassette } from './cassette'
+import { applyPerspectiveWarp, makePerspectiveMap } from './perspective-warp'
+import { getWork, resetWork } from './filter-utils'
 
 const TWO_PI = Math.PI * 2
 
@@ -34,7 +45,68 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v
 }
 
-export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig): void {
+/** One element's resolved stage tilt — null renders the element flat. */
+interface ElementTilt {
+  tilt: number
+  direction: number
+}
+
+/**
+ * Resolve the per-element tilt from the link mode: 'own' reads each
+ * element's own pair, 'sync' shares the cover's pair (the canonical source
+ * — the panel mirrors every edit to both), 'visualizer' rides the main
+ * visualizer's stage tilt (flat when that tilt is off). Values are clamped
+ * defensively so hand-edited presets can't produce NaN maps.
+ */
+function resolveTilts(
+  disc: DiscConfig,
+  viz: VisualizerConfig | undefined,
+): { cover: ElementTilt | null; disc: ElementTilt | null } {
+  const num = (v: unknown, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback
+  const mode = disc.perspectiveMode ?? 'own'
+  if (mode === 'visualizer') {
+    if (viz?.perspectiveEnabled !== true) return { cover: null, disc: null }
+    const shared = {
+      tilt: num(viz.perspectiveTilt, 0.6),
+      direction: num(viz.perspectiveDirection, 0),
+    }
+    return { cover: shared, disc: shared }
+  }
+  if (mode === 'sync') {
+    if (disc.coverPerspectiveEnabled !== true && disc.discPerspectiveEnabled !== true) {
+      return { cover: null, disc: null }
+    }
+    const shared = {
+      tilt: num(disc.coverPerspectiveTilt, 0.6),
+      direction: num(disc.coverPerspectiveDirection, 0),
+    }
+    return { cover: shared, disc: shared }
+  }
+  return {
+    cover:
+      disc.coverPerspectiveEnabled === true
+        ? {
+            tilt: num(disc.coverPerspectiveTilt, 0.6),
+            direction: num(disc.coverPerspectiveDirection, 0),
+          }
+        : null,
+    disc:
+      disc.discPerspectiveEnabled === true
+        ? {
+            tilt: num(disc.discPerspectiveTilt, 0.6),
+            direction: num(disc.discPerspectiveDirection, 0),
+          }
+        : null,
+  }
+}
+
+export function drawDisc(
+  rc: RenderContext,
+  frame: AudioFrame,
+  disc: DiscConfig,
+  viz?: VisualizerConfig,
+): void {
   if (!disc.enabled || (!disc.showCover && !disc.showDisc)) return
   const { ctx, width: W, height: H } = rc
   const S = H / 720
@@ -49,12 +121,12 @@ export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig)
   // ~0.1–0.4, stretched to full scale by 0.5 so the slider feels alive.
   const pulseScale = 1 + clamp01(disc.pulse) * clamp01(frame.energy * 2)
 
-  const drawDiscArt = () => {
+  const drawDiscArt = (c: CanvasRenderingContext2D): void => {
     /* ------------------------------- The disc ------------------------------- */
     if (disc.showDisc && disc.mode === 'cassette') {
       // A whole cassette tape — turning sprocket hubs instead of a spinning
       // circle. The square cover composes with it like the vinyl.
-      drawCassette(rc, frame, disc)
+      drawCassette({ ...rc, ctx: c }, frame, disc)
     } else if (disc.showDisc) {
       const cx = (disc.discX / 100) * W
       const cy = (disc.discY / 100) * H
@@ -67,10 +139,10 @@ export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig)
         // Two-layer drop shadow for depth against the cover (depth/angle from
         // the panel) — contact layer + main throw so it reads on any background.
         paintFaceShadow(
-          ctx,
+          c,
           () => {
-            ctx.beginPath()
-            ctx.arc(cx, cy, R, 0, TWO_PI)
+            c.beginPath()
+            c.arc(cx, cy, R, 0, TWO_PI)
           },
           '#0b0b0b',
           disc.shadowColor ?? '#000000',
@@ -80,41 +152,41 @@ export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig)
         )
 
         if (disc.mode === 'label') {
-          drawVinylFace(ctx, disc, faceImg, cx, cy, R, angle, S)
+          drawVinylFace(c, disc, faceImg, cx, cy, R, angle, S)
         } else {
-          drawCdFace(ctx, disc, faceImg, cx, cy, R, angle, S)
+          drawCdFace(c, disc, faceImg, cx, cy, R, angle, S)
         }
 
         // Static light sheen — fixed to the viewer (the light source doesn't
         // spin with the record).
         if (disc.sheen > 0.01) {
-          ctx.save()
-          ctx.beginPath()
-          ctx.arc(cx, cy, R, 0, TWO_PI)
-          ctx.clip()
-          const sheen = ctx.createLinearGradient(cx - R, cy - R, cx + R * 0.4, cy + R)
+          c.save()
+          c.beginPath()
+          c.arc(cx, cy, R, 0, TWO_PI)
+          c.clip()
+          const sheen = c.createLinearGradient(cx - R, cy - R, cx + R * 0.4, cy + R)
           const a = 0.16 * clamp01(disc.sheen)
           sheen.addColorStop(0, `rgba(255, 255, 255, ${a})`)
           sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0)')
           sheen.addColorStop(1, 'rgba(255, 255, 255, 0)')
-          ctx.fillStyle = sheen
-          ctx.fillRect(cx - R, cy - R, R * 2, R * 2)
-          ctx.restore()
+          c.fillStyle = sheen
+          c.fillRect(cx - R, cy - R, R * 2, R * 2)
+          c.restore()
         }
 
         // Crisp rim so the disc reads on any background.
-        ctx.save()
-        ctx.beginPath()
-        ctx.arc(cx, cy, R, 0, TWO_PI)
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
-        ctx.lineWidth = 1 * S
-        ctx.stroke()
-        ctx.restore()
+        c.save()
+        c.beginPath()
+        c.arc(cx, cy, R, 0, TWO_PI)
+        c.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+        c.lineWidth = 1 * S
+        c.stroke()
+        c.restore()
       }
     }
   }
 
-  const drawCoverArt = () => {
+  const drawCoverArt = (c: CanvasRenderingContext2D): void => {
     /* --------------------------- The square cover --------------------------- */
     if (disc.showCover) {
       const side = (disc.coverSize / 100) * H
@@ -123,14 +195,14 @@ export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig)
         const y = (disc.coverY / 100) * H - side / 2
         const r = 6 * S
 
-        ctx.save()
+        c.save()
         // Sleeve shadow (drawn before the art so it hugs the square).
         paintFaceShadow(
-          ctx,
+          c,
           () => {
-            ctx.beginPath()
-            if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, side, side, r)
-            else ctx.rect(x, y, side, side)
+            c.beginPath()
+            if (typeof c.roundRect === 'function') c.roundRect(x, y, side, side, r)
+            else c.rect(x, y, side, side)
           },
           '#101010',
           disc.shadowColor ?? '#000000',
@@ -138,16 +210,16 @@ export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig)
           disc.shadowAngle ?? 90,
           S,
         )
-        ctx.restore()
+        c.restore()
 
         if (coverImg) {
-          ctx.save()
-          ctx.beginPath()
-          if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, side, side, r)
-          else ctx.rect(x, y, side, side)
-          ctx.clip()
+          c.save()
+          c.beginPath()
+          if (typeof c.roundRect === 'function') c.roundRect(x, y, side, side, r)
+          else c.rect(x, y, side, side)
+          c.clip()
           drawImageCover(
-            ctx,
+            c,
             coverImg,
             x,
             y,
@@ -157,7 +229,7 @@ export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig)
             (disc.coverArtX ?? 50) / 100,
             (disc.coverArtY ?? 50) / 100,
           )
-          ctx.restore()
+          c.restore()
         }
       }
     }
@@ -167,12 +239,58 @@ export function drawDisc(rc: RenderContext, frame: AudioFrame, disc: DiscConfig)
   // (disc first, cover over it). `discInFront` flips the pass order so the
   // record rides on top of the sleeve — both passes are self-contained, so
   // swapping them is pixel-identical apart from the overlap.
-  if (disc.discInFront) {
-    drawCoverArt()
-    drawDiscArt()
-  } else {
-    drawDiscArt()
-    drawCoverArt()
+  const tilts = resolveTilts(disc, viz)
+  const passes: { tilt: ElementTilt | null; draw: (c: CanvasRenderingContext2D) => void }[] =
+    disc.discInFront
+      ? [
+          { tilt: tilts.cover, draw: drawCoverArt },
+          { tilt: tilts.disc, draw: drawDiscArt },
+        ]
+      : [
+          { tilt: tilts.disc, draw: drawDiscArt },
+          { tilt: tilts.cover, draw: drawCoverArt },
+        ]
+  let i = 0
+  while (i < passes.length) {
+    const pass = passes[i]
+    const map = pass.tilt ? makePerspectiveMap(W, H, pass.tilt.tilt, pass.tilt.direction) : null
+    // Consecutive passes on the SAME plane share one warp — a shared angle
+    // is one 3D surface, and warping the pair together is pixel-identical
+    // to warping them apart while costing one full-frame pass, not two.
+    let j = i + 1
+    if (map && pass.tilt) {
+      while (
+        j < passes.length &&
+        passes[j].tilt !== null &&
+        passes[j].tilt!.tilt === pass.tilt.tilt &&
+        passes[j].tilt!.direction === pass.tilt.direction
+      ) {
+        j++
+      }
+    }
+    const drawGroup = (c: CanvasRenderingContext2D): void => {
+      for (let k = i; k < j; k++) passes[k].draw(c)
+    }
+    if (!map) {
+      // The classic flat draw — no work canvases, pixel-identical to the
+      // pre-perspective renderer.
+      drawGroup(ctx)
+    } else {
+      // Stage-then-frame: the elements draw into a full-bleed copy of the
+      // canvas, the copy keystones through the tilt's slice warp, and the
+      // warped frame lands back on the layer (the same pipeline the
+      // visualizer's tilt runs — a linked vinyl & cover share its plane).
+      const src = getWork('disc:perspSrc', W, H)
+      const srcCtx = resetWork(src.getContext('2d'))
+      srcCtx.clearRect(0, 0, W, H)
+      drawGroup(srcCtx)
+      const out = getWork('disc:perspDst', W, H)
+      const outCtx = resetWork(out.getContext('2d'))
+      outCtx.clearRect(0, 0, W, H)
+      applyPerspectiveWarp(src, outCtx, W, H, map)
+      ctx.drawImage(out, 0, 0)
+    }
+    i = j
   }
 }
 

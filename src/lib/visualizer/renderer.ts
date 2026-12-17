@@ -278,7 +278,9 @@ export function renderFrame(rc: RenderContext, rawFrame: AudioFrame, rawConfig: 
     // visualizer, below the text overlays. Optional chaining keeps very old
     // saves (pre-disc) renderable even before the store merge runs.
     if (config.disc?.enabled) {
-      drawDisc(target, frame, config.disc)
+      // The visualizer config rides along for the 'visualizer' perspective
+      // link — the vinyl & cover then ride the exact stage tilt.
+      drawDisc(target, frame, config.disc, config.visualizer)
     }
     if (!vizBehind) drawVizLayer()
     // Pulse image in front of the bars & vinyl (the default placement).
