@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Sparkles, Trash2, Wand2, Waves } from 'lucide-react'
+import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Sparkles, Trash2, Wand2, Waves, Waypoints } from 'lucide-react'
 import { toast } from 'sonner'
 import type { VisualizerStyle } from '@/lib/visualizer/types'
 import { extractPaletteFromArt } from '@/lib/visualizer/palette'
@@ -35,6 +35,7 @@ const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] =
   { id: 'dotsphere', label: 'Dot Sphere', icon: Globe },
   { id: 'serato', label: 'Serato', icon: Disc3 },
   { id: 'imgviz', label: 'Image', icon: ImagePlus },
+  { id: 'veintunnel', label: 'Vein Tunnel', icon: Waypoints },
 ]
 
 /** Plain uppercase section label (VISUALIZER / GRADIENT / …) like the reference UI. */
@@ -519,10 +520,132 @@ export function StyleTab() {
           grid (same home as the Image style's card above). */}
       {visualizer.style === 'dotsphere' ? <DotSphereStyleSection /> : null}
 
+      {/* Vein Tunnel — the glowing-vein flight's own card (same home as the
+          Dot Sphere / Image cards). Its two hues are its own palette: the
+          shared gradient editor below stays hidden, like the perspective's
+          strict two-color split. */}
+      {visualizer.style === 'veintunnel' ? (
+        <section className={sectionShell('emerald', 'space-y-2')}>
+          <SectionLabel accent="emerald">VEIN TUNNEL</SectionLabel>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <MicroLabel>Vein color A</MicroLabel>
+              <div className="flex h-8 items-center">
+                <ColorPickerButton
+                  value={visualizer.veinColor1}
+                  onChange={(veinColor1) => patchVisualizer({ veinColor1 })}
+                  ariaLabel="Primary vein color"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <MicroLabel>Vein color B</MicroLabel>
+              <div className="flex h-8 items-center">
+                <ColorPickerButton
+                  value={visualizer.veinColor2}
+                  onChange={(veinColor2) => patchVisualizer({ veinColor2 })}
+                  ariaLabel="Secondary vein color"
+                />
+              </div>
+            </div>
+          </div>
+          <SliderRow
+            label="Flight speed"
+            value={visualizer.veinSpeed}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(veinSpeed) => patchVisualizer({ veinSpeed })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Vein count"
+            value={visualizer.veinDensity}
+            min={4}
+            max={44}
+            step={1}
+            onChange={(veinDensity) => patchVisualizer({ veinDensity })}
+            format={(v) => `${Math.round(v)}`}
+          />
+          <SliderRow
+            label="Wall warp"
+            value={visualizer.veinWobble}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(veinWobble) => patchVisualizer({ veinWobble })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Coil"
+            value={visualizer.veinTwist}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(veinTwist) => patchVisualizer({ veinTwist })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Thickness"
+            value={visualizer.veinThickness}
+            min={0.4}
+            max={2.5}
+            step={0.05}
+            onChange={(veinThickness) => patchVisualizer({ veinThickness })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Glow strength"
+            value={visualizer.veinGlow}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(veinGlow) => patchVisualizer({ veinGlow })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Core glow"
+            value={visualizer.veinCore}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(veinCore) => patchVisualizer({ veinCore })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Rings"
+            value={visualizer.veinRings}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(veinRings) => patchVisualizer({ veinRings })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Backdrop"
+            value={visualizer.veinBackdrop}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(veinBackdrop) => patchVisualizer({ veinBackdrop })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <p className="text-xs leading-relaxed text-zinc-500">
+            Fly through a tunnel of glowing veins: the web streams toward you,
+            the walls swell on the low end (Sensitivity below scales the
+            punch), the deep end coils tighter. The two colors alternate
+            across the strands. Backdrop 0% lets your own background show
+            behind the web. Glow strength works with the Glow switch in
+            Shape &amp; motion.
+          </p>
+        </section>
+      ) : null}
+
       {/* Gradient — the perspective style keeps its own strict two-color
-          split (Up / Down pickers above), so the palette editor would sit
-          there doing nothing there. */}
-      {visualizer.style !== 'perspective' ? (
+          split (Up / Down pickers above), and the Vein Tunnel carries its
+          own two vein hues the same way, so the palette editor would sit
+          there doing nothing on either. */}
+      {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' ? (
         <section className={sectionShell('violet', 'space-y-2')}>
           <div className="flex items-center justify-between">
             <SectionLabel accent="violet">GRADIENT</SectionLabel>
@@ -853,7 +976,7 @@ export function StyleTab() {
           onChange={(sensitivity) => patchVisualizer({ sensitivity })}
           format={(v) => v.toFixed(1)}
         />
-        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere') ? (
+        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel') ? (
           <SliderRow
             label="Roundness"
             value={visualizer.roundness}
@@ -868,6 +991,7 @@ export function StyleTab() {
           visualizer.style !== 'terrain' &&
           visualizer.style !== 'sphere' &&
           visualizer.style !== 'dotsphere' &&
+          visualizer.style !== 'veintunnel' &&
           visualizer.style !== 'serato') ? (
           <SliderRow
             label="Gap"
@@ -880,14 +1004,17 @@ export function StyleTab() {
           />
         ) : null}
 
-        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' ? (
+        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' ? (
           // The planet reads best as one clean orb — its mirrored twin just
           // doubled the dots into mush, so the sphere keeps no Mirror choice.
           // The dot sphere is a ball of dots the same way (and carries its
           // own Glow dial in its card). The Serato strip is already
           // symmetric around its needle, and the deck wave has no twin
           // either. The image style is one freeform artwork — glow switch
-          // only. Every other style answers the full Mirror family below.
+          // only. The vein tunnel is a head-on flight — a mirrored twin
+          // just doubled the web into mush and the core stays singular, so
+          // it answers the Glow switch only, exactly like the orb styles.
+          // Every other style answers the full Mirror family below.
           <div className="space-y-1.5 pt-1">
             <MicroLabel>Glow</MicroLabel>
             <div className="flex h-8 items-center justify-end">

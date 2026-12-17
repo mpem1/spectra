@@ -1211,6 +1211,13 @@ function drawVisualizer(
         // image style below).
         drawDotSphereStyle(target, frame, cfg, transparent)
         break
+      case 'veintunnel':
+        // The head-on tunnel of glowing organic veins flying at the camera.
+        // A round/3D style like the sphere — it skips the vertical-orientation
+        // branch and answers no Mirror family (the mirrored tunnel just
+        // doubled the web into mush; the core stays singular).
+        drawVeinTunnel(target, frame, cfg, S)
+        break
       case 'imgviz':
         // The custom PNG style — centered artwork + inner spectrum mask, glow
         // and bolts. Not a strip: it skips the vertical-orientation branch.
@@ -3145,6 +3152,323 @@ function drawSerato(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig,
  * and behind the front dots) sells the 3D; a palette halo breathes with the
  * bass behind it. Pure styleTime math → deterministic exports.
  */
+/* ------------------------------- vein tunnel -------------------------------- */
+
+/** Mix two flat hex colors (parse failure on either side falls back to the
+ *  other — a half-typed picker value never crashes the frame). */
+function veinMix(a: string, b: string, t: number): string {
+  const ca = parseHexRGB(a)
+  const cb = parseHexRGB(b)
+  if (!ca && !cb) return '#3ff2d8'
+  if (!ca) return b
+  if (!cb) return a
+  const k = clamp01(t)
+  const r = Math.round(ca.r + (cb.r - ca.r) * k)
+  const g = Math.round(ca.g + (cb.g - ca.g) * k)
+  const bl = Math.round(ca.b + (cb.b - ca.b) * k)
+  return `rgb(${r},${g},${bl})`
+}
+
+/**
+ * Vein Tunnel — the head-on flight through a tunnel whose walls are wrapped
+ * in smooth, glowing organic veins (the visuval.io reference look): deep
+ * near-black space, luminous teal/amber ribbons winding around the axis,
+ * faint structural rings receding into a hot breathing core.
+ *
+ * Geometry: a log-polar tunnel — everything on the wall lives at depth d
+ * (the eye sits at d = 0) and lands at screen radius r = K / d, so veins
+ * stream outward toward the camera and vanish past the frame edge exactly
+ * like flying forward. Each vein is a rail in (angle, depth) space that
+ * coils with the Twist dial (deeper coils tighter), bends with a traveling
+ * wave the bass boosts, and carries per-depth spectrum energy: the near
+ * walls answer the low end, the deep walls the highs (same near = bass
+ * mapping the perspective road uses). The flight itself is pure time —
+ * head depth slides from far to near and wraps — so exports stay
+ * deterministic and the tunnel keeps flying while the track is paused.
+ *
+ * Determinism: the strand layout (rail angles, phase offsets, tail lengths,
+ * color family) comes from mulberry32 on the strand index — no Math.random,
+ * no Date.now, same config → same pixels in preview and export.
+ */
+function drawVeinTunnel(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
+  const { ctx, width: W, height: H } = rc
+  const t = frame.styleTime
+  const freq = frame.freq
+  const len = Math.max(1, freq.length)
+  const sens = clamp(cfg.sensitivity, 0, 3)
+  const bass = clamp01(frame.bass)
+  const energy = clamp01(frame.energy)
+  const treble = clamp01(frame.treble)
+  const la = visualizerLayerAlpha(cfg)
+
+  const cx = W / 2
+  const cy = H / 2
+  // Projection constant: r(d) = K / d. At the nearest wall (d = 0.62) a
+  // vein's radius already equals the short side — the near web wraps past
+  // the frame edges like a real tunnel around the eye.
+  const K = Math.min(W, H) * 0.62
+
+  // Dials (every one read through ?? so a stale raw config never NaNs the draw).
+  const speed = clamp(cfg.veinSpeed ?? 0.5, 0, 1)
+  const density = Math.round(clamp(cfg.veinDensity ?? 18, 4, 44))
+  const wobbleAmt = clamp(cfg.veinWobble ?? 0.45, 0, 1)
+  const twistAmt = clamp(cfg.veinTwist ?? 0.55, 0, 1)
+  const thickness = clamp(cfg.veinThickness ?? 1, 0.4, 2.5)
+  const glowAmt = clamp(cfg.veinGlow ?? 0.6, 0, 1)
+  const coreAmt = clamp(cfg.veinCore ?? 0.7, 0, 1)
+  const ringsAmt = clamp(cfg.veinRings ?? 0.5, 0, 1)
+  const backdropAmt = clamp01(cfg.veinBackdrop ?? 0.85)
+  const c1 = typeof cfg.veinColor1 === 'string' && cfg.veinColor1 ? cfg.veinColor1 : '#3ff2d8'
+  const c2 = typeof cfg.veinColor2 === 'string' && cfg.veinColor2 ? cfg.veinColor2 : '#ffb347'
+
+  // Depth window: the nearest wall the eye can see → the far dark end.
+  // dMin is chosen so the nearest projected radius clears the canvas
+  // CORNER (K / dMin > √(W²+H²)/2 at every aspect) — a vein's head wraps
+  // around fully off-screen, so the flight loop never pops inside frame.
+  const dMin = 0.42
+  const dFar = 13
+  const span = dFar - dMin
+  // Flight rate: head depths slide far → near; 1/rate is a full traversal
+  // in seconds (speed 1 = a vein passes every ~2.4s, speed 0 = a crawl).
+  const flowRate = 0.04 + speed * 0.38
+  const frac = (x: number): number => ((x % 1) + 1) % 1
+
+  /** Spectrum energy for a wall depth: near = bass bins, far = treble bins
+   *  (slightly log-spaced, same curve as the perspective road), with a
+   *  small idle shimmer so the tunnel breathes even in total silence. */
+  const bandAt = (d: number): number => {
+    const dN = clamp01((d - dMin) / span)
+    const bin = Math.min(len - 1, Math.floor(Math.pow(dN, 1.12) * len))
+    const idle = 0.04 + 0.05 * Math.sin(d * 16.5 - t * 1.9) + 0.03 * Math.sin(d * 27.3 + t * 1.25)
+    return clamp01((freq[bin] ?? 0) * sens + idle)
+  }
+
+  const mixBase = veinMix(c1, c2, 0.5)
+
+  /* ---- pass 1 — the tunnel's own dark space ----
+   * The deep warm near-black the reference's glow lives on. Radial: the
+   * center lifts a touch (warm brown-mauve like the reference's haze), the
+   * edges sink to near-black. 0 on the dial keeps the project background
+   * bare. Painted under the layer alpha, so Transparency fades it with the
+   * rest of the style. */
+  if (backdropAmt > 0.004) {
+    ctx.globalAlpha = la
+    ctx.globalCompositeOperation = 'source-over'
+    const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(W, H) * 0.62)
+    bg.addColorStop(0, withAlpha('#170c0a', backdropAmt))
+    bg.addColorStop(0.42, withAlpha('#150a09', backdropAmt * 0.92))
+    bg.addColorStop(0.8, withAlpha('#0c0506', backdropAmt * 0.95))
+    bg.addColorStop(1, withAlpha('#060203', backdropAmt))
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, W, H)
+  }
+
+  // Everything luminous below composites additively — overlapping halos
+  // bloom instead of stacking like paint.
+  ctx.globalCompositeOperation = 'lighter'
+
+  /* ---- pass 2 — the structural rings ----
+   * Faint circles streaming out of the depth toward the camera — the
+   * tunnel's scaffolding, treble glints them. */
+  if (ringsAmt > 0.004) {
+    const RING_COUNT = 9
+    for (let k = 0; k < RING_COUNT; k++) {
+      const dRing = dMin + span * frac(k / RING_COUNT - t * flowRate * 0.8)
+      const dN = clamp01((dRing - dMin) / span)
+      const r = K / dRing
+      const a = la * ringsAmt * 0.13 * Math.pow(1 - dN, 1.6) * (0.75 + 0.25 * treble)
+      if (a < 0.004 || r < 2) continue
+      ctx.globalAlpha = a
+      ctx.strokeStyle = mixBase
+      ctx.lineWidth = clamp(2.6 * S / dRing, 0.6, 5 * S)
+      ctx.beginPath()
+      ctx.arc(cx, cy, r, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+  }
+
+  /* ---- pass 3 — the vanishing-point core ----
+   * Hot white light at the far end, tinted between the two vein hues,
+   * flaring with the overall energy and the low end. */
+  if (coreAmt > 0.004) {
+    const audioPulse = clamp01(energy * sens) * 0.5 + bass * 0.5
+    const coreR = K * (0.18 + 0.12 * audioPulse)
+    const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR)
+    core.addColorStop(0, withAlpha('#ffffff', coreAmt * (0.5 + 0.5 * audioPulse)))
+    core.addColorStop(0.3, withAlpha(mixBase, coreAmt * (0.3 + 0.25 * audioPulse)))
+    core.addColorStop(1, withAlpha(mixBase, 0))
+    ctx.globalAlpha = la
+    ctx.fillStyle = core
+    ctx.beginPath()
+    ctx.arc(cx, cy, coreR, 0, Math.PI * 2)
+    ctx.fill()
+    // Ambient halo — the far half of the tunnel glows faintly warm.
+    const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, K * 0.85)
+    halo.addColorStop(0, withAlpha(mixBase, coreAmt * (0.1 + bass * 0.08)))
+    halo.addColorStop(1, withAlpha(mixBase, 0))
+    ctx.fillStyle = halo
+    ctx.beginPath()
+    ctx.arc(cx, cy, K * 0.85, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  /* ---- pass 4 — the veins ----
+   * Each strand is a rail: a chain of segments from its head depth (which
+   * slides far → near with the flow, wrapping) running BACK into depth —
+   * an organic ribbon that streams toward the eye and unspools behind.
+   * Segments draw far → near, each with its own width (perspective), its
+   * own spectrum punch and its own depth-faded alpha; the halo pass under
+   * the core stroke is the bloom. */
+  const SEGS = 44
+  const golden = Math.PI * (3 - Math.sqrt(5)) // the golden angle — evenly spread rails
+
+  // Per-strand static layout, seeded once: rail angle, color family between
+  // the two hues, tail reach, flight phase. mulberry32 → deterministic.
+  // Head depths are LOG-uniform across the window (uniform in screen radius
+  // — the reference spreads its ribbons across every radius band, not
+  // bunched mid-frame), so the walls wrap the frame at all times.
+  const baseAngles = new Float64Array(density)
+  const mixTs = new Float64Array(density)
+  const tails = new Float64Array(density)
+  const headDepth = new Float64Array(density)
+  const lnMin = Math.log(dMin)
+  const lnSpan = Math.log(dFar) - lnMin
+  for (let j = 0; j < density; j++) {
+    const seed = mulberry32(0x9e37 + j * 7919)
+    baseAngles[j] = golden * j + (seed() - 0.5) * 0.9
+    // Color families: mostly the two pure hues (the reference's teal and
+    // amber ribbons), every 4th strand a genuine blend of the two.
+    const fam = j % 4
+    mixTs[j] =
+      fam === 0
+        ? 0.5 + (seed() - 0.5) * 0.3
+        : fam === 1
+          ? 0.08 + seed() * 0.16
+          : fam === 2
+            ? 0.76 + seed() * 0.16
+            : seed() < 0.5
+              ? 0.04
+              : 0.96
+    tails[j] = span * (0.42 + 0.3 * seed())
+    headDepth[j] = Math.exp(lnMin + lnSpan * frac(seed() - t * flowRate))
+  }
+
+  // Painter's order: strands with the DEEPEST heads first, so near strands
+  // land their bright strokes last. Deterministic stable sort.
+  const order = Array.from({ length: density }, (_, k) => k)
+  order.sort((a, b) => headDepth[b] - headDepth[a])
+
+  // Fill-based ribbons: each vein is ONE polygon (offset outline along the
+  // sampled rail) painted with a multi-stop linear gradient from its head
+  // (bright, wide) to its tail end (dim, hair-thin). No stroke seams, no
+  // cap nodes — the taper and the audio brightness ride the gradient stops.
+  for (let oi = 0; oi < order.length; oi++) {
+    const j = order[oi]
+    const baseAngle = baseAngles[j]
+    const mixT = mixTs[j]
+    const tailReach = tails[j]
+    const head = headDepth[j]
+    const rail = (d: number): number =>
+      baseAngle +
+      twistAmt * 1.9 * Math.log(d + 1) + // deep coils tighter
+      wobbleAmt * 0.2 * (1 + bass * 1.6) * Math.sin(d * 1.35 - t * (0.9 + speed * 0.8) + j * 2.4)
+
+    // Sample the rail: the strand's whole tail from the head deeper into
+    // the tunnel (segments past the far wall wrapped out of view).
+    const SEEN = SEGS + 1
+    const sx = new Float64Array(SEEN)
+    const sy = new Float64Array(SEEN)
+    const sd = new Float64Array(SEEN)
+    const sa = new Float64Array(SEEN)
+    let last = 0
+    for (let k = 0; k <= SEGS; k++, last++) {
+      const d = head + (tailReach * k) / SEGS
+      if (d > dFar) break
+      const amp = bandAt(d)
+      const r = (K / d) * (1 + amp * 0.13) // the vein's own band bulges its wall
+      const ang = rail(d)
+      sx[k] = cx + Math.cos(ang) * r
+      sy[k] = cy + Math.sin(ang) * r
+      sd[k] = d
+      sa[k] = amp
+    }
+    if (last < 3) continue
+    last -= 1 // the last filled sample index
+
+    // Per-point width + depth alpha.
+    const widths = new Float64Array(SEEN)
+    const alphas = new Float64Array(SEEN)
+    for (let k = 0; k <= last; k++) {
+      const dN = clamp01((sd[k] - dMin) / span)
+      widths[k] = clamp((thickness * 24 * S) / Math.max(sd[k], 0.42), 0.6, 46 * S)
+      alphas[k] = (0.28 + 0.5 * Math.pow(1 - dN, 1.2)) * (0.5 + 0.5 * sa[k])
+    }
+
+    /** One fill of the ribbon outline, grown by widthScale (the halo pass
+     *  paints a fatter, fainter copy of the same rail). `bloom` adds a
+     *  canvas shadow glow in the strand's own hue — the luminous soft edge
+     *  the reference wears on every vein. */
+    const strandColor = veinMix(c1, c2, mixT)
+    const fillRibbon = (widthScale: number, alphaScale: number, bloom: number): void => {
+      // Recompute the offset outline at this width (halo scales it up).
+      ctx.beginPath()
+      for (let k = 0; k <= last; k++) {
+        const kPrev = Math.max(0, k - 1)
+        const kNext = Math.min(last, k + 1)
+        let tx = sx[kNext] - sx[kPrev]
+        let ty = sy[kNext] - sy[kPrev]
+        const tl = Math.hypot(tx, ty) || 1
+        tx /= tl
+        ty /= tl
+        const hw = (widths[k] * widthScale) * 0.5
+        if (k === 0) {
+          ctx.moveTo(sx[0] - ty * hw, sy[0] + tx * hw)
+        } else {
+          ctx.lineTo(sx[k] - ty * hw, sy[k] + tx * hw)
+        }
+      }
+      for (let k = last; k >= 0; k--) {
+        const kPrev = Math.max(0, k - 1)
+        const kNext = Math.min(last, k + 1)
+        let tx = sx[kNext] - sx[kPrev]
+        let ty = sy[kNext] - sy[kPrev]
+        const tl = Math.hypot(tx, ty) || 1
+        tx /= tl
+        ty /= tl
+        const hw = (widths[k] * widthScale) * 0.5
+        ctx.lineTo(sx[k] + ty * hw, sy[k] - tx * hw)
+      }
+      ctx.closePath()
+      // Multi-stop gradient head → tail: audio brightness and the depth
+      // fade ride the stops, so the ribbon dims smoothly into the dark.
+      const grad = ctx.createLinearGradient(sx[0], sy[0], sx[last], sy[last])
+      const STOPS = 7
+      for (let s = 0; s <= STOPS; s++) {
+        const k = Math.round((s / STOPS) * last)
+        const col = veinMix(c1, c2, clamp01(mixT + (sa[k] - 0.5) * 0.3))
+        grad.addColorStop(s / STOPS, withAlpha(col, Math.min(1, alphas[k] * la * alphaScale)))
+      }
+      ctx.fillStyle = grad
+      if (bloom > 0.4) {
+        ctx.shadowColor = withAlpha(strandColor, 0.85)
+        ctx.shadowBlur = bloom
+      }
+      ctx.fill()
+      ctx.shadowBlur = 0
+    }
+
+    // Wide soft aura — the outer bloom skirt around every vein.
+    if (cfg.glow && glowAmt > 0.004) {
+      fillRibbon(2.6 + glowAmt * 2.2, 0.14 * (0.4 + glowAmt * 0.6), 0)
+    }
+    // Core ribbon with the shadow-bloom edge.
+    fillRibbon(1, 0.95, cfg.glow ? (10 + glowAmt * 30) * S : 0)
+  }
+
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.globalAlpha = la
+}
+
 function drawSphere(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
   const { ctx, width: W, height: H } = rc
   const t = frame.styleTime

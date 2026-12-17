@@ -905,6 +905,7 @@ const VISUALIZER_STYLES: { id: VisualizerStyle; label: string }[] = [
   { id: 'dotsphere', label: 'Dot Sphere' },
   { id: 'serato', label: 'Serato' },
   { id: 'imgviz', label: 'Image' },
+  { id: 'veintunnel', label: 'Vein Tunnel' },
 ]
 
 /**
@@ -931,8 +932,8 @@ const STYLE_DIALS: StyleDial[] = [
   // Shape & motion — every style except Serato / Dot Sphere
   { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere') },
   { label: 'Smoothing', key: 'smoothing', min: 0, max: 0.95, step: 0.05, when: notStyle('serato', 'dotsphere') },
-  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere') },
-  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'serato') },
+  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel') },
+  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato') },
   { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 1, step: 0.1, when: notStyle('serato') },
   // Sensitivity ceiling: the randomizer never rolls past 1.0 — beyond it
   // the bars overreact into mush and the look reads broken. The UI slider
@@ -957,6 +958,16 @@ const STYLE_DIALS: StyleDial[] = [
   // Serato strip dressing
   { label: 'Zoom', key: 'seratoWindow', min: 4, max: 30, step: 1, when: isStyle('serato') },
   { label: 'Strip height', key: 'seratoHeight', min: 0.3, max: 1, step: 0.02, when: isStyle('serato') },
+  // Vein Tunnel dressing
+  { label: 'Flight speed', key: 'veinSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('veintunnel') },
+  { label: 'Vein count', key: 'veinDensity', min: 6, max: 40, step: 1, when: isStyle('veintunnel') },
+  { label: 'Wall warp', key: 'veinWobble', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
+  { label: 'Coil', key: 'veinTwist', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
+  { label: 'Thickness', key: 'veinThickness', min: 0.4, max: 2.2, step: 0.05, when: isStyle('veintunnel') },
+  { label: 'Glow strength', key: 'veinGlow', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
+  { label: 'Core glow', key: 'veinCore', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
+  { label: 'Rings', key: 'veinRings', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
+  { label: 'Backdrop', key: 'veinBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
   // Mirror axis (bars / wave / grid with a mirror mode on)
   // The Perspective section's Depth dial — rolls only when the depth-tilt
   // coin landed ON (a sub-20% tilt reads as accidental skew, so the roll
@@ -1186,6 +1197,17 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   dotSphereFace: 'dark',
   dotSphereFaceColor: '#050109',
   dotSphereBeat: false,
+  veinSpeed: 0.5,
+  veinDensity: 24,
+  veinWobble: 0.45,
+  veinTwist: 0.55,
+  veinThickness: 1,
+  veinGlow: 0.6,
+  veinCore: 0.7,
+  veinRings: 0.5,
+  veinBackdrop: 0.85,
+  veinColor1: '#3ff2d8',
+  veinColor2: '#ffb347',
   imgvizInner: 'bars',
   imgvizInnerOrient: 'horizontal',
   imgvizMotion: true,

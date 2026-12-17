@@ -33,7 +33,7 @@ export type GradientPresetId = 'sunset' | 'aurora' | 'ember' | 'neon' | 'mono'
 
 /* --------------------------------- Visualizer -------------------------------- */
 
-export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz'
+export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel'
 export type MirrorMode = 'none' | 'mirror' | 'center'
 
 export interface VisualizerConfig {
@@ -271,6 +271,44 @@ export interface VisualizerConfig {
   /** Dot Sphere style — how hard the beat swell hits, 0..1 (only matters
    *  when dotSphereBeat is on) */
   dotSphereBeatStrength: number
+  /** Vein Tunnel style — flight speed 0..1: how fast the vein web streams
+   *  toward the camera (0 = a slow crawl, 1 = a rush). */
+  veinSpeed: number
+  /** Vein Tunnel style — how many organic strands wrap the tunnel walls
+   *  (4..44). More strands weave a denser web; fewer keeps the big smooth
+   *  ribbons the reference look leads with. */
+  veinDensity: number
+  /** Vein Tunnel style — wall warp 0..1: how far the veins' rails bend with
+   *  a slow traveling wave (the low end boosts it — the walls swell on the
+   *  kick like the reference's wobble). */
+  veinWobble: number
+  /** Vein Tunnel style — helical coil 0..1: how much each vein twists
+   *  around the tunnel axis with depth (deep coils tighter, matching the
+   *  reference's winding ribbons). */
+  veinTwist: number
+  /** Vein Tunnel style — strand thickness multiplier 0.4..2.5 (near veins
+   *  always run thicker than far ones — that is the tunnel's depth read). */
+  veinThickness: number
+  /** Vein Tunnel style — bloom strength 0..1: the halo pass width/alpha on
+   *  every strand (the shared Glow switch gates the whole bloom). */
+  veinGlow: number
+  /** Vein Tunnel style — vanishing-point core glow 0..1: the hot light at
+   *  the tunnel's far end, breathing with the music. */
+  veinCore: number
+  /** Vein Tunnel style — the faint structural rings streaming past the
+   *  walls, 0..1 (0 hides them entirely). */
+  veinRings: number
+  /** Vein Tunnel style — the tunnel's own dark space 0..1. 0.85 (the
+   *  factory look) paints the deep near-black backdrop the reference's
+   *  glowing veins live on; 0 keeps the project's background bare behind
+   *  the strands. */
+  veinBackdrop: number
+  /** Vein Tunnel style — the primary vein hue (flat hex, the teal family
+   *  in the reference look). Strands alternate between this and veinColor2. */
+  veinColor1: string
+  /** Vein Tunnel style — the secondary vein hue (flat hex, the amber
+   *  family in the reference look). */
+  veinColor2: string
   /** Serato style — seconds of the track visible across the strip (4..30).
    *  The turntable needle sits dead center and the whole-song waveform
    *  scrolls under it; this dial zooms the strip in and out. */
@@ -3312,6 +3350,20 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     dotSphereFaceSrc: '',
     dotSphereBeat: false,
     dotSphereBeatStrength: 0.5,
+    // The reference look: organic glowing veins (teal + amber over a deep
+    // dark tunnel) streaming toward the camera, faint structural rings
+    // receding into a hot breathing core.
+    veinSpeed: 0.5,
+    veinDensity: 24,
+    veinWobble: 0.45,
+    veinTwist: 0.55,
+    veinThickness: 1,
+    veinGlow: 0.6,
+    veinCore: 0.7,
+    veinRings: 0.5,
+    veinBackdrop: 0.85,
+    veinColor1: '#3ff2d8',
+    veinColor2: '#ffb347',
     seratoWindow: 12,
     seratoHeight: 0.62,
     seratoColors: 'rainbow',
