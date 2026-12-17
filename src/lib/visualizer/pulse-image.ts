@@ -31,7 +31,7 @@
 import type { AudioFrame, GradientConfig, PulseImageConfig, RenderContext } from './types'
 import { getBackgroundImage } from './image-cache'
 import { sampleGradient } from './gradients'
-import { applyPerspectiveWarp, makePerspectiveMap } from './perspective-warp'
+import { applyPerspectiveWarp, makeElementWarp } from './perspective-warp'
 import { getWork, resetWork } from './filter-utils'
 
 /* ----------------------------- beat tint utils ----------------------------- */
@@ -755,13 +755,15 @@ export function drawPulseImage(
   // into depth about its own center, the artwork's box (padded by the
   // outline ring's reach so the crisp stroke stays inside too — the aura
   // and frost are soft-edged and may kiss the borders) being the 3D plane.
-  // No fill normalization; the map's CONTAIN factor measures both overflow
-  // sources — the projection's near-half swell and the plane's own flat
-  // footprint — against the canvas, and the emblem redraws scaled by it
-  // (about the plane center) with the map rebuilt from the scaled plane:
-  // the FULL artwork exists inside the canvas before the warp, so the
-  // tilted emblem lands whole — no floating crop line, no box cut-off,
-  // however large it is. The spin bakes into the source BEFORE
+  // No fill normalization, no rescaling of any kind — the emblem keeps its
+  // TRUE size everywhere: pushed to the workspace edge it runs off it
+  // honestly (the border crops the final blit only) instead of being
+  // shrunk back inside it. The warp runs on a padded STAGE (makeElement
+  // Warp) covering the full drawn extent — the frost pane, the body box
+  // (artwork + ring pad, or the glow halo's reach when that reaches
+  // further, spun with the spin angle) and everything the tilt can land
+  // on the canvas — so no box ever chops it mid-air, however large it is
+  // or wherever it is parked. The spin bakes into the source BEFORE
   // the tilt (spin about the card's normal, then the card tips — the
   // physical order), and the aura/ring/frost ride the same plane so the
   // whole composition reads as one tilted card.
@@ -777,31 +779,54 @@ export function drawPulseImage(
     w: w + 2 * ringPadX,
     h: h + 2 * ringPadY,
   }
-  const perspMap0 = makePerspectiveMap(
+  // The body's drawn extent — the ring box, or the glow halo's reach when
+  // that reaches further (the halo mask pads the silhouette by pad +
+  // ~3σ of the 0.45-dim blur); with the palette-glow fallback (no halo
+  // mask — SVG art) the artwork casts a soft shadowBlur instead, reaching
+  // ~0.7 of the larger dimension past its box.
+  const haloW = entry ? (w * entry.totalW) / nw : 0
+  const haloH = entry ? (h * entry.totalH) / nh : 0
+  let bodyW = w + 2 * ringPadX
+  let bodyH = h + 2 * ringPadY
+  if (entry) {
+    bodyW = Math.max(bodyW, haloW)
+    bodyH = Math.max(bodyH, haloH)
+  } else if (cfg.glow) {
+    const cast = 0.7 * Math.max(w, h)
+    bodyW = Math.max(bodyW, w + 2 * cast)
+    bodyH = Math.max(bodyH, h + 2 * cast)
+  }
+  // Spin rotates the whole body about the card center — the extent is the
+  // rotated box's axis-aligned bounds.
+  const spinCos = Math.abs(Math.cos(cfg.spin ? spinAngle : 0))
+  const spinSin = Math.abs(Math.sin(cfg.spin ? spinAngle : 0))
+  const bodyHalfW = (bodyW / 2) * spinCos + (bodyH / 2) * spinSin
+  const bodyHalfH = (bodyW / 2) * spinSin + (bodyH / 2) * spinCos
+  // Content = the frost pane (a canvas-space snapshot rect) ∪ the spun
+  // body box — everything the composition can put on the stage.
+  const content: { x: number; y: number; w: number; h: number } = {
+    x: cx - bodyHalfW,
+    y: cy - bodyHalfH,
+    w: bodyHalfW * 2,
+    h: bodyHalfH * 2,
+  }
+  if (frost) {
+    const fx1 = Math.max(content.x + content.w, frost.x + frost.w)
+    const fy1 = Math.max(content.y + content.h, frost.y + frost.h)
+    content.x = Math.min(content.x, frost.x)
+    content.y = Math.min(content.y, frost.y)
+    content.w = fx1 - content.x
+    content.h = fy1 - content.y
+  }
+  const warpRes = makeElementWarp(
     W,
     H,
     cfg.perspectiveEnabled === true ? clamp01(cfg.perspectiveTilt ?? 0.6) : 0,
     cfg.perspectiveDirection ?? 0,
     plane,
-    { fit: 'inPlace' },
+    content,
+    8,
   )
-  const kFit = perspMap0?.contain ?? 1
-  const perspMap =
-    perspMap0 && kFit < 1
-      ? makePerspectiveMap(
-          W,
-          H,
-          cfg.perspectiveEnabled === true ? clamp01(cfg.perspectiveTilt ?? 0.6) : 0,
-          cfg.perspectiveDirection ?? 0,
-          {
-            x: plane.x + (plane.w * (1 - kFit)) / 2,
-            y: plane.y + (plane.h * (1 - kFit)) / 2,
-            w: plane.w * kFit,
-            h: plane.h * kFit,
-          },
-          { fit: 'inPlace' },
-        )
-      : perspMap0
 
   // Stage 2 — outline layers, both derived from the artwork's silhouette
   // and painted BEHIND the image, so nothing ever sits beneath its pixels:
@@ -901,37 +926,36 @@ export function drawPulseImage(
     c.restore()
   }
 
-  if (!perspMap) {
-    paintFrost(ctx)
-    paintBody(ctx)
+  if (warpRes.kind !== 'warp') {
+    if (warpRes.kind === 'off') {
+      // The tilt is the identity: the classic flat draw — no work
+      // canvases, pixel-identical to the pre-perspective renderer.
+      paintFrost(ctx)
+      paintBody(ctx)
+    }
+    // 'hidden' — neither the emblem nor anything its warp produces
+    // reaches the canvas: nothing to draw.
     return
   }
+  const { ox, oy, w: EW, h: EH, map: perspMap } = warpRes.stage
 
-  // The tilt is on: the composition paints into a full-bleed copy of the
-  // canvas (frost in canvas space, body in its translated/rotated space —
-  // source-over compositing is associative, so frost-under-artwork stays
-  // pixel-identical), the copy keystones through the emblem's own footprint
-  // warp, and the tilted card lands back on the layer where it was drawn.
-  // When the containment shrank the plane, the whole composition redraws
-  // scaled by the same factor about the plane center — the artwork box the
-  // frost/ring/aura hang on shrinks with them, and the rebuilt map keeps
-  // the keystone's exact shape (the projection is scale-invariant about
-  // the pivot).
-  const src = getWork('pulse:perspSrc', W, H)
+  // The tilt is on: the composition paints into a padded copy of the
+  // canvas space (frost in canvas space, body in its translated/rotated
+  // space — source-over compositing is associative, so frost-under-
+  // artwork stays pixel-identical), the copy keystones through the
+  // emblem's own footprint warp, and the tilted card blits back at the
+  // stage origin — the canvas clips whatever honestly runs past the
+  // workspace border, and nothing ever changes size.
+  const src = getWork('pulse:perspSrc', EW, EH)
   const srcCtx = resetWork(src.getContext('2d')!)
-  srcCtx.clearRect(0, 0, W, H)
-  if (kFit < 1) {
-    srcCtx.save()
-    srcCtx.translate(cx, cy)
-    srcCtx.scale(kFit, kFit)
-    srcCtx.translate(-cx, -cy)
-  }
+  srcCtx.clearRect(0, 0, EW, EH)
+  srcCtx.translate(-ox, -oy)
   paintFrost(srcCtx)
   paintBody(srcCtx)
-  if (kFit < 1) srcCtx.restore()
-  const out = getWork('pulse:perspDst', W, H)
+  srcCtx.setTransform(1, 0, 0, 1, 0, 0)
+  const out = getWork('pulse:perspDst', EW, EH)
   const outCtx = resetWork(out.getContext('2d')!)
-  outCtx.clearRect(0, 0, W, H)
-  applyPerspectiveWarp(src, outCtx, W, H, perspMap)
-  ctx.drawImage(out, 0, 0)
+  outCtx.clearRect(0, 0, EW, EH)
+  applyPerspectiveWarp(src, outCtx, EW, EH, perspMap)
+  ctx.drawImage(out, ox, oy)
 }

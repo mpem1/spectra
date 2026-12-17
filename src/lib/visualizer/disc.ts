@@ -26,16 +26,16 @@
  * Perspective — each element (cover, disc) can tip into depth: its own
  * angle ('own'), one shared angle ('sync'), or the main visualizer's tilt
  * angle ('visualizer'). Every mode uses the IN-PLACE ELEMENT CARD model:
- * the element draws into a full-bleed copy of the canvas, the copy
- * keystones through the slice warp with the element's own footprint as the
- * 3D plane and NO fill normalization — the card pivots about its own
- * center and tilts where it was drawn, and the CONTAIN factor scales the
- * projection by exactly the amount that keeps the whole projected card
- * inside the canvas (the pinhole's near-half swell — up to ~8% of the
- * span in the tilt axis around the mid dials, ~52% across the near edge's
- * width at full tilt — can never chop the card at the display box again,
- * at ANY size or park position). (The visualizer's own tilt keeps the
- * fill framing: that one draws a full-bleed STAGE, where running past the
+ * the element draws into a padded STAGE (an offscreen canvas covering the
+ * element's full extent plus everything its tilt can land on the canvas),
+ * the stage keystones through the slice warp with the element's own
+ * footprint as the 3D plane and NO fill normalization — the card pivots
+ * about its own center and tilts where it was drawn, at its TRUE size:
+ * a card pushed to the workspace edge recedes/swells PAST the border
+ * honestly (the border crops the final blit only) instead of being shrunk
+ * back inside it, and there is no box anywhere to chop it mid-air, at ANY
+ * size or park position. (The visualizer's own tilt keeps the fill
+ * framing: that one draws a full-bleed STAGE, where running past the
  * borders is the point.) Elements resolving to the same plane (same angle
  * AND same footprint) share one warp pass.
  */
@@ -43,8 +43,8 @@ import type { AudioFrame, DiscConfig, RenderContext, VisualizerConfig } from './
 import { getBackgroundImage } from './image-cache'
 import { drawImageCover, paintFaceShadow } from './cover-fit'
 import { drawCassette } from './cassette'
-import { applyPerspectiveWarp, makePerspectiveMap } from './perspective-warp'
-import type { PerspectivePlane } from './perspective-warp'
+import { applyPerspectiveWarp, makeElementWarp } from './perspective-warp'
+import type { ElementWarpStage, PerspectivePlane } from './perspective-warp'
 import { getWork, resetWork } from './filter-utils'
 import { ASPECT as CASSETTE_ASPECT } from './cassette'
 
@@ -295,47 +295,44 @@ export function drawDisc(
   let i = 0
   while (i < passes.length) {
     const pass = passes[i]
-    // The in-place element-card warp: the element's own footprint is the
-    // 3D plane, pivoting about the element's center with no fill
-    // normalization. The map's CONTAIN factor measures both overflow
-    // sources — the projection's near-half swell and the element's own
-    // flat footprint — against the canvas; when either overflows, the
-    // element's rect shrinks by exactly that factor about its center and
-    // the map rebuilds from the scaled footprint. The element then DRAWS
-    // (scaled) fully inside the canvas, so the warp source holds the whole
-    // artwork — the tilted card lands whole, no floating crop line, no
-    // box cut-off, any size, any park.
-    const map0 = pass.tilt
-      ? makePerspectiveMap(W, H, pass.tilt.tilt, pass.tilt.direction, pass.rect, {
-          fit: 'inPlace',
-        })
-      : null
-    const kFit = map0?.contain ?? 1
-    const pivotX = pass.rect.x + pass.rect.w / 2
-    const pivotY = pass.rect.y + pass.rect.h / 2
-    const rect: PerspectivePlane =
-      map0 && kFit < 1
-        ? {
-            x: pivotX - (pass.rect.w * kFit) / 2,
-            y: pivotY - (pass.rect.h * kFit) / 2,
-            w: pass.rect.w * kFit,
-            h: pass.rect.h * kFit,
-          }
-        : pass.rect
-    const map =
-      map0 && kFit < 1
-        ? makePerspectiveMap(W, H, pass.tilt!.tilt, pass.tilt!.direction, rect, {
-            fit: 'inPlace',
-          })
-        : map0
+    // The in-place element-card warp through a PADDED STAGE: the stage
+    // covers the element's full drawn extent (artwork + shadow throw)
+    // plus everything the tilt can land on the canvas, so the card keeps
+    // its TRUE size everywhere — pushed to the workspace edge it runs off
+    // it honestly (the border crops the final blit only), and no box ever
+    // chops it mid-air, however large it is or wherever it is parked.
+    let stage: ElementWarpStage | null = null
+    if (pass.tilt) {
+      // The face shadow's reach past the card: offset (52·S·d) + ~2 blur
+      // radii (2·110·S·d) — the same calibration faceShadow uses.
+      const shadowD = Math.max(0, Math.min(100, disc.shadowDepth ?? 55)) / 100
+      const reach = shadowD > 0.001 ? (52 + 220) * shadowD * S + 2 : 2
+      const res = makeElementWarp(
+        W,
+        H,
+        pass.tilt.tilt,
+        pass.tilt.direction,
+        pass.rect,
+        {
+          x: pass.rect.x - reach,
+          y: pass.rect.y - reach,
+          w: pass.rect.w + 2 * reach,
+          h: pass.rect.h + 2 * reach,
+        },
+      )
+      if (res.kind === 'warp') stage = res.stage
+      else if (res.kind === 'hidden') {
+        // Fully off-workspace — the flat draw would clip to nothing too.
+        i++
+        continue
+      }
+    }
     // Consecutive passes on the SAME plane (same angle AND same footprint)
     // share one warp — a shared plane is one 3D surface, and warping the
     // pair together is pixel-identical to warping them apart while costing
-    // one full-frame pass, not two. (Equal angle + equal original rect →
-    // equal containment → equal scaled plane, so the comparison stays on
-    // the originals.)
+    // one full-frame pass, not two.
     let j = i + 1
-    if (map && pass.tilt) {
+    if (stage && pass.tilt) {
       while (
         j < passes.length &&
         passes[j].tilt !== null &&
@@ -350,41 +347,31 @@ export function drawDisc(
       }
     }
     const drawGroup = (c: CanvasRenderingContext2D): void => {
-      if (kFit < 1) {
-        // The element at its contained size: one uniform scale about the
-        // pivot — every draw inside (geometry, spin, shadows, sheen)
-        // shrinks with the card, and the map built from the scaled plane
-        // keeps the keystone's exact shape (the projection is
-        // scale-invariant about the pivot).
-        c.save()
-        c.translate(pivotX, pivotY)
-        c.scale(kFit, kFit)
-        c.translate(-pivotX, -pivotY)
-        for (let k = i; k < j; k++) passes[k].draw(c)
-        c.restore()
-      } else {
-        for (let k = i; k < j; k++) passes[k].draw(c)
-      }
+      for (let k = i; k < j; k++) passes[k].draw(c)
     }
-    if (!map) {
+    if (!stage) {
       // The classic flat draw — no work canvases, pixel-identical to the
       // pre-perspective renderer.
       drawGroup(ctx)
     } else {
-      // Stage-then-frame, in place: the element draws into a full-bleed
-      // copy of the canvas, the copy keystones through its (contained)
-      // footprint's slice warp (pivoting about the element center, no
-      // fill), and the warped card lands back on the layer exactly where
-      // it was drawn.
-      const src = getWork('disc:perspSrc', W, H)
+      // Stage-then-frame, in place: the element draws into a padded stage
+      // (canvas space translated by −ox, −oy), the stage keystones through
+      // the element's own footprint warp (pivoting about the element
+      // center, no fill normalization, no rescale), and the warped card
+      // blits back at the stage origin — the canvas clips whatever
+      // honestly runs past the workspace border.
+      const { ox, oy, w: EW, h: EH, map } = stage
+      const src = getWork('disc:perspSrc', EW, EH)
       const srcCtx = resetWork(src.getContext('2d')!)
-      srcCtx.clearRect(0, 0, W, H)
+      srcCtx.clearRect(0, 0, EW, EH)
+      srcCtx.translate(-ox, -oy)
       drawGroup(srcCtx)
-      const out = getWork('disc:perspDst', W, H)
+      srcCtx.setTransform(1, 0, 0, 1, 0, 0)
+      const out = getWork('disc:perspDst', EW, EH)
       const outCtx = resetWork(out.getContext('2d')!)
-      outCtx.clearRect(0, 0, W, H)
-      applyPerspectiveWarp(src, outCtx, W, H, map)
-      ctx.drawImage(out, 0, 0)
+      outCtx.clearRect(0, 0, EW, EH)
+      applyPerspectiveWarp(src, outCtx, EW, EH, map)
+      ctx.drawImage(out, ox, oy)
     }
     i = j
   }
