@@ -33,7 +33,7 @@ export type GradientPresetId = 'sunset' | 'aurora' | 'ember' | 'neon' | 'mono'
 
 /* --------------------------------- Visualizer -------------------------------- */
 
-export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel'
+export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel' | 'spectrum'
 export type MirrorMode = 'none' | 'mirror' | 'center'
 
 export interface VisualizerConfig {
@@ -309,6 +309,28 @@ export interface VisualizerConfig {
   /** Vein Tunnel style — the secondary vein hue (flat hex, the amber
    *  family in the reference look). */
   veinColor2: string
+  /** Spectrum style — how many horizontal gradient rows stack the stage
+   *  (3..12; 7 is the reference look). Each row's glowing tip tracks its
+   *  own slice of the spectrum. */
+  spectrumRows: number
+  /** Spectrum style — the bloom strength 0..1 on every row (the halo pass
+   *  width/alpha; the shared Glow switch gates the whole bloom). 0.72 is
+   *  the reference look. */
+  spectrumGlow: number
+  /** Spectrum style — how far the rows drift sideways with the slow sway
+   *  0..1 (0 pins them; 0.5 is the reference look's drift). */
+  spectrumSway: number
+  /** Spectrum style — how fast the sway breathes and the idle sculpt
+   *  drifts, 0.05..1 (0.5 is the reference pace). */
+  spectrumSpeed: number
+  /** Spectrum style — the film-grain overlay 0..0.5 (0 = clean rows;
+   *  0.18 is the reference look's grain). */
+  spectrumGrain: number
+  /** Spectrum style — the style's own dark space 0..1. 0.85 (the factory
+   *  look) paints the deep ink backdrop the glowing rows live on (light
+   *  styles need a dark ground, like the reference's locked ink);
+   *  0 keeps the project's background bare behind the rows. */
+  spectrumBackdrop: number
   /** Serato style — seconds of the track visible across the strip (4..30).
    *  The turntable needle sits dead center and the whole-song waveform
    *  scrolls under it; this dial zooms the strip in and out. */
@@ -3388,6 +3410,14 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     veinBackdrop: 0.85,
     veinColor1: '#3ff2d8',
     veinColor2: '#ffb347',
+    // The reference look: seven soft horizontal gradient rows (deep blue
+    // tails into hot orange/crimson tips) breathing on a dark ink ground.
+    spectrumRows: 7,
+    spectrumGlow: 0.72,
+    spectrumSway: 0.5,
+    spectrumSpeed: 0.5,
+    spectrumGrain: 0.18,
+    spectrumBackdrop: 0.85,
     seratoWindow: 12,
     seratoHeight: 0.62,
     seratoColors: 'rainbow',

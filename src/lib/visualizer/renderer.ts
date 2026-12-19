@@ -1234,6 +1234,15 @@ function drawVisualizer(
       case 'blob':
         drawBlob(target, frame, cfg, S)
         break
+      case 'spectrum':
+        // The light-style spectrum — soft horizontal gradient rows (deep
+        // blue tails into hot orange/crimson tips) breathing on a dark ink
+        // ground. A full-stage style like the blob: it skips the vertical-
+        // orientation branch (the rows ARE the vertical stack) and answers
+        // no Mirror family (the mirrored twin just doubled the rows into
+        // mush; the ground stays singular), exactly like the vein tunnel.
+        drawSpectrumStyle(target, frame, cfg, S)
+        break
       default:
         break
     }
@@ -3169,6 +3178,235 @@ function veinMix(a: string, b: string, t: number): string {
   const g = Math.round(ca.g + (cb.g - ca.g) * k)
   const bl = Math.round(ca.b + (cb.b - ca.b) * k)
   return `rgb(${r},${g},${bl})`
+}
+
+/* ------------------------- Spectrum (the light style) ------------------------- */
+
+/**
+ * Spectrum — the light-style look from the marialiscano waveform-video-maker
+ * reference: soft horizontal gradient rows breathing on a dark ink ground.
+ * Each row is a horizontal streak whose hot tip (cream → orange → crimson)
+ * tracks that row's slice of the spectrum, trailing back through teal into
+ * a deep blue that dissolves off the left edge — low bands park their tips
+ * near the middle, loud ones stretch them toward the right border, and the
+ * whole stack sways sideways with a slow sine drift.
+ *
+ * Pipeline (the reference's exact recipe): the rows paint into TWO low-res
+ * work buffers — a body (⅓ scale, the readable streaks) and a halo (⅛ scale,
+ * whose upscale IS the bloom blur) — both edge-feathered, then composited
+ * ADDITIVELY ('lighter') onto the ground inside a clip that lets the rows'
+ * glow bleed 15% past the box. The film grain (a seeded 256² noise tile,
+ * 'overlay' blend) finishes the surface.
+ *
+ * Audio: rows map their band with the reference's power curve (bin =
+ * (r/rows)^1.35 × 45% of the spectrum — bass rows left, treble rows right)
+ * and an edge envelope that lifts the outer rows; the sensitivity dial
+ * multiplies the punch, and a faint shimmer keeps the rows breathing at
+ * true silence. Paused / no track falls back to the reference's idle sculpt
+ * (slow-drifting, so the preview stays alive).
+ *
+ * Determinism: the grain tile is mulberry32-seeded, every clock reads
+ * styleTime — same config + frame → same pixels in preview and export.
+ */
+const SPECTRUM_STOPS: Array<[number, string]> = [
+  [0.22, 'rgb(12,52,92)'],
+  [0.45, 'rgb(20,105,150)'],
+  [0.58, 'rgb(90,190,180)'],
+  [0.68, 'rgb(240,226,200)'],
+  [0.8, 'rgb(255,130,45)'],
+  [0.92, 'rgb(190,10,60)'],
+]
+
+let spectrumGrainTile: HTMLCanvasElement | null = null
+const spectrumGrainPatterns = new Map<CanvasRenderingContext2D, CanvasPattern | null>()
+
+/** The film-grain tile — one seeded 256×256 noise canvas, built lazily and
+ *  tiled as a repeat pattern; patterns cache per context. */
+function spectrumGrainPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+  if (!spectrumGrainTile) {
+    const n = 256
+    const c = document.createElement('canvas')
+    c.width = n
+    c.height = n
+    const g = c.getContext('2d')
+    if (!g) return null
+    const img = g.createImageData(n, n)
+    const rng = mulberry32(918273)
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = Math.floor(rng() * 255)
+      img.data[i] = v
+      img.data[i + 1] = v
+      img.data[i + 2] = v
+      img.data[i + 3] = 255
+    }
+    g.putImageData(img, 0, 0)
+    spectrumGrainTile = c
+  }
+  if (!spectrumGrainPatterns.has(ctx)) {
+    spectrumGrainPatterns.set(ctx, ctx.createPattern(spectrumGrainTile, 'repeat'))
+  }
+  return spectrumGrainPatterns.get(ctx) ?? null
+}
+
+/** Soft-fade a buffer's edges (destination-in gradients) so the rows
+ *  dissolve into the ground instead of ending on a hard rectangle — the
+ *  reference's 12% horizontal / 10% vertical feather. */
+function spectrumFadeEdges(tCtx: CanvasRenderingContext2D, tw: number, th: number): void {
+  tCtx.save()
+  tCtx.globalCompositeOperation = 'destination-in'
+  const gx = tCtx.createLinearGradient(0, 0, tw, 0)
+  gx.addColorStop(0, 'rgba(0,0,0,0)')
+  gx.addColorStop(0.12, 'rgba(0,0,0,1)')
+  gx.addColorStop(0.88, 'rgba(0,0,0,1)')
+  gx.addColorStop(1, 'rgba(0,0,0,0)')
+  tCtx.fillStyle = gx
+  tCtx.fillRect(0, 0, tw, th)
+  const gy = tCtx.createLinearGradient(0, 0, 0, th)
+  gy.addColorStop(0, 'rgba(0,0,0,0)')
+  gy.addColorStop(0.1, 'rgba(0,0,0,1)')
+  gy.addColorStop(0.9, 'rgba(0,0,0,1)')
+  gy.addColorStop(1, 'rgba(0,0,0,0)')
+  tCtx.fillStyle = gy
+  tCtx.fillRect(0, 0, tw, th)
+  tCtx.restore()
+}
+
+function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
+  const { ctx, width: W, height: H } = rc
+  const t = frame.styleTime
+  const freq = frame.freq
+  const len = Math.max(1, freq.length)
+  const sens = clamp(cfg.sensitivity, 0, 3)
+  const la = visualizerLayerAlpha(cfg)
+
+  // Dials — every read through ?? so a stale raw config never NaNs the draw.
+  const rows = Math.round(clamp(cfg.spectrumRows ?? 7, 3, 12))
+  const glowAmt = clamp(cfg.spectrumGlow ?? 0.72, 0, 1)
+  const swayAmt = clamp(cfg.spectrumSway ?? 0.5, 0, 1)
+  const speed = clamp(cfg.spectrumSpeed ?? 0.5, 0.05, 1)
+  const grainAmt = clamp(cfg.spectrumGrain ?? 0.18, 0, 0.5)
+  const backdropAmt = clamp01(cfg.spectrumBackdrop ?? 0.85)
+
+  // The rows' box: full stage width with small vertical margins; the spill
+  // (15% of the box, top and bottom) is the reach the rows' glow may bleed
+  // past before the canvas border crops it honestly.
+  const bw = W
+  const by = H * 0.07
+  const bh = H * 0.86
+  const spill = bh * 0.15
+  const reach = bh + spill * 2
+
+  // Sway clock — Speed 0.5 rides the reference's own pace (its t·0.5 sine).
+  const speedT = t * (0.2 + speed * 0.6)
+  const active = frame.energy > 0.002
+
+  /** Row r's band 0..1: bass rows left, treble rows right (the reference's
+   *  power-curve bin map), an edge envelope lifting the outer rows, the
+   *  sensitivity dial multiplying the punch, a faint shimmer keeping the
+   *  stack alive at true silence. Paused / no track falls back to the
+   *  reference's idle sculpt, its seed drifting with the clock. */
+  const bandAt = (r: number): number => {
+    if (active) {
+      const bin = Math.min(len - 1, Math.floor(Math.pow(r / rows, 1.35) * len * 0.45))
+      const env = 0.55 + 0.45 * Math.sin((Math.PI * (r + 0.5)) / rows)
+      const idle = 0.03 + 0.04 * Math.sin(r * 0.61 + t * 0.8)
+      return clamp01((freq[bin] ?? 0) * sens * (0.85 + 0.35 * env) + idle)
+    }
+    const ienv = 0.3 + 0.7 * Math.sin((Math.PI * (r + 0.5)) / rows)
+    const seed = 1.9 + speedT * 0.35
+    return clamp01(0.08 + ienv * 0.72 * Math.abs(Math.sin(r * 0.61 + seed) * Math.sin(r * 0.19 + seed * 2)))
+  }
+
+  /* ---- pass 1 — the style's own dark ground ----
+   * Light styles need a dark ground (the reference locks its ink backdrop).
+   * A cool near-black radial — a touch of lifted haze mid-frame sinking to
+   * the near-black edges. 0 on the dial keeps the project background bare. */
+  if (backdropAmt > 0.004) {
+    ctx.save()
+    ctx.globalAlpha = la
+    ctx.globalCompositeOperation = 'source-over'
+    const bg = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.hypot(W, H) * 0.62)
+    bg.addColorStop(0, withAlpha('#1b2026', backdropAmt))
+    bg.addColorStop(1, withAlpha('#101112', backdropAmt))
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, W, H)
+    ctx.restore()
+  }
+
+  /* ---- pass 2 — the rows, painted twice (body + bloom halo) ----
+   * The reference paints the SAME rows into a ⅓-scale body buffer (the
+   * readable streaks) and a ⅛-scale halo buffer (whose upscale IS the
+   * bloom blur). Each row: a horizontal streak from off the left edge to
+   * its tip at xe = 0.38..0.93 of the width (+ the sway), painted with a
+   * gradient ANCHORED AT THE TIP — the hot colors ride the row's head, the
+   * blue tail dissolves leftward, whatever the tip does. */
+  const bodyW = Math.max(32, Math.round(bw / 3))
+  const bodyH = Math.max(24, Math.round(reach / 3))
+  const haloW = Math.max(16, Math.round(bw / 8))
+  const haloH = Math.max(12, Math.round(reach / 8))
+  const body = getWork('viz:specBody', bodyW, bodyH)
+  const halo = getWork('viz:specHalo', haloW, haloH)
+  const bodyCtx = resetWork(body.getContext('2d')!)
+  const haloCtx = resetWork(halo.getContext('2d')!)
+
+  const paintRows = (tCtx: CanvasRenderingContext2D, tw: number, th: number, padFrac: number): void => {
+    tCtx.clearRect(0, 0, tw, th)
+    const padY = th * (spill / reach)
+    const innerH = th - padY * 2
+    const rh = innerH / rows
+    for (let r = 0; r < rows; r++) {
+      const y = padY + r * rh
+      const sway = Math.sin(r * 1.3 + speedT) * (tw * 0.04 * swayAmt)
+      const xe = tw * (0.38 + bandAt(r) * 0.55) + sway
+      const xs = xe - tw * 0.84
+      const g = tCtx.createLinearGradient(xs, 0, xe, 0)
+      g.addColorStop(0, 'rgba(0,0,0,0)')
+      for (const [at, col] of SPECTRUM_STOPS) g.addColorStop(at, col)
+      g.addColorStop(1, 'rgba(0,0,0,0)')
+      tCtx.fillStyle = g
+      tCtx.fillRect(0, y + rh * padFrac, Math.max(4, xe), rh * (1 - padFrac * 2))
+    }
+  }
+  paintRows(bodyCtx, body.width, body.height, 0.1)
+  paintRows(haloCtx, halo.width, halo.height, 0.06)
+
+  /* ---- pass 3 — the additive composite ----
+   * Edge-feather both buffers, then stack them additively ('lighter' — the
+   * rows burn over the ink like a light style should) inside a clip that
+   * bounds the spill. The halo runs at the Glow dial's alpha (0.72 is the
+   * reference's own bloom) and ONLY under the shared Glow switch, exactly
+   * like the vein tunnel's bloom; the body at the reference's 0.92. */
+  spectrumFadeEdges(haloCtx, halo.width, halo.height)
+  spectrumFadeEdges(bodyCtx, body.width, body.height)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, by - spill, bw, reach)
+  ctx.clip()
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.globalCompositeOperation = 'lighter'
+  if (cfg.glow && glowAmt > 0.004) {
+    ctx.globalAlpha = la * glowAmt
+    ctx.drawImage(halo, 0, by - spill, bw, reach)
+  }
+  ctx.globalAlpha = la * 0.92
+  ctx.drawImage(body, 0, by - spill, bw, reach)
+  ctx.restore()
+
+  /* ---- pass 4 — the film grain ----
+   * The reference finishes the light style with an 'overlay' grain over the
+   * whole stage — the seeded tile keeps exports pixel-exact. 0 = clean. */
+  if (grainAmt > 0.004) {
+    const pat = spectrumGrainPattern(ctx)
+    if (pat) {
+      ctx.save()
+      ctx.globalAlpha = la * grainAmt
+      ctx.globalCompositeOperation = 'overlay'
+      ctx.fillStyle = pat
+      ctx.fillRect(0, 0, W, H)
+      ctx.restore()
+    }
+  }
 }
 
 /**

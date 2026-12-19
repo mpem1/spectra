@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Sparkles, Trash2, Wand2, Waves, Waypoints } from 'lucide-react'
+import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Rows3, Sparkles, Trash2, Wand2, Waves, Waypoints } from 'lucide-react'
 import { toast } from 'sonner'
 import type { VisualizerStyle } from '@/lib/visualizer/types'
 import { extractPaletteFromArt } from '@/lib/visualizer/palette'
@@ -36,6 +36,7 @@ const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] =
   { id: 'serato', label: 'Serato', icon: Disc3 },
   { id: 'imgviz', label: 'Image', icon: ImagePlus },
   { id: 'veintunnel', label: 'Vein Tunnel', icon: Waypoints },
+  { id: 'spectrum', label: 'Spectrum', icon: Rows3 },
 ]
 
 /** Plain uppercase section label (VISUALIZER / GRADIENT / …) like the reference UI. */
@@ -641,11 +642,85 @@ export function StyleTab() {
         </section>
       ) : null}
 
+      {/* Spectrum — the light-style rows' own card (same home as the Vein
+          Tunnel / Dot Sphere cards). The gradient is the style's signature —
+          deep blue tails burning into orange/crimson tips, exactly like the
+          reference — so it carries no color pickers and the shared gradient
+          editor below stays hidden, like the perspective and the vein tunnel. */}
+      {visualizer.style === 'spectrum' ? (
+        <section className={sectionShell('orange', 'space-y-2')}>
+          <SectionLabel accent="orange">SPECTRUM</SectionLabel>
+          <SliderRow
+            label="Rows"
+            value={visualizer.spectrumRows}
+            min={3}
+            max={12}
+            step={1}
+            onChange={(spectrumRows) => patchVisualizer({ spectrumRows })}
+            format={(v) => `${Math.round(v)}`}
+          />
+          <SliderRow
+            label="Glow strength"
+            value={visualizer.spectrumGlow}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(spectrumGlow) => patchVisualizer({ spectrumGlow })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Sway"
+            value={visualizer.spectrumSway}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(spectrumSway) => patchVisualizer({ spectrumSway })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Speed"
+            value={visualizer.spectrumSpeed}
+            min={0.05}
+            max={1}
+            step={0.05}
+            onChange={(spectrumSpeed) => patchVisualizer({ spectrumSpeed })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Grain"
+            value={visualizer.spectrumGrain}
+            min={0}
+            max={0.5}
+            step={0.01}
+            onChange={(spectrumGrain) => patchVisualizer({ spectrumGrain })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Backdrop"
+            value={visualizer.spectrumBackdrop}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(spectrumBackdrop) => patchVisualizer({ spectrumBackdrop })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <p className="text-xs leading-relaxed text-zinc-500">
+            Soft gradient rows breathing on a dark ground — every row&apos;s
+            burning tip tracks its own slice of the spectrum (bass rows top,
+            treble rows bottom), trailing back through teal into a deep blue
+            that dissolves off the left edge. Sensitivity below scales the
+            punch. Backdrop 0% lets your own background show behind the rows;
+            Glow strength works with the Glow switch in Shape &amp; motion.
+          </p>
+        </section>
+      ) : null}
+
       {/* Gradient — the perspective style keeps its own strict two-color
-          split (Up / Down pickers above), and the Vein Tunnel carries its
-          own two vein hues the same way, so the palette editor would sit
-          there doing nothing on either. */}
-      {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' ? (
+          split (Up / Down pickers above), the Vein Tunnel carries its
+          own two vein hues the same way, and the Spectrum's gradient IS the
+          style (the light look's blue→teal→cream→orange→crimson ramp), so
+          the palette editor would sit there doing nothing on any of them. */}
+      {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' && visualizer.style !== 'spectrum' ? (
         <section className={sectionShell('violet', 'space-y-2')}>
           <div className="flex items-center justify-between">
             <SectionLabel accent="violet">GRADIENT</SectionLabel>
@@ -976,7 +1051,7 @@ export function StyleTab() {
           onChange={(sensitivity) => patchVisualizer({ sensitivity })}
           format={(v) => v.toFixed(1)}
         />
-        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel') ? (
+        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel' && visualizer.style !== 'spectrum') ? (
           <SliderRow
             label="Roundness"
             value={visualizer.roundness}
@@ -992,6 +1067,7 @@ export function StyleTab() {
           visualizer.style !== 'sphere' &&
           visualizer.style !== 'dotsphere' &&
           visualizer.style !== 'veintunnel' &&
+          visualizer.style !== 'spectrum' &&
           visualizer.style !== 'serato') ? (
           <SliderRow
             label="Gap"
@@ -1004,7 +1080,7 @@ export function StyleTab() {
           />
         ) : null}
 
-        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' ? (
+        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' || visualizer.style === 'spectrum' ? (
           // The planet reads best as one clean orb — its mirrored twin just
           // doubled the dots into mush, so the sphere keeps no Mirror choice.
           // The dot sphere is a ball of dots the same way (and carries its

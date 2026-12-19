@@ -906,6 +906,7 @@ const VISUALIZER_STYLES: { id: VisualizerStyle; label: string }[] = [
   { id: 'serato', label: 'Serato' },
   { id: 'imgviz', label: 'Image' },
   { id: 'veintunnel', label: 'Vein Tunnel' },
+  { id: 'spectrum', label: 'Spectrum' },
 ]
 
 /**
@@ -932,8 +933,8 @@ const STYLE_DIALS: StyleDial[] = [
   // Shape & motion — every style except Serato / Dot Sphere
   { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere') },
   { label: 'Smoothing', key: 'smoothing', min: 0, max: 0.95, step: 0.05, when: notStyle('serato', 'dotsphere') },
-  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel') },
-  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato') },
+  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'spectrum') },
+  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'spectrum', 'serato') },
   { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 1, step: 0.1, when: notStyle('serato') },
   // Sensitivity ceiling: the randomizer never rolls past 1.0 — beyond it
   // the bars overreact into mush and the look reads broken. The UI slider
@@ -968,6 +969,14 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Core glow', key: 'veinCore', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
   { label: 'Rings', key: 'veinRings', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
   { label: 'Backdrop', key: 'veinBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
+  // Spectrum dressing — the light-style rows' own dials (the gradient is
+  // the style's signature, so no color dials here, like the vein tunnel).
+  { label: 'Rows', key: 'spectrumRows', min: 3, max: 12, step: 1, when: isStyle('spectrum') },
+  { label: 'Glow strength', key: 'spectrumGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'spectrum' && viz.glow === true },
+  { label: 'Sway', key: 'spectrumSway', min: 0, max: 1, step: 0.05, when: isStyle('spectrum') },
+  { label: 'Speed', key: 'spectrumSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('spectrum') },
+  { label: 'Grain', key: 'spectrumGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('spectrum') },
+  { label: 'Backdrop', key: 'spectrumBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('spectrum') },
   // Mirror axis (bars / wave / grid with a mirror mode on)
   // The Perspective section's Depth dial — rolls only when the depth-tilt
   // coin landed ON (a sub-20% tilt reads as accidental skew, so the roll
