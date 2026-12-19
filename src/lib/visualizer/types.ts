@@ -331,6 +331,12 @@ export interface VisualizerConfig {
    *  styles need a dark ground, like the reference's locked ink);
    *  0 keeps the project's background bare behind the rows. */
   spectrumBackdrop: number
+  /** Spectrum style — where the rows' colors come from. 'signature' keeps
+   *  the reference's own deep-blue→teal→cream→orange→crimson ramp (the
+   *  factory look); 'palette' paints every row with the shared gradient
+   *  editor — first stop at the dissolving tail, last stop at the burning
+   *  tip, the cycle sweep riding along. */
+  spectrumColors: 'signature' | 'palette'
   /** Serato style — seconds of the track visible across the strip (4..30).
    *  The turntable needle sits dead center and the whole-song waveform
    *  scrolls under it; this dial zooms the strip in and out. */
@@ -3418,6 +3424,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     spectrumSpeed: 0.5,
     spectrumGrain: 0.18,
     spectrumBackdrop: 0.85,
+    spectrumColors: 'signature',
     seratoWindow: 12,
     seratoHeight: 0.62,
     seratoColors: 'rainbow',

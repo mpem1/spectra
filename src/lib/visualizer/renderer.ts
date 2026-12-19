@@ -1168,14 +1168,18 @@ function drawVisualizer(
       case 'ribbon':
       case 'perspective':
       case 'terrain':
-      case 'serato': {
+      case 'serato':
+      case 'spectrum': {
         // These styles draw a classic left→right strip (the perspective road
         // included — its vanishing point then sits past the right edge, and
-        // the terrain landscape's horizon runs through the middle). Vertical
-        // orientation rotates that strip 90° counter-clockwise into a
+        // the terrain landscape's horizon runs through the middle — and the
+        // spectrum's row stack: horizontal streaks stacking top→bottom).
+        // Vertical orientation rotates that strip 90° counter-clockwise into a
         // top→bottom column: bass stays at the bottom, bars/wave grow sideways
         // from the layer's right edge (the perspective road points its
-        // vanishing point at the bottom edge). The style code keeps drawing in
+        // vanishing point at the bottom edge, and the spectrum stack rotates
+        // rigidly — vertical streaks rising from the bottom edge, the bass
+        // rows landing on the left). The style code keeps drawing in
         // its own left→right space — we hand it a swapped (H×W) canvas and
         // rotate it into place, so every slider (count, mirror, glow, position,
         // size) keeps behaving exactly as in horizontal mode, and the strip
@@ -1201,6 +1205,7 @@ function drawVisualizer(
         else if (cfg.style === 'perspective') drawPerspective(styleRc, frame, cfg, S)
         else if (cfg.style === 'terrain') drawTerrain(styleRc, frame, cfg, S)
         else if (cfg.style === 'serato') drawSerato(styleRc, frame, cfg, S)
+        else if (cfg.style === 'spectrum') drawSpectrumStyle(styleRc, frame, cfg, S)
         else drawGrid(styleRc, frame, cfg, S)
         break
       }
@@ -1233,15 +1238,6 @@ function drawVisualizer(
         break
       case 'blob':
         drawBlob(target, frame, cfg, S)
-        break
-      case 'spectrum':
-        // The light-style spectrum — soft horizontal gradient rows (deep
-        // blue tails into hot orange/crimson tips) breathing on a dark ink
-        // ground. A full-stage style like the blob: it skips the vertical-
-        // orientation branch (the rows ARE the vertical stack) and answers
-        // no Mirror family (the mirrored twin just doubled the rows into
-        // mush; the ground stays singular), exactly like the vein tunnel.
-        drawSpectrumStyle(target, frame, cfg, S)
         break
       default:
         break
@@ -3205,6 +3201,21 @@ function veinMix(a: string, b: string, t: number): string {
  * true silence. Paused / no track falls back to the reference's idle sculpt
  * (slow-drifting, so the preview stays alive).
  *
+ * Shared Shape & motion dials (answered like the bars do): Roundness caps
+ * each row's hot tip into a pill, Gap spreads the stack's breathing room
+ * symmetrically inside every row slot, and the Mirror family re-lays the
+ * stack — Mirror FOLDS it around a dial line (the rows compress above the
+ * line and their exact flip fills below; 50% is the symmetric butterfly,
+ * 100% the factory stack), Center PARTS it around the axis (the rows above
+ * the split re-lay upward, the rest downward; 50% is the factory layout).
+ * Orientation rides the shared strip branch — vertical rotates the whole
+ * stack 90° into a column, Side flips which edge the bass rows land on.
+ *
+ * Colors: 'signature' keeps the reference's own ramp (the factory look);
+ * 'palette' paints every row with the user's gradient — first stop at the
+ * dissolving tail, last at the burning tip — sampled through the shared
+ * machinery so the palette's cycle sweep rides along.
+ *
  * Determinism: the grain tile is mulberry32-seeded, every clock reads
  * styleTime — same config + frame → same pixels in preview and export.
  */
@@ -3286,6 +3297,14 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
   const speed = clamp(cfg.spectrumSpeed ?? 0.5, 0.05, 1)
   const grainAmt = clamp(cfg.spectrumGrain ?? 0.18, 0, 0.5)
   const backdropAmt = clamp01(cfg.spectrumBackdrop ?? 0.85)
+  // The shared Shape & motion dials the style answers like the bars do:
+  // Roundness caps the row tips, Gap spreads the breathing room inside each
+  // row slot, and the Mirror family re-lays the whole stack (fold / split).
+  const roundAmt = clamp01(cfg.roundness ?? 0)
+  const gapAmt = clamp01(cfg.gap ?? 0)
+  const mirrorMode = cfg.mirror ?? 'none'
+  const mirrorK = clamp01(cfg.mirrorOffset ?? 0.5)
+  const paletteMode = (cfg.spectrumColors ?? 'signature') === 'palette'
 
   // The rows' box: full stage width with small vertical margins; the spill
   // (15% of the box, top and bottom) is the reach the rows' glow may bleed
@@ -3316,6 +3335,27 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
     const seed = 1.9 + speedT * 0.35
     return clamp01(0.08 + ienv * 0.72 * Math.abs(Math.sin(r * 0.61 + seed) * Math.sin(r * 0.19 + seed * 2)))
   }
+
+  /* The rows' color ramp, tail → tip. Signature = the reference's own
+   * blue→teal→cream→orange→crimson ramp, ANCHORED AT 22%..92% of the row
+   * line (the transparent ends live outside those anchors — the tail and
+   * the tip both dissolve). Palette mode paints the user's gradient into
+   * the same anchors — palette start at the dissolving tail, last stop at
+   * the burning tip — sampled through the shared machinery so the cycle
+   * sweep rides along, then cached once per frame (every row shares the
+   * same anatomy, exactly like the reference's single ramp). */
+  const rowStops: Array<[number, string]> = paletteMode
+    ? SPECTRUM_STOPS.map(([at], i): [number, string] => [
+        at,
+        sampleGradient(
+          cfg.gradient.stops,
+          i / Math.max(1, SPECTRUM_STOPS.length - 1),
+          frame.styleTime,
+          cfg.gradient.cycleColors,
+          cfg.gradient.cycleSpeed,
+        ),
+      ])
+    : SPECTRUM_STOPS
 
   /* ---- pass 1 — the style's own dark ground ----
    * Light styles need a dark ground (the reference locks its ink backdrop).
@@ -3353,18 +3393,62 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
     tCtx.clearRect(0, 0, tw, th)
     const padY = th * (spill / reach)
     const innerH = th - padY * 2
-    const rh = innerH / rows
-    for (let r = 0; r < rows; r++) {
-      const y = padY + r * rh
+    /* Row slots — where each row's band sits inside the stack, per mirror
+     * mode. A slot list (not a fixed layout) because the fold paints every
+     * row TWICE: once above the fold line, once flipped below it. Every
+     * mode is a pure re-layout — the bands, colors and tips belong to the
+     * row index and never re-map. */
+    const slots: Array<{ r: number; y: number; h: number }> = []
+    if (mirrorMode === 'mirror') {
+      // The fold: the stack compresses into the segment above the fold line
+      // (the dial sets it — 1 = factory stack only, 0.5 = symmetric
+      // butterfly, 0 = flipped stack only) and its exact flip fills below.
+      const topSeg = innerH * mirrorK
+      const rhTop = topSeg / rows
+      const rhBot = (innerH - topSeg) / rows
+      for (let r = 0; r < rows; r++) {
+        if (rhTop > 0.5) slots.push({ r, y: padY + r * rhTop, h: rhTop })
+        if (rhBot > 0.5) slots.push({ r, y: padY + topSeg + (rows - 1 - r) * rhBot, h: rhBot })
+      }
+    } else if (mirrorMode === 'center') {
+      // Center: the stack parts around the axis — the top rows re-lay
+      // upward, the rest downward, each segment fitted to its share (50%
+      // reproduces the factory layout; the extremes squeeze one side). The
+      // split index never reaches 0 or rows, so both segments stay live.
+      const kIdx = Math.min(rows - 1, Math.max(1, Math.round(rows * mirrorK)))
+      const topSeg = innerH * mirrorK
+      const rhTop = topSeg / kIdx
+      const rhBot = (innerH - topSeg) / (rows - kIdx)
+      for (let r = 0; r < rows; r++) {
+        const above = r < kIdx
+        slots.push({ r, y: above ? padY + r * rhTop : padY + topSeg + (r - kIdx) * rhBot, h: above ? rhTop : rhBot })
+      }
+    } else {
+      const rh = innerH / rows
+      for (let r = 0; r < rows; r++) slots.push({ r, y: padY + r * rh, h: rh })
+    }
+    for (const { r, y, h } of slots) {
       const sway = Math.sin(r * 1.3 + speedT) * (tw * 0.04 * swayAmt)
       const xe = tw * (0.38 + bandAt(r) * 0.55) + sway
       const xs = xe - tw * 0.84
+      // The band centers in its slot; Gap shrinks it symmetrically inside
+      // the slot (0 is the factory breathing room — the slot's own edge
+      // padding). Sub-pixel bands drop out instead of printing ghost lines.
+      const hh = h * (1 - padFrac * 2) * (1 - gapAmt)
+      if (hh < 0.75) continue
+      const yy = y + (h - hh) / 2
+      // Rounded tips: the radius caps the row's RIGHT end (the hot tip)
+      // into a pill; the shape starts a radius off-buffer so the dissolving
+      // tail stays exactly the factory fade. Sub-half-pixel radii keep the
+      // plain square fill (the halo buffer's tiny rows included).
+      const rad = roundAmt * (hh / 2)
       const g = tCtx.createLinearGradient(xs, 0, xe, 0)
       g.addColorStop(0, 'rgba(0,0,0,0)')
-      for (const [at, col] of SPECTRUM_STOPS) g.addColorStop(at, col)
+      for (const [at, col] of rowStops) g.addColorStop(at, col)
       g.addColorStop(1, 'rgba(0,0,0,0)')
       tCtx.fillStyle = g
-      tCtx.fillRect(0, y + rh * padFrac, Math.max(4, xe), rh * (1 - padFrac * 2))
+      if (rad > 0.5) fillRoundRect(tCtx, -rad, yy, Math.max(4, xe) + rad, hh, rad)
+      else tCtx.fillRect(0, yy, Math.max(4, xe), hh)
     }
   }
   paintRows(bodyCtx, body.width, body.height, 0.1)

@@ -931,10 +931,10 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Size', key: 'scale', min: 0.2, max: 1.6, step: 0.05 },
   { label: 'Transparency', key: 'transparency', min: 0, max: 1, step: 0.05 },
   // Shape & motion — every style except Serato / Dot Sphere
-  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere') },
+  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere', 'spectrum') },
   { label: 'Smoothing', key: 'smoothing', min: 0, max: 0.95, step: 0.05, when: notStyle('serato', 'dotsphere') },
-  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'spectrum') },
-  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'spectrum', 'serato') },
+  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel') },
+  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato') },
   { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 1, step: 0.1, when: notStyle('serato') },
   // Sensitivity ceiling: the randomizer never rolls past 1.0 — beyond it
   // the bars overreact into mush and the look reads broken. The UI slider
@@ -969,8 +969,9 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Core glow', key: 'veinCore', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
   { label: 'Rings', key: 'veinRings', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
   { label: 'Backdrop', key: 'veinBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('veintunnel') },
-  // Spectrum dressing — the light-style rows' own dials (the gradient is
-  // the style's signature, so no color dials here, like the vein tunnel).
+  // Spectrum dressing — the light-style rows' own dials. The shared
+  // Roundness / Gap / Mirror dials ride the Shape & motion entries above;
+  // colors rolls through the Spectrum colors choice below.
   { label: 'Rows', key: 'spectrumRows', min: 3, max: 12, step: 1, when: isStyle('spectrum') },
   { label: 'Glow strength', key: 'spectrumGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'spectrum' && viz.glow === true },
   { label: 'Sway', key: 'spectrumSway', min: 0, max: 1, step: 0.05, when: isStyle('spectrum') },
@@ -1008,7 +1009,8 @@ const STYLE_DIALS: StyleDial[] = [
     max: 1,
     step: 0.01,
     when: (viz) =>
-      viz.mirror !== 'none' && (viz.style === 'bars' || viz.style === 'wave' || viz.style === 'grid'),
+      viz.mirror !== 'none' &&
+      (viz.style === 'bars' || viz.style === 'wave' || viz.style === 'grid' || viz.style === 'spectrum'),
   },
   // Terrain's signed water-line dial (both mirror modes)
   {
@@ -1076,7 +1078,7 @@ const STYLE_CHOICES: StyleChoice[] = [
     label: 'Orientation',
     key: 'orientation',
     options: ['horizontal', 'vertical'],
-    when: isStyle('bars', 'wave', 'grid', 'ribbon', 'perspective', 'terrain', 'sphere', 'serato'),
+    when: isStyle('bars', 'wave', 'grid', 'ribbon', 'perspective', 'terrain', 'sphere', 'serato', 'spectrum'),
     say: { vertical: 'vertical' },
   },
   {
@@ -1099,6 +1101,13 @@ const STYLE_CHOICES: StyleChoice[] = [
     options: ['rainbow', 'palette', 'solid'],
     when: isStyle('serato'),
     say: { palette: 'palette colors', solid: 'solid colors' },
+  },
+  {
+    label: 'Spectrum colors',
+    key: 'spectrumColors',
+    options: ['signature', 'palette'],
+    when: isStyle('spectrum'),
+    say: { palette: 'palette colors' },
   },
   {
     label: 'Dot colors',
@@ -1200,6 +1209,7 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   perspectiveTilt: 0.6,
   perspectiveDirection: 0,
   seratoColors: 'rainbow',
+  spectrumColors: 'signature',
   perspUp: '#ff1f1f',
   perspDown: '#1e6bff',
   dotSphereColors: 'neon',

@@ -643,13 +643,39 @@ export function StyleTab() {
       ) : null}
 
       {/* Spectrum — the light-style rows' own card (same home as the Vein
-          Tunnel / Dot Sphere cards). The gradient is the style's signature —
-          deep blue tails burning into orange/crimson tips, exactly like the
-          reference — so it carries no color pickers and the shared gradient
-          editor below stays hidden, like the perspective and the vein tunnel. */}
+          Tunnel / Dot Sphere cards). Colors chooses between the reference's
+          signature ramp and the user's palette (the shared gradient editor
+          below shows for the spectrum in Palette mode only), like the
+          Serato card's own Colors choice. */}
       {visualizer.style === 'spectrum' ? (
         <section className={sectionShell('orange', 'space-y-2')}>
           <SectionLabel accent="orange">SPECTRUM</SectionLabel>
+          <div className="space-y-1.5">
+            <MicroLabel>Colors</MicroLabel>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+              {(
+                [
+                  { id: 'signature', label: 'Signature' },
+                  { id: 'palette', label: 'Palette' },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={visualizer.spectrumColors === c.id}
+                  onClick={() => patchVisualizer({ spectrumColors: c.id })}
+                  className={cn(
+                    'h-7 rounded-md text-xs transition-colors',
+                    visualizer.spectrumColors === c.id
+                      ? 'bg-emerald-500 font-medium text-zinc-950'
+                      : 'text-zinc-300 hover:text-zinc-100',
+                  )}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <SliderRow
             label="Rows"
             value={visualizer.spectrumRows}
@@ -708,19 +734,26 @@ export function StyleTab() {
             Soft gradient rows breathing on a dark ground — every row&apos;s
             burning tip tracks its own slice of the spectrum (bass rows top,
             treble rows bottom), trailing back through teal into a deep blue
-            that dissolves off the left edge. Sensitivity below scales the
-            punch. Backdrop 0% lets your own background show behind the rows;
-            Glow strength works with the Glow switch in Shape &amp; motion.
+            that dissolves off the left edge. Colors: Signature keeps the
+            reference&apos;s own ramp; Palette paints every row with your
+            gradient from the editor below (first color at the dissolving
+            tail, last at the burning tip — the cycle sweep rides along).
+            Roundness, Gap, Mirror and Orientation live in Shape &amp;
+            motion. Sensitivity scales the punch. Backdrop 0% lets your own
+            background show behind the rows; Glow strength works with the
+            Glow switch in Shape &amp; motion.
           </p>
         </section>
       ) : null}
 
       {/* Gradient — the perspective style keeps its own strict two-color
-          split (Up / Down pickers above), the Vein Tunnel carries its
-          own two vein hues the same way, and the Spectrum's gradient IS the
-          style (the light look's blue→teal→cream→orange→crimson ramp), so
-          the palette editor would sit there doing nothing on any of them. */}
-      {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' && visualizer.style !== 'spectrum' ? (
+          split (Up / Down pickers above) and the Vein Tunnel carries its
+          own two vein hues the same way. The Spectrum shows the editor only
+          in Palette mode — Signature is the reference's own ramp, so the
+          palette would sit there doing nothing; every other style sweeps
+          the palette directly. */}
+      {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' &&
+      (visualizer.style !== 'spectrum' || visualizer.spectrumColors === 'palette') ? (
         <section className={sectionShell('violet', 'space-y-2')}>
           <div className="flex items-center justify-between">
             <SectionLabel accent="violet">GRADIENT</SectionLabel>
@@ -749,8 +782,10 @@ export function StyleTab() {
         {/* Orientation — the long strip styles can run left→right or top→bottom
             (the perspective road rotates with them: vertical points its
             vanishing at the top edge, near pills at the bottom — the terrain
-            landscape rotates the same way, horizon turning vertical — and
-            the sphere quarter-rolls its whole axis into the horizontal) */}
+            landscape rotates the same way, horizon turning vertical — the
+            sphere quarter-rolls its whole axis into the horizontal — and the
+            spectrum's row stack rotates rigidly into a column of vertical
+            streaks rising from the bottom edge, the bass rows landing left) */}
         {visualizer.style === 'bars' ||
         visualizer.style === 'wave' ||
         visualizer.style === 'grid' ||
@@ -758,7 +793,8 @@ export function StyleTab() {
         visualizer.style === 'perspective' ||
         visualizer.style === 'terrain' ||
         visualizer.style === 'sphere' ||
-        visualizer.style === 'serato' ? (
+        visualizer.style === 'serato' ||
+        visualizer.style === 'spectrum' ? (
           <div className="space-y-1.5">
             <MicroLabel>Orientation</MicroLabel>
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
@@ -817,26 +853,31 @@ export function StyleTab() {
           </div>
         ) : null}
 
+        {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' && visualizer.style !== 'spectrum' ? (
+          // Bar count — the spectrum's own count lives in its card as Rows
+          // (the row stack maps its bands by row, not by bar), so the shared
+          // dial would sit there doing nothing on the spectrum.
+          <SliderRow
+            label="Bar count"
+            value={visualizer.barCount}
+            min={16}
+            max={256}
+            step={8}
+            onChange={(barCount) => patchVisualizer({ barCount })}
+          />
+        ) : null}
         {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' ? (
-          <>
-            <SliderRow
-              label="Bar count"
-              value={visualizer.barCount}
-              min={16}
-              max={256}
-              step={8}
-              onChange={(barCount) => patchVisualizer({ barCount })}
-            />
-            <SliderRow
-              label="Smoothing"
-              value={visualizer.smoothing}
-              min={0}
-              max={0.95}
-              step={0.05}
-              onChange={(smoothing) => patchVisualizer({ smoothing })}
-              format={(v) => v.toFixed(2)}
-            />
-          </>
+          // Smoothing — engine-level (the analyser's own time constant), so
+          // it shapes EVERY style's motion, spectrum rows included.
+          <SliderRow
+            label="Smoothing"
+            value={visualizer.smoothing}
+            min={0}
+            max={0.95}
+            step={0.05}
+            onChange={(smoothing) => patchVisualizer({ smoothing })}
+            format={(v) => v.toFixed(2)}
+          />
         ) : null}
         {(visualizer.style === 'perspective' || visualizer.style === 'terrain') ? (
           <>
@@ -1051,7 +1092,7 @@ export function StyleTab() {
           onChange={(sensitivity) => patchVisualizer({ sensitivity })}
           format={(v) => v.toFixed(1)}
         />
-        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel' && visualizer.style !== 'spectrum') ? (
+        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel') ? (
           <SliderRow
             label="Roundness"
             value={visualizer.roundness}
@@ -1067,7 +1108,6 @@ export function StyleTab() {
           visualizer.style !== 'sphere' &&
           visualizer.style !== 'dotsphere' &&
           visualizer.style !== 'veintunnel' &&
-          visualizer.style !== 'spectrum' &&
           visualizer.style !== 'serato') ? (
           <SliderRow
             label="Gap"
@@ -1080,7 +1120,7 @@ export function StyleTab() {
           />
         ) : null}
 
-        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' || visualizer.style === 'spectrum' ? (
+        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' ? (
           // The planet reads best as one clean orb — its mirrored twin just
           // doubled the dots into mush, so the sphere keeps no Mirror choice.
           // The dot sphere is a ball of dots the same way (and carries its
@@ -1090,7 +1130,9 @@ export function StyleTab() {
           // only. The vein tunnel is a head-on flight — a mirrored twin
           // just doubled the web into mush and the core stays singular, so
           // it answers the Glow switch only, exactly like the orb styles.
-          // Every other style answers the full Mirror family below.
+          // The spectrum JOINED the full Mirror family below (its stack
+          // folds and parts like the bars'), so every remaining style here
+          // answers the Glow switch only.
           <div className="space-y-1.5 pt-1">
             <MicroLabel>Glow</MicroLabel>
             <div className="flex h-8 items-center justify-end">
@@ -1138,7 +1180,8 @@ export function StyleTab() {
         {visualizer.mirror !== 'none' &&
         (visualizer.style === 'bars' ||
           visualizer.style === 'wave' ||
-          visualizer.style === 'grid') ? (
+          visualizer.style === 'grid' ||
+          visualizer.style === 'spectrum') ? (
           <div className="space-y-1.5">
             <SliderRow
               label="Mirror offset"
@@ -1162,6 +1205,16 @@ export function StyleTab() {
                 50% is the classic fold — the mirror traces the wave exactly.
                 Toward either end the mirrored line slides up or down away
                 from the original, opening a real offset between the two.
+              </p>
+            ) : null}
+            {visualizer.style === 'spectrum' ? (
+              <p className="text-xs leading-relaxed text-zinc-500">
+                Mirror folds the stack: the rows compress above the fold line
+                and their exact flip fills below it — 50% is the symmetric
+                butterfly, 100% the factory stack, 0% the flipped stack only.
+                Center parts the stack around the axis instead: the dial picks
+                which rows go up (50% is the factory layout), and the rows
+                re-lay to fill both sides.
               </p>
             ) : null}
           </div>
