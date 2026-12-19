@@ -1169,11 +1169,15 @@ function drawVisualizer(
       case 'perspective':
       case 'terrain':
       case 'serato':
-      case 'spectrum': {
+      case 'spectrum':
+      case 'prism':
+      case 'signal': {
         // These styles draw a classic left→right strip (the perspective road
         // included — its vanishing point then sits past the right edge, and
-        // the terrain landscape's horizon runs through the middle — and the
-        // spectrum's row stack: horizontal streaks stacking top→bottom).
+        // the terrain landscape's horizon runs through the middle — the
+        // spectrum's row stack: horizontal streaks stacking top→bottom, and
+        // the prism / signal map light styles: streaks and dot fields
+        // spreading along the strip around their waist lines).
         // Vertical orientation rotates that strip 90° counter-clockwise into a
         // top→bottom column: bass stays at the bottom, bars/wave grow sideways
         // from the layer's right edge (the perspective road points its
@@ -1206,6 +1210,8 @@ function drawVisualizer(
         else if (cfg.style === 'terrain') drawTerrain(styleRc, frame, cfg, S)
         else if (cfg.style === 'serato') drawSerato(styleRc, frame, cfg, S)
         else if (cfg.style === 'spectrum') drawSpectrumStyle(styleRc, frame, cfg, S)
+        else if (cfg.style === 'prism') drawPrismStyle(styleRc, frame, cfg, S)
+        else if (cfg.style === 'signal') drawSignalMapStyle(styleRc, frame, cfg, S)
         else drawGrid(styleRc, frame, cfg, S)
         break
       }
@@ -3491,6 +3497,651 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
       ctx.restore()
     }
   }
+}
+
+/* --------------- Prism & Signal Map (the two other light styles) --------------- */
+
+/**
+ * The light styles' shared band sampler — the reference's sampleBands, port
+ * exactly: every band maps its slice of the spectrum through the power curve
+ * (bin = (i/n)^1.35 × 45% of the spectrum), the edge envelope lifts the
+ * outer bands (0.55 + 0.45·sin), Sensitivity multiplies the punch, and the
+ * attack/decay smoothing (fast up 0.5, slow down 0.12) gives the streaks
+ * their flare-and-fall feel. Paused / silent tracks fall back to the
+ * reference's idle sculpt (its |sin·sin| pattern, the seed drifting with the
+ * style's speed clock so the preview stays alive).
+ *
+ * State lives per style slot so switching styles never bleeds, and the
+ * frame's styleTime guards it: the dispatch re-runs the draw for the invert
+ * stencil, and a second run in the SAME frame must read the same bands —
+ * not step the smoothing twice — or the stencil wouldn't match the layer.
+ */
+const lightBandState = new Map<string, { stamp: number; data: Float32Array }>()
+
+function lightBands(slot: string, n: number, frame: AudioFrame, sens: number, seed: number): Float32Array {
+  let st = lightBandState.get(slot)
+  if (!st || st.data.length !== n) {
+    st = { stamp: NaN, data: new Float32Array(n) }
+    lightBandState.set(slot, st)
+  }
+  if (st.stamp === frame.styleTime) return st.data
+  st.stamp = frame.styleTime
+  const freq = frame.freq
+  const len = Math.max(1, freq.length)
+  const active = frame.energy > 0.002
+  for (let i = 0; i < n; i++) {
+    let target: number
+    if (active) {
+      const bin = Math.min(len - 1, Math.floor(Math.pow(i / n, 1.35) * len * 0.45))
+      const env = 0.55 + 0.45 * Math.sin((Math.PI * (i + 0.5)) / n)
+      target = clamp01((freq[bin] ?? 0) * sens * (0.85 + 0.35 * env))
+    } else {
+      const env = 0.3 + 0.7 * Math.sin((Math.PI * (i + 0.5)) / n)
+      target = clamp01(0.08 + env * 0.72 * Math.abs(Math.sin(i * 0.61 + seed) * Math.sin(i * 0.19 + seed * 2)))
+    }
+    if (!active) {
+      st.data[i] = target
+    } else {
+      const prev = st.data[i]
+      const rate = target > prev ? 0.5 : 0.12
+      st.data[i] = prev + (target - prev) * rate
+    }
+  }
+  return st.data
+}
+
+/** A vertical flip about the line y = L (the caller's current space): every
+ *  draw after it lands mirrored around that line — the Mirror family's
+ *  flipped twin for the light styles whose content rides a waist line. */
+function flipAroundLine(c: CanvasRenderingContext2D, L: number): void {
+  c.translate(0, 2 * L)
+  c.scale(1, -1)
+}
+
+/** The light styles' own dark ground — the same near-black radial the
+ *  spectrum breathes on (light styles need it: additive glow washes out
+ *  over light backgrounds, by design). 0 on the dial keeps the project
+ *  background bare. */
+function lightStyleGround(ctx: CanvasRenderingContext2D, W: number, H: number, amt: number, la: number): void {
+  if (amt <= 0.004) return
+  ctx.save()
+  ctx.globalAlpha = la
+  ctx.globalCompositeOperation = 'source-over'
+  const bg = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.hypot(W, H) * 0.62)
+  bg.addColorStop(0, withAlpha('#1b2026', amt))
+  bg.addColorStop(1, withAlpha('#101112', amt))
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, W, H)
+  ctx.restore()
+}
+
+/** The film-grain finish shared with the spectrum (the seeded 256² tile in
+ *  'overlay' — exports pixel-exact). 0 = clean. */
+function lightStyleGrain(ctx: CanvasRenderingContext2D, W: number, H: number, amt: number, la: number): void {
+  if (amt <= 0.004) return
+  const pat = spectrumGrainPattern(ctx)
+  if (!pat) return
+  ctx.save()
+  ctx.globalAlpha = la * amt
+  ctx.globalCompositeOperation = 'overlay'
+  ctx.fillStyle = pat
+  ctx.fillRect(0, 0, W, H)
+  ctx.restore()
+}
+
+/**
+ * Prism — the light-style look from the marialiscano waveform-video-maker
+ * reference: a row of vertical rainbow light streaks riding the waveform
+ * around the stage's waist, a chromatic-split signal line running through
+ * them, white-hot peak flares over the loudest streaks, pixel blocks and
+ * sparks snapping to a coarse grid along the line, CRT scanlines and film
+ * grain finishing the broadcast look.
+ *
+ * Pipeline (the reference's exact recipe): the streaks paint into TWO
+ * low-res work buffers — body (⅓ scale, the readable bars) + halo (⅛ scale,
+ * whose upscale IS the bloom, carrying the white peak flares) — both
+ * edge-feathered, composited ADDITIVELY ('lighter') inside a clip that lets
+ * the glow spill 15% past the box; the split line + pixel blocks draw
+ * straight onto the canvas inside the same clip, scanlines and grain over
+ * the whole stage.
+ *
+ * Audio: the streaks' heights track the smoothed spectrum bands (Sensitivity
+ * scales the punch), their centers ride the raw waveform (the reference's
+ * taper shaping the ends), the rainbow hue sweeps with the clock (Speed dials
+ * the pace), and a flicker shimmers every streak while the track plays.
+ * Paused / silent tracks fall back to the reference's idle sculpt.
+ *
+ * Shared Shape & motion dials (answered like the bars do): Gap shrinks every
+ * streak's width symmetrically inside its slot, and the Mirror family
+ * re-homes the look — Mirror hangs a flipped twin from the offset dial's
+ * line (50% the classic symmetric fold), Center moves the whole waist to the
+ * axis. Orientation rides the shared strip branch. Roundness stays hidden
+ * (the streaks' gradient ends fade out — there is nothing to cap).
+ *
+ * Colors: 'signature' keeps the reference's own rainbow sweep; 'palette'
+ * paints every streak with the user's gradient sampled along the strip (the
+ * cycle sweep rides along) and tints the split line's three passes — the
+ * white-hot cores, the flares and the CRT dressing keep the reference look.
+ *
+ * Determinism: the sparks' rng is seeded per frame (mulberry32 from the
+ * styleTime), the grain tile is seeded, every clock reads styleTime — same
+ * config + frame → same pixels in preview and export.
+ */
+function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
+  const { ctx, width: W, height: H } = rc
+  const t = frame.styleTime
+  const sens = clamp(cfg.sensitivity, 0, 3)
+  const la = visualizerLayerAlpha(cfg)
+
+  // Dials — every read through ?? so a stale raw config never NaNs the draw.
+  const n = Math.round(clamp(cfg.prismStreaks ?? 40, 12, 64))
+  const glowAmt = clamp(cfg.prismGlow ?? 0.72, 0, 1)
+  const speed = clamp(cfg.prismSpeed ?? 0.5, 0.05, 1)
+  const grainAmt = clamp(cfg.prismGrain ?? 0.14, 0, 0.5)
+  const scanAmt = clamp01(cfg.prismScan ?? 1)
+  const backdropAmt = clamp01(cfg.prismBackdrop ?? 0.85)
+  const gapAmt = clamp01(cfg.gap ?? 0)
+  const mirrorMode = cfg.mirror ?? 'none'
+  const axisK = clamp01(cfg.mirrorOffset ?? 0.5)
+  const paletteMode = (cfg.prismColors ?? 'signature') === 'palette'
+
+  // Speed 0.5 rides the reference's own clocks (its t·40 hue sweep and
+  // t·13 flicker); the dial scales both together.
+  const speedRate = speed * 2
+  const hueClock = t * 80 * speedRate
+  const flickClock = t * 26 * speedRate
+
+  // The rows' box (the light-style geometry, same as the spectrum's): full
+  // stage width, small vertical margins, and the 15% spill the glow may
+  // bleed past before the canvas border crops it honestly.
+  const bw = W
+  const by = H * 0.07
+  const bh = H * 0.86
+  const spill = bh * 0.15
+  const reach = bh + spill * 2
+
+  const bands = lightBands('prism', n, frame, sens, 7.3 + t * (0.2 + speed * 0.6) * 0.35)
+  const active = frame.energy > 0.002
+  const wave = frame.wave
+
+  /** The waveform displacement at strip position u — the raw sample while
+   *  the track plays (the reference's taper easing the ends, Sensitivity
+   *  scaling the ride), the bands-driven sine weave when paused. */
+  const waveYNorm = (u: number): number => {
+    const idxFloat = u * (n - 1)
+    const i = Math.max(0, Math.min(n - 2, Math.floor(idxFloat)))
+    const frac = idxFloat - i
+    if (active && wave.length > 0) {
+      const ti = Math.min(wave.length - 1, Math.floor(u * (wave.length - 1)))
+      const taper = 0.35 + 0.65 * Math.sin(Math.PI * u)
+      return (wave[ti] ?? 0) * 1.45 * taper * sens
+    }
+    const s0 = Math.sin(i * 1.3 + 2.1)
+    const s1 = Math.sin((i + 1) * 1.3 + 2.1)
+    return ((bands[i] ?? 0) * s0 * (1 - frac) + (bands[i + 1] ?? 0) * s1 * frac) * 0.85
+  }
+
+  // Mirror geometry (canvas space): the waist line the content rides, and
+  // the flipped twin's travel line (50% the classic symmetric fold — the
+  // copy line sweeps 22%..78% of the canvas like the wave's does).
+  const midY = by + bh * 0.5
+  const waistY = mirrorMode === 'center' ? H * axisK : midY
+  const copyLine = H * (0.22 + 0.56 * axisK)
+  const toBufY = (yCanvas: number, th: number): number => ((yCanvas - (by - spill)) / reach) * th
+
+  /* ---- pass 1 — the style's own dark ground ---- */
+  lightStyleGround(ctx, W, H, backdropAmt, la)
+
+  /* ---- pass 2 — the streaks, painted twice (body + bloom halo) ----
+   * The reference paints the SAME streaks into a ⅓-scale body buffer and a
+   * ⅛-scale halo buffer that also carries the white peak flares (the top-3
+   * loudest bands). Each streak: a vertical gradient bar centered on the
+   * waveform line, hue sweeping across the strip with the clock, width
+   * breathing with its band, Gap shrinking it inside its slot. Mirror hangs
+   * the exact flipped twin alongside (painted into the same buffers). */
+  const bodyW = Math.max(32, Math.round(bw / 3))
+  const bodyH = Math.max(24, Math.round(reach / 3))
+  const haloW = Math.max(16, Math.round(bw / 8))
+  const haloH = Math.max(12, Math.round(reach / 8))
+  const body = getWork('viz:prismBody', bodyW, bodyH)
+  const halo = getWork('viz:prismHalo', haloW, haloH)
+  const bodyCtx = resetWork(body.getContext('2d')!)
+  const haloCtx = resetWork(halo.getContext('2d')!)
+
+  /** The streak's color family at strip position u — signature rides the
+   *  hue clock (the hot core one lightness up, the +40° companion shading
+   *  the lower half); palette samples the user's gradient along the strip
+   *  with the cycle sweep riding along. Both keep a white-hot core. */
+  const streakStops = (u: number): [string, string, string, string, string] => {
+    if (paletteMode) {
+      const g = cfg.gradient
+      const c = sampleGradient(g.stops, u, t, g.cycleColors, g.cycleSpeed)
+      const c2 = sampleGradient(g.stops, (u + 0.06) % 1, t, g.cycleColors, g.cycleSpeed)
+      return [withAlpha(c, 0), withAlpha(c, 0.75), 'rgba(255,255,255,0.95)', withAlpha(c2, 0.75), withAlpha(c2, 0)]
+    }
+    const hue = ((u * 300 + hueClock) % 360 + 360) % 360
+    return [
+      `hsla(${hue},100%,60%,0)`,
+      `hsla(${hue},100%,62%,0.75)`,
+      `hsla(${hue},100%,88%,0.95)`,
+      `hsla(${(hue + 40) % 360},100%,62%,0.75)`,
+      `hsla(${hue},100%,60%,0)`,
+    ]
+  }
+
+  const paintStreaks = (tCtx: CanvasRenderingContext2D, tw: number, th: number, includeFlares: boolean): void => {
+    tCtx.clearRect(0, 0, tw, th)
+    const waistBuf = toBufY(waistY, th)
+    const copyBuf = toBufY(copyLine, th)
+    const passes = mirrorMode === 'mirror' ? [0, copyBuf] : [0]
+    for (const flipY of passes) {
+      tCtx.save()
+      if (flipY !== 0) flipAroundLine(tCtx, flipY)
+      tCtx.globalCompositeOperation = 'lighter'
+      for (let i = 0; i < n; i++) {
+        const u = i / (n - 1)
+        const a = bands[i] ?? 0
+        const x = u * tw
+        const cy = waistBuf - waveYNorm(u) * (th * 0.22)
+        const flicker = active ? 0.82 + 0.18 * Math.sin(flickClock + i * 2.1) : 1
+        const h = th * (0.16 + a * 0.72) * flicker
+        const [e0, ca, core, cb, e1] = streakStops(u)
+        const g = tCtx.createLinearGradient(0, cy - h / 2, 0, cy + h / 2)
+        g.addColorStop(0, e0)
+        g.addColorStop(0.42, ca)
+        g.addColorStop(0.5, core)
+        g.addColorStop(0.58, cb)
+        g.addColorStop(1, e1)
+        tCtx.fillStyle = g
+        // Gap shrinks the streak symmetrically inside its slot (0 = the
+        // factory breathing room); sub-pixel streaks drop out.
+        const sw = Math.max(2, (tw / n) * (0.65 + a * 0.65)) * (1 - gapAmt)
+        if (sw >= 1) tCtx.fillRect(x - sw / 2, cy - h / 2, sw, h)
+      }
+      if (includeFlares) {
+        // The top-3 loudest bands get white vertical flares (the reference's
+        // running scan) — the halo pass carries them, so the Glow dial
+        // scales the flares with the bloom.
+        let p0 = 0
+        let p1 = 1
+        let p2 = 2
+        for (let i = 0; i < n; i++) {
+          if ((bands[i] ?? 0) > (bands[p0] ?? 0)) {
+            p2 = p1
+            p1 = p0
+            p0 = i
+          } else if ((bands[i] ?? 0) > (bands[p1] ?? 0)) {
+            p2 = p1
+            p1 = i
+          } else if ((bands[i] ?? 0) > (bands[p2] ?? 0)) {
+            p2 = i
+          }
+        }
+        for (const pk of [p0, p1, p2]) {
+          const u = pk / (n - 1)
+          const px = u * tw
+          const py = waistBuf - waveYNorm(u) * (th * 0.22)
+          const ph = th * (0.45 + (bands[pk] ?? 0) * 0.5)
+          const fg = tCtx.createLinearGradient(0, py - ph / 2, 0, py + ph / 2)
+          fg.addColorStop(0, 'rgba(255,255,255,0)')
+          fg.addColorStop(0.5, `rgba(255,240,255,${(0.55 + (bands[pk] ?? 0) * 0.4).toFixed(3)})`)
+          fg.addColorStop(1, 'rgba(255,255,255,0)')
+          tCtx.fillStyle = fg
+          tCtx.fillRect(px - tw * 0.02, py - ph / 2, tw * 0.04, ph)
+        }
+      }
+      tCtx.restore()
+    }
+  }
+  paintStreaks(bodyCtx, body.width, body.height, false)
+  paintStreaks(haloCtx, halo.width, halo.height, true)
+
+  /* ---- pass 3 — the composite + the chromatic-split line + pixel blocks ----
+   * Edge-feather both buffers and stack them additively inside the spill
+   * clip (the halo at the Glow dial's alpha — 0.72 is the reference's bloom
+   * — gated by the shared Glow switch, the body at the reference's 0.88),
+   * then the three RGB-split passes of the signal line and the 72 grid-
+   * snapped pixel blocks with their sparks, all 'lighter'. */
+  spectrumFadeEdges(haloCtx, halo.width, halo.height)
+  spectrumFadeEdges(bodyCtx, body.width, body.height)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, by - spill, bw, reach)
+  ctx.clip()
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.globalCompositeOperation = 'lighter'
+  if (cfg.glow && glowAmt > 0.004) {
+    ctx.globalAlpha = la * glowAmt
+    ctx.drawImage(halo, 0, by - spill, bw, reach)
+  }
+  ctx.globalAlpha = la * 0.88
+  ctx.drawImage(body, 0, by - spill, bw, reach)
+
+  const unit = Math.max(2, Math.round(bw / 160))
+  const edgeFade = (u: number): number => Math.max(0, Math.min(1, u / 0.18, (1 - u) / 0.18))
+  const drawSplitLine = (): void => {
+    ctx.lineWidth = Math.max(1.5, unit * 0.75)
+    // Signature: the reference's own RGB split (the chromatic aberration IS
+    // the look). Palette: three stops of the user's gradient split apart.
+    const cols: string[] = paletteMode
+      ? [0.12, 0.5, 0.88].map((at) =>
+          sampleGradient(cfg.gradient.stops, at, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed),
+        )
+      : ['rgb(255,40,80)', 'rgb(60,255,140)', 'rgb(60,110,255)']
+    const alphas = [0.85, 0.75, 0.85]
+    const offsets = [-unit, 0, unit]
+    const steps = 96
+    for (let s = 0; s < 3; s++) {
+      const lg = ctx.createLinearGradient(0, 0, bw, 0)
+      lg.addColorStop(0, withAlpha(cols[s], 0))
+      lg.addColorStop(0.18, withAlpha(cols[s], alphas[s]))
+      lg.addColorStop(0.82, withAlpha(cols[s], alphas[s]))
+      lg.addColorStop(1, withAlpha(cols[s], 0))
+      ctx.strokeStyle = lg
+      ctx.beginPath()
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps
+        const x = u * bw + offsets[s]
+        const y = waistY - waveYNorm(u) * (bh * 0.36)
+        if (j === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      ctx.stroke()
+    }
+  }
+  const drawPixelBlocks = (): void => {
+    // 72 white squares snapping to the unit grid along the center line, the
+    // loudest zones brightest (the edge fade keeps the ends quiet); the
+    // sparks are seeded per frame — same frame, same sparks, exports exact.
+    const rng = mulberry32((Math.floor(t * 120) ^ 0x51ab3c) >>> 0)
+    const blockCount = 72
+    for (let b = 0; b < blockCount; b++) {
+      const u = b / blockCount
+      const x = u * bw
+      const y = waistY - waveYNorm(u) * (bh * 0.36)
+      const bi = Math.min(n - 1, Math.floor(u * n))
+      const a = bands[bi] ?? 0
+      const ef = edgeFade(u)
+      if (ef <= 0) continue
+      const gx = Math.round(x / unit) * unit
+      const gy = Math.round(y / unit) * unit
+      ctx.fillStyle = `rgba(255,255,255,${((0.55 + a * 0.45) * ef).toFixed(3)})`
+      ctx.fillRect(gx, gy - unit / 2, unit, unit)
+      if (active && rng() < a * 0.32 * ef) {
+        const sy = gy + (rng() - 0.5) * bh * 0.25 * a
+        const sc = paletteMode
+          ? sampleGradient(cfg.gradient.stops, rng(), t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed)
+          : `hsl(${Math.floor(rng() * 360)},100%,75%)`
+        ctx.fillStyle = withAlpha(sc, 0.9)
+        ctx.fillRect(gx, Math.round(sy / unit) * unit, unit, unit)
+      }
+    }
+  }
+  drawSplitLine()
+  drawPixelBlocks()
+  if (mirrorMode === 'mirror') {
+    // The flipped twin of the line + blocks (the streaks' twin is already
+    // in the buffers).
+    ctx.save()
+    flipAroundLine(ctx, copyLine)
+    drawSplitLine()
+    drawPixelBlocks()
+    ctx.restore()
+  }
+  ctx.restore()
+
+  /* ---- pass 4 — the CRT scanlines + film grain ----
+   * The reference finishes the broadcast look with an 'overlay' scanline
+   * field over the whole stage (the Scan dial scales it, 1 = the factory
+   * texture) and the seeded grain tile. */
+  if (scanAmt > 0.004) {
+    const scanStep = Math.max(4, Math.round(H / 40))
+    const scanH = Math.max(1, Math.round(scanStep * 0.3))
+    ctx.save()
+    ctx.globalCompositeOperation = 'overlay'
+    ctx.globalAlpha = la * 0.32 * scanAmt
+    ctx.fillStyle = '#ffffff'
+    for (let ly = 0; ly < H; ly += scanStep) ctx.fillRect(0, ly, W, scanH)
+    ctx.restore()
+  }
+  lightStyleGrain(ctx, W, H, grainAmt, la)
+}
+
+/**
+ * Signal Map — the light-style look from the marialiscano waveform-video-
+ * maker reference: a dot matrix hugging a drifting signal curve — a dense
+ * white core tracing the line, an orange fringe hugging it from below, and
+ * blue levels fading upward like a field of signal strength — over soft
+ * glow ribbons, film grain finishing the surface.
+ *
+ * Pipeline (the reference's exact recipe): the glow ribbons paint into TWO
+ * low-res work buffers (body ⅓ + halo ⅛, edge-feathered, composited
+ * ADDITIVELY — no clip: the ribbons' own feather bounds the spill); the dot
+ * field builds four Path2D levels (core / edge / 3+ blue bands) sampled on
+ * the grid and fills them additively straight onto the canvas.
+ *
+ * Audio: the curve is a two-sine drift whose amplitudes ride the average
+ * level and the local band (Sensitivity scales the band punch through the
+ * smoothed sampler); each column's dot reach breathes with its band.
+ * Paused / silent tracks fall back to the reference's idle sculpt.
+ *
+ * Shared Shape & motion dials (answered like the bars do): Gap spreads the
+ * dot grid's pitch (sparser, more delicate field), and the Mirror family
+ * re-homes the map — Mirror hangs a flipped twin from the offset dial's
+ * line (50% the classic symmetric fold), Center moves the curve's waist to
+ * the axis. Orientation rides the shared strip branch. Roundness stays
+ * hidden (the field is built from dots — already round).
+ *
+ * Colors: 'signature' keeps the reference's own deep-blue field rising to
+ * the white-hot core with its orange edge; 'palette' paints the ribbons and
+ * the dot levels with the user's gradient — first stop deep in the field,
+ * last at the burning core, the cycle sweep riding along.
+ */
+function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
+  const { ctx, width: W, height: H } = rc
+  const t = frame.styleTime
+  const sens = clamp(cfg.sensitivity, 0, 3)
+  const la = visualizerLayerAlpha(cfg)
+
+  // Dials — every read through ?? so a stale raw config never NaNs the draw.
+  const n = 16 // the reference's own band count
+  const density = Math.round(clamp(cfg.signalDensity ?? 64, 32, 96))
+  const glowAmt = clamp(cfg.signalGlow ?? 0.55, 0, 1)
+  const speed = clamp(cfg.signalSpeed ?? 0.5, 0.05, 1)
+  const grainAmt = clamp(cfg.signalGrain ?? 0.16, 0, 0.5)
+  const backdropAmt = clamp01(cfg.signalBackdrop ?? 0.85)
+  const gapAmt = clamp01(cfg.gap ?? 0)
+  const mirrorMode = cfg.mirror ?? 'none'
+  const axisK = clamp01(cfg.mirrorOffset ?? 0.5)
+  const paletteMode = (cfg.signalColors ?? 'signature') === 'palette'
+
+  const bw = W
+  const by = H * 0.07
+  const bh = H * 0.86
+  const spill = bh * 0.15
+  const reach = bh + spill * 2
+
+  const speedT = t * (0.2 + speed * 0.6)
+  const bands = lightBands('signal', n, frame, sens, 6.1 + speedT * 0.35)
+  let sum = 0
+  for (let i = 0; i < n; i++) sum += bands[i] ?? 0
+  const lev = sum / n
+
+  // Speed 0.5 rides the reference's own clocks (its t·1.1 / t·1.7 drift).
+  const speedRate = speed * 2
+
+  /** The signal curve at strip position u: a slow carrier sine riding the
+   *  average level plus a fast shimmer riding the local band. */
+  const curveNorm = (u: number): number => {
+    const k = bands[Math.min(n - 1, Math.floor(u * n))] ?? 0
+    return (
+      Math.sin(u * Math.PI * 2.4 + t * 2.2 * speedRate + 0.9) * (0.24 + lev * 0.7) +
+      Math.sin(u * Math.PI * 5.8 - t * 3.4 * speedRate - 1.1) * (0.06 + k * 0.16)
+    )
+  }
+
+  // Mirror geometry (canvas space) — same family as the prism's.
+  const midY = by + bh * 0.5
+  const waistY = mirrorMode === 'center' ? H * axisK : midY
+  const copyLine = H * (0.22 + 0.56 * axisK)
+  const toBufY = (yCanvas: number, th: number): number => ((yCanvas - (by - spill)) / reach) * th
+
+  /* ---- pass 1 — the style's own dark ground ---- */
+  lightStyleGround(ctx, W, H, backdropAmt, la)
+
+  /* ---- pass 2 — the glow ribbons, painted twice (body + bloom halo) ----
+   * Column gradients hanging from the curve — deep blue at the top fading
+   * to the hot orange under the line — into the ⅓ body + ⅛ halo buffers.
+   * Mirror hangs the exact flipped twin (painted into the same buffers). */
+  const bodyW = Math.max(32, Math.round(bw / 3))
+  const bodyH = Math.max(24, Math.round(reach / 3))
+  const haloW = Math.max(16, Math.round(bw / 8))
+  const haloH = Math.max(12, Math.round(reach / 8))
+  const body = getWork('viz:sigBody', bodyW, bodyH)
+  const halo = getWork('viz:sigHalo', haloW, haloH)
+  const bodyCtx = resetWork(body.getContext('2d')!)
+  const haloCtx = resetWork(halo.getContext('2d')!)
+
+  const ribbonStops = (k: number): [string, string, string, string] => {
+    if (paletteMode) {
+      const g = cfg.gradient
+      const top = sampleGradient(g.stops, 0.2, t, g.cycleColors, g.cycleSpeed)
+      const mid = sampleGradient(g.stops, 0.5, t, g.cycleColors, g.cycleSpeed)
+      const low = sampleGradient(g.stops, 0.8, t, g.cycleColors, g.cycleSpeed)
+      const tip = sampleGradient(g.stops, 0.9, t, g.cycleColors, g.cycleSpeed)
+      return [withAlpha(top, 0), withAlpha(mid, 0.3 + k * 0.35), withAlpha(low, 0.6), withAlpha(tip, 0)]
+    }
+    return ['rgba(30,70,255,0)', `rgba(50,110,255,${(0.3 + k * 0.35).toFixed(3)})`, 'rgba(255,90,40,0.6)', 'rgba(255,80,40,0)']
+  }
+
+  const paintGlow = (tCtx: CanvasRenderingContext2D, tw: number, th: number): void => {
+    tCtx.clearRect(0, 0, tw, th)
+    const waistF = (waistY - (by - spill)) / reach
+    const copyF = (copyLine - (by - spill)) / reach
+    const passes = mirrorMode === 'mirror' ? [0, copyF] : [0]
+    for (const flipF of passes) {
+      tCtx.save()
+      if (flipF !== 0) flipAroundLine(tCtx, flipF * th)
+      tCtx.globalCompositeOperation = 'lighter'
+      const cols = Math.max(24, Math.round(tw / 2))
+      const colW = tw / cols
+      const padY = th * (spill / reach)
+      const innerH = th - padY * 2
+      const ribH = innerH * 0.6
+      for (let c = 0; c < cols; c++) {
+        const u = c / (cols - 1)
+        const y = padY + innerH * waistF - curveNorm(u) * (innerH * 0.32)
+        const k = bands[Math.min(n - 1, Math.floor(u * n))] ?? 0
+        const [e0, mid, low, e1] = ribbonStops(k)
+        const g = tCtx.createLinearGradient(0, y - ribH * 0.75, 0, y + ribH * 0.2)
+        g.addColorStop(0, e0)
+        g.addColorStop(0.6, mid)
+        g.addColorStop(0.88, low)
+        g.addColorStop(1, e1)
+        tCtx.fillStyle = g
+        tCtx.fillRect(c * colW, y - ribH * 0.75, Math.max(1.5, colW + 0.5), ribH * 0.95)
+      }
+      tCtx.restore()
+    }
+  }
+  paintGlow(bodyCtx, body.width, body.height)
+  paintGlow(haloCtx, halo.width, halo.height)
+
+  /* ---- pass 3 — the additive composite ----
+   * Edge-feather both buffers and stack them additively — the halo at the
+   * Glow dial's alpha (0.55 is the reference's bloom, gated by the shared
+   * Glow switch), the body at the reference's 0.6. No spill clip: the
+   * buffers' own feather bounds the glow, exactly like the reference. */
+  spectrumFadeEdges(haloCtx, halo.width, halo.height)
+  spectrumFadeEdges(bodyCtx, body.width, body.height)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.globalCompositeOperation = 'lighter'
+  if (cfg.glow && glowAmt > 0.004) {
+    ctx.globalAlpha = la * glowAmt
+    ctx.drawImage(halo, 0, by - spill, bw, reach)
+  }
+  ctx.globalAlpha = la * 0.6
+  ctx.drawImage(body, 0, by - spill, bw, reach)
+
+  /* ---- pass 4 — the dot field ----
+   * The reference's grid: every column samples the curve and builds dots —
+   * the white core ON the line, the orange fringe just under it, blue
+   * levels fading upward through the reach (each column's reach breathes
+   * with its band), the edge fade keeping both ends quiet. Gap spreads the
+   * grid's pitch (sparser field). Mirror hangs the exact flipped twin. */
+  const step = Math.max(4, Math.round(bw / density)) * (1 + gapAmt)
+  const dotR = step * 0.22
+  const top = by - spill * 0.6
+  const bottom = by + bh + spill * 0.6
+  const levelsN = 4
+  const paths = {
+    core: new Path2D(),
+    edge: new Path2D(),
+    blue: Array.from({ length: levelsN }, () => new Path2D()),
+  }
+  const addDot = (p: Path2D, x: number, y: number, r: number): void => {
+    p.moveTo(x + r, y)
+    p.arc(x, y, r, 0, Math.PI * 2)
+  }
+  for (let x = step / 2; x < bw; x += step) {
+    const u = x / bw
+    const fade = Math.min(1, u / 0.22, (1 - u) / 0.22)
+    if (fade <= 0.18) continue
+    const yc = waistY - curveNorm(u) * (bh * 0.32)
+    const k = bands[Math.min(n - 1, Math.floor(u * n))] ?? 0
+    const reachY = bh * (0.35 + k * 0.45)
+    for (let y = top; y <= bottom; y += step) {
+      const d = y - yc
+      if (Math.abs(d) < step * 0.6) {
+        addDot(paths.core, x, y, dotR * 1.35 * fade + 0.4)
+      } else if (d > 0 && d < step * 1.6) {
+        addDot(paths.edge, x, y, dotR * 1.2 * fade + 0.3)
+      } else if (d < 0 && -d < reachY) {
+        const strength = 1 + d / reachY
+        const li = Math.min(levelsN - 1, Math.floor(strength * fade * levelsN))
+        addDot(paths.blue[li], x, y, dotR * (0.8 + strength * 0.4))
+      }
+    }
+  }
+  const g = cfg.gradient
+  const levelCol = (i: number): string =>
+    paletteMode
+      ? withAlpha(
+          sampleGradient(g.stops, (i / (levelsN - 1)) * 0.8, t, g.cycleColors, g.cycleSpeed),
+          0.18 + (i / (levelsN - 1)) * 0.72,
+        )
+      : `rgba(90,140,255,${(0.18 + (i / (levelsN - 1)) * 0.72).toFixed(2)})`
+  const edgeCol = paletteMode
+    ? withAlpha(sampleGradient(g.stops, 0.88, t, g.cycleColors, g.cycleSpeed), 0.95)
+    : 'rgba(255,120,70,0.95)'
+  const coreCol = paletteMode
+    ? withAlpha(sampleGradient(g.stops, 1, t, g.cycleColors, g.cycleSpeed), 0.98)
+    : 'rgba(255,245,235,0.98)'
+  const drawDots = (): void => {
+    for (let i = 0; i < levelsN; i++) {
+      ctx.fillStyle = levelCol(i)
+      ctx.fill(paths.blue[i])
+    }
+    ctx.fillStyle = edgeCol
+    ctx.fill(paths.edge)
+    ctx.fillStyle = coreCol
+    ctx.fill(paths.core)
+  }
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+  drawDots()
+  if (mirrorMode === 'mirror') {
+    ctx.save()
+    flipAroundLine(ctx, copyLine)
+    drawDots()
+    ctx.restore()
+  }
+  ctx.restore()
+
+  /* ---- pass 5 — the film grain ---- */
+  lightStyleGrain(ctx, W, H, grainAmt, la)
 }
 
 /**

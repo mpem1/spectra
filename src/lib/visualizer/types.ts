@@ -33,7 +33,7 @@ export type GradientPresetId = 'sunset' | 'aurora' | 'ember' | 'neon' | 'mono'
 
 /* --------------------------------- Visualizer -------------------------------- */
 
-export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel' | 'spectrum'
+export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel' | 'spectrum' | 'prism' | 'signal'
 export type MirrorMode = 'none' | 'mirror' | 'center'
 
 export interface VisualizerConfig {
@@ -337,6 +337,59 @@ export interface VisualizerConfig {
    *  editor — first stop at the dissolving tail, last stop at the burning
    *  tip, the cycle sweep riding along. */
   spectrumColors: 'signature' | 'palette'
+  /** Prism style — how many vertical light streaks spread across the stage
+   *  (12..64; 40 is the reference look). Each streak rides the waveform
+   *  around the stage's waist, its rainbow hue sweeping across the strip. */
+  prismStreaks: number
+  /** Prism style — the bloom strength 0..1 on every streak (the halo pass
+   *  width/alpha; the shared Glow switch gates the whole bloom). 0.72 is
+   *  the reference look. */
+  prismGlow: number
+  /** Prism style — how fast the rainbow hue sweeps and the streaks
+   *  flicker, 0.05..1 (0.5 is the reference pace). */
+  prismSpeed: number
+  /** Prism style — the film-grain overlay 0..0.5 (0 = clean;
+   *  0.14 is the reference look's grain). */
+  prismGrain: number
+  /** Prism style — the CRT scanline overlay 0..1 (0 = off; 1 is the
+   *  reference look's broadcast texture). */
+  prismScan: number
+  /** Prism style — the style's own dark space 0..1. 0.85 (the factory
+   *  look) paints the deep ink backdrop the glowing streaks live on (light
+   *  styles need a dark ground, like the reference's locked ink);
+   *  0 keeps the project's background bare behind the streaks. */
+  prismBackdrop: number
+  /** Prism style — where the streaks' colors come from. 'signature' keeps
+   *  the reference's own rainbow sweep (hue riding the strip with the
+   *  speed dial); 'palette' paints every streak with the shared gradient
+   *  editor sampled along the strip — first stop at the left edge, last at
+   *  the right, the cycle sweep riding along. The white-hot cores, the
+   *  top-peak flares and the CRT dressing keep the reference's own look. */
+  prismColors: 'signature' | 'palette'
+  /** Signal Map style — how many dot columns grid the stage (32..96;
+   *  64 is the reference look). The dot field hugs the signal curve as it
+   *  drifts with the music. */
+  signalDensity: number
+  /** Signal Map style — the glow-ribbon bloom strength 0..1 (the halo
+   *  pass alpha; the shared Glow switch gates the whole bloom). 0.55 is
+   *  the reference look. */
+  signalGlow: number
+  /** Signal Map style — how fast the signal curve drifts, 0.05..1
+   *  (0.5 is the reference pace). */
+  signalSpeed: number
+  /** Signal Map style — the film-grain overlay 0..0.5 (0 = clean;
+   *  0.16 is the reference look's grain). */
+  signalGrain: number
+  /** Signal Map style — the style's own dark space 0..1. 0.85 (the
+   *  factory look) paints the deep ink backdrop the dot field lives on;
+   *  0 keeps the project's background bare behind the map. */
+  signalBackdrop: number
+  /** Signal Map style — where the map's colors come from. 'signature'
+   *  keeps the reference's own deep-blue field rising to the white-hot
+   *  core curve with its orange edge; 'palette' paints the glow ribbons
+   *  and dot levels with the shared gradient editor — first stop deep in
+   *  the field, last at the burning core, the cycle sweep riding along. */
+  signalColors: 'signature' | 'palette'
   /** Serato style — seconds of the track visible across the strip (4..30).
    *  The turntable needle sits dead center and the whole-song waveform
    *  scrolls under it; this dial zooms the strip in and out. */
@@ -3425,6 +3478,24 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     spectrumGrain: 0.18,
     spectrumBackdrop: 0.85,
     spectrumColors: 'signature',
+    // The reference look: 40 rainbow light streaks riding the waveform
+    // around the stage's waist over a chromatic-split signal line, CRT
+    // scanlines finishing the broadcast look; and the signal map — a dot
+    // matrix hugging a drifting signal curve, blue levels rising to the
+    // white-hot core with its orange edge, glow ribbons underneath.
+    prismStreaks: 40,
+    prismGlow: 0.72,
+    prismSpeed: 0.5,
+    prismGrain: 0.14,
+    prismScan: 1,
+    prismBackdrop: 0.85,
+    prismColors: 'signature',
+    signalDensity: 64,
+    signalGlow: 0.55,
+    signalSpeed: 0.5,
+    signalGrain: 0.16,
+    signalBackdrop: 0.85,
+    signalColors: 'signature',
     seratoWindow: 12,
     seratoHeight: 0.62,
     seratoColors: 'rainbow',

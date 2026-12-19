@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Rows3, Sparkles, Trash2, Wand2, Waves, Waypoints } from 'lucide-react'
+import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Rows3, ScatterChart, Sparkles, Trash2, Triangle, Wand2, Waves, Waypoints } from 'lucide-react'
 import { toast } from 'sonner'
 import type { VisualizerStyle } from '@/lib/visualizer/types'
 import { extractPaletteFromArt } from '@/lib/visualizer/palette'
@@ -37,6 +37,8 @@ const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] =
   { id: 'imgviz', label: 'Image', icon: ImagePlus },
   { id: 'veintunnel', label: 'Vein Tunnel', icon: Waypoints },
   { id: 'spectrum', label: 'Spectrum', icon: Rows3 },
+  { id: 'prism', label: 'Prism', icon: Triangle },
+  { id: 'signal', label: 'Signal Map', icon: ScatterChart },
 ]
 
 /** Plain uppercase section label (VISUALIZER / GRADIENT / …) like the reference UI. */
@@ -746,14 +748,214 @@ export function StyleTab() {
         </section>
       ) : null}
 
+      {/* Prism — the light-style streaks' own card (same home as the
+          Spectrum / Vein Tunnel cards). Colors chooses between the
+          reference's rainbow sweep and the user's palette (the shared
+          gradient editor below shows for the prism in Palette mode only). */}
+      {visualizer.style === 'prism' ? (
+        <section className={sectionShell('fuchsia', 'space-y-2')}>
+          <SectionLabel accent="fuchsia">PRISM</SectionLabel>
+          <div className="space-y-1.5">
+            <MicroLabel>Colors</MicroLabel>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+              {(
+                [
+                  { id: 'signature', label: 'Signature' },
+                  { id: 'palette', label: 'Palette' },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={visualizer.prismColors === c.id}
+                  onClick={() => patchVisualizer({ prismColors: c.id })}
+                  className={cn(
+                    'h-7 rounded-md text-xs transition-colors',
+                    visualizer.prismColors === c.id
+                      ? 'bg-emerald-500 font-medium text-zinc-950'
+                      : 'text-zinc-300 hover:text-zinc-100',
+                  )}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <SliderRow
+            label="Streaks"
+            value={visualizer.prismStreaks}
+            min={12}
+            max={64}
+            step={1}
+            onChange={(prismStreaks) => patchVisualizer({ prismStreaks })}
+            format={(v) => `${Math.round(v)}`}
+          />
+          <SliderRow
+            label="Glow strength"
+            value={visualizer.prismGlow}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(prismGlow) => patchVisualizer({ prismGlow })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Speed"
+            value={visualizer.prismSpeed}
+            min={0.05}
+            max={1}
+            step={0.05}
+            onChange={(prismSpeed) => patchVisualizer({ prismSpeed })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Scanlines"
+            value={visualizer.prismScan}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(prismScan) => patchVisualizer({ prismScan })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <SliderRow
+            label="Grain"
+            value={visualizer.prismGrain}
+            min={0}
+            max={0.5}
+            step={0.01}
+            onChange={(prismGrain) => patchVisualizer({ prismGrain })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Backdrop"
+            value={visualizer.prismBackdrop}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(prismBackdrop) => patchVisualizer({ prismBackdrop })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <p className="text-xs leading-relaxed text-zinc-500">
+            Rainbow light streaks riding the waveform around the stage&apos;s
+            waist — white-hot peak flares over the loudest streaks, a
+            chromatic-split signal line through them, pixel blocks sparking
+            along it, CRT scanlines finishing the broadcast look. Colors:
+            Signature keeps the reference&apos;s rainbow sweep; Palette paints
+            every streak with your gradient from the editor below (swept
+            across the strip — the cycle rides along). Streaks sets how many
+            light bars spread across the stage. Speed drives the hue sweep
+            and the flicker. Gap, Mirror, Orientation and Sensitivity live in
+            Shape &amp; motion. Backdrop 0% lets your own background show
+            behind the streaks; Glow strength works with the Glow switch in
+            Shape &amp; motion.
+          </p>
+        </section>
+      ) : null}
+
+      {/* Signal Map — the light-style dot field's own card. Colors chooses
+          between the reference's deep-blue field and the user's palette
+          (the shared gradient editor below shows for the signal map in
+          Palette mode only). */}
+      {visualizer.style === 'signal' ? (
+        <section className={sectionShell('cyan', 'space-y-2')}>
+          <SectionLabel accent="cyan">SIGNAL MAP</SectionLabel>
+          <div className="space-y-1.5">
+            <MicroLabel>Colors</MicroLabel>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+              {(
+                [
+                  { id: 'signature', label: 'Signature' },
+                  { id: 'palette', label: 'Palette' },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={visualizer.signalColors === c.id}
+                  onClick={() => patchVisualizer({ signalColors: c.id })}
+                  className={cn(
+                    'h-7 rounded-md text-xs transition-colors',
+                    visualizer.signalColors === c.id
+                      ? 'bg-emerald-500 font-medium text-zinc-950'
+                      : 'text-zinc-300 hover:text-zinc-100',
+                  )}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <SliderRow
+            label="Density"
+            value={visualizer.signalDensity}
+            min={32}
+            max={96}
+            step={1}
+            onChange={(signalDensity) => patchVisualizer({ signalDensity })}
+            format={(v) => `${Math.round(v)} cols`}
+          />
+          <SliderRow
+            label="Glow strength"
+            value={visualizer.signalGlow}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(signalGlow) => patchVisualizer({ signalGlow })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Speed"
+            value={visualizer.signalSpeed}
+            min={0.05}
+            max={1}
+            step={0.05}
+            onChange={(signalSpeed) => patchVisualizer({ signalSpeed })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Grain"
+            value={visualizer.signalGrain}
+            min={0}
+            max={0.5}
+            step={0.01}
+            onChange={(signalGrain) => patchVisualizer({ signalGrain })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Backdrop"
+            value={visualizer.signalBackdrop}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(signalBackdrop) => patchVisualizer({ signalBackdrop })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <p className="text-xs leading-relaxed text-zinc-500">
+            A dot matrix hugging a drifting signal curve — the white core
+            traces the line, the orange fringe hugs it from below, and blue
+            levels fade upward like a field of signal strength over soft glow
+            ribbons. Colors: Signature keeps the reference&apos;s deep-blue
+            field; Palette paints the ribbons and dot levels with your
+            gradient from the editor below (first color deep in the field,
+            last at the burning core — the cycle sweep rides along). Density
+            sets how many dot columns grid the stage; Speed drifts the curve.
+            Gap, Mirror, Orientation and Sensitivity live in Shape &amp;
+            motion. Backdrop 0% lets your own background show behind the map;
+            Glow strength works with the Glow switch in Shape &amp; motion.
+          </p>
+        </section>
+      ) : null}
+
       {/* Gradient — the perspective style keeps its own strict two-color
           split (Up / Down pickers above) and the Vein Tunnel carries its
-          own two vein hues the same way. The Spectrum shows the editor only
-          in Palette mode — Signature is the reference's own ramp, so the
-          palette would sit there doing nothing; every other style sweeps
-          the palette directly. */}
+          own two vein hues the same way. The Spectrum / Prism / Signal Map
+          show the editor only in Palette mode — Signature is the
+          reference's own colors, so the palette would sit there doing
+          nothing; every other style sweeps the palette directly. */}
       {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' &&
-      (visualizer.style !== 'spectrum' || visualizer.spectrumColors === 'palette') ? (
+      (visualizer.style !== 'spectrum' || visualizer.spectrumColors === 'palette') &&
+      (visualizer.style !== 'prism' || visualizer.prismColors === 'palette') &&
+      (visualizer.style !== 'signal' || visualizer.signalColors === 'palette') ? (
         <section className={sectionShell('violet', 'space-y-2')}>
           <div className="flex items-center justify-between">
             <SectionLabel accent="violet">GRADIENT</SectionLabel>
@@ -794,7 +996,9 @@ export function StyleTab() {
         visualizer.style === 'terrain' ||
         visualizer.style === 'sphere' ||
         visualizer.style === 'serato' ||
-        visualizer.style === 'spectrum' ? (
+        visualizer.style === 'spectrum' ||
+        visualizer.style === 'prism' ||
+        visualizer.style === 'signal' ? (
           <div className="space-y-1.5">
             <MicroLabel>Orientation</MicroLabel>
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
@@ -853,10 +1057,12 @@ export function StyleTab() {
           </div>
         ) : null}
 
-        {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' && visualizer.style !== 'spectrum' ? (
+        {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' && visualizer.style !== 'spectrum' && visualizer.style !== 'prism' && visualizer.style !== 'signal' ? (
           // Bar count — the spectrum's own count lives in its card as Rows
-          // (the row stack maps its bands by row, not by bar), so the shared
-          // dial would sit there doing nothing on the spectrum.
+          // (the row stack maps its bands by row, not by bar), the prism's
+          // as Streaks and the signal map's as Density (each style maps its
+          // bands by its own unit), so the shared dial would sit there
+          // doing nothing on the light styles.
           <SliderRow
             label="Bar count"
             value={visualizer.barCount}
@@ -1092,7 +1298,10 @@ export function StyleTab() {
           onChange={(sensitivity) => patchVisualizer({ sensitivity })}
           format={(v) => v.toFixed(1)}
         />
-        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel') ? (
+        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel' && visualizer.style !== 'prism' && visualizer.style !== 'signal') ? (
+          // Roundness — the light styles have nothing to cap: the prism's
+          // streaks are vertical gradients whose ends fade out, and the
+          // signal map's field is built from dots (already round).
           <SliderRow
             label="Roundness"
             value={visualizer.roundness}
@@ -1181,7 +1390,9 @@ export function StyleTab() {
         (visualizer.style === 'bars' ||
           visualizer.style === 'wave' ||
           visualizer.style === 'grid' ||
-          visualizer.style === 'spectrum') ? (
+          visualizer.style === 'spectrum' ||
+          visualizer.style === 'prism' ||
+          visualizer.style === 'signal') ? (
           <div className="space-y-1.5">
             <SliderRow
               label="Mirror offset"
@@ -1215,6 +1426,15 @@ export function StyleTab() {
                 Center parts the stack around the axis instead: the dial picks
                 which rows go up (50% is the factory layout), and the rows
                 re-lay to fill both sides.
+              </p>
+            ) : null}
+            {visualizer.style === 'prism' || visualizer.style === 'signal' ? (
+              <p className="text-xs leading-relaxed text-zinc-500">
+                Mirror hangs an exact flipped twin alongside the original —
+                50% is the classic symmetric fold, and toward either end the
+                twin slides up or down away from it. Center moves the whole
+                look to the axis instead: the curve's waist rides the dial's
+                line (50% is the factory center).
               </p>
             ) : null}
           </div>

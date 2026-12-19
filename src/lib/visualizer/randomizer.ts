@@ -907,6 +907,8 @@ const VISUALIZER_STYLES: { id: VisualizerStyle; label: string }[] = [
   { id: 'imgviz', label: 'Image' },
   { id: 'veintunnel', label: 'Vein Tunnel' },
   { id: 'spectrum', label: 'Spectrum' },
+  { id: 'prism', label: 'Prism' },
+  { id: 'signal', label: 'Signal Map' },
 ]
 
 /**
@@ -931,9 +933,9 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Size', key: 'scale', min: 0.2, max: 1.6, step: 0.05 },
   { label: 'Transparency', key: 'transparency', min: 0, max: 1, step: 0.05 },
   // Shape & motion — every style except Serato / Dot Sphere
-  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere', 'spectrum') },
+  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere', 'spectrum', 'prism', 'signal') },
   { label: 'Smoothing', key: 'smoothing', min: 0, max: 0.95, step: 0.05, when: notStyle('serato', 'dotsphere') },
-  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel') },
+  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal') },
   { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato') },
   { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 1, step: 0.1, when: notStyle('serato') },
   // Sensitivity ceiling: the randomizer never rolls past 1.0 — beyond it
@@ -978,6 +980,21 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Speed', key: 'spectrumSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('spectrum') },
   { label: 'Grain', key: 'spectrumGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('spectrum') },
   { label: 'Backdrop', key: 'spectrumBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('spectrum') },
+  // Prism dressing — the light-style streaks' own dials. The shared Gap /
+  // Mirror dials ride the Shape & motion entries above (Roundness excluded);
+  // colors rolls through the Prism colors choice below.
+  { label: 'Streaks', key: 'prismStreaks', min: 12, max: 64, step: 1, when: isStyle('prism') },
+  { label: 'Glow strength', key: 'prismGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'prism' && viz.glow === true },
+  { label: 'Speed', key: 'prismSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('prism') },
+  { label: 'Scanlines', key: 'prismScan', min: 0, max: 1, step: 0.05, when: isStyle('prism') },
+  { label: 'Grain', key: 'prismGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('prism') },
+  { label: 'Backdrop', key: 'prismBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('prism') },
+  // Signal Map dressing — the light-style dot field's own dials.
+  { label: 'Density', key: 'signalDensity', min: 32, max: 96, step: 1, when: isStyle('signal') },
+  { label: 'Glow strength', key: 'signalGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'signal' && viz.glow === true },
+  { label: 'Speed', key: 'signalSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('signal') },
+  { label: 'Grain', key: 'signalGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('signal') },
+  { label: 'Backdrop', key: 'signalBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('signal') },
   // Mirror axis (bars / wave / grid with a mirror mode on)
   // The Perspective section's Depth dial — rolls only when the depth-tilt
   // coin landed ON (a sub-20% tilt reads as accidental skew, so the roll
@@ -1010,7 +1027,7 @@ const STYLE_DIALS: StyleDial[] = [
     step: 0.01,
     when: (viz) =>
       viz.mirror !== 'none' &&
-      (viz.style === 'bars' || viz.style === 'wave' || viz.style === 'grid' || viz.style === 'spectrum'),
+      (viz.style === 'bars' || viz.style === 'wave' || viz.style === 'grid' || viz.style === 'spectrum' || viz.style === 'prism' || viz.style === 'signal'),
   },
   // Terrain's signed water-line dial (both mirror modes)
   {
@@ -1078,7 +1095,7 @@ const STYLE_CHOICES: StyleChoice[] = [
     label: 'Orientation',
     key: 'orientation',
     options: ['horizontal', 'vertical'],
-    when: isStyle('bars', 'wave', 'grid', 'ribbon', 'perspective', 'terrain', 'sphere', 'serato', 'spectrum'),
+    when: isStyle('bars', 'wave', 'grid', 'ribbon', 'perspective', 'terrain', 'sphere', 'serato', 'spectrum', 'prism', 'signal'),
     say: { vertical: 'vertical' },
   },
   {
@@ -1107,6 +1124,20 @@ const STYLE_CHOICES: StyleChoice[] = [
     key: 'spectrumColors',
     options: ['signature', 'palette'],
     when: isStyle('spectrum'),
+    say: { palette: 'palette colors' },
+  },
+  {
+    label: 'Prism colors',
+    key: 'prismColors',
+    options: ['signature', 'palette'],
+    when: isStyle('prism'),
+    say: { palette: 'palette colors' },
+  },
+  {
+    label: 'Signal map colors',
+    key: 'signalColors',
+    options: ['signature', 'palette'],
+    when: isStyle('signal'),
     say: { palette: 'palette colors' },
   },
   {
@@ -1210,6 +1241,8 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   perspectiveDirection: 0,
   seratoColors: 'rainbow',
   spectrumColors: 'signature',
+  prismColors: 'signature',
+  signalColors: 'signature',
   perspUp: '#ff1f1f',
   perspDown: '#1e6bff',
   dotSphereColors: 'neon',
