@@ -3196,9 +3196,9 @@ function veinMix(a: string, b: string, t: number): string {
  * Pipeline (the reference's exact recipe): the rows paint into TWO low-res
  * work buffers — a body (⅓ scale, the readable streaks) and a halo (⅛ scale,
  * whose upscale IS the bloom blur) — both edge-feathered, then composited
- * ADDITIVELY ('lighter') onto the ground inside a clip that lets the rows'
- * glow bleed 15% past the box. The film grain (a seeded 256² noise tile,
- * 'overlay' blend) finishes the surface.
+ * ADDITIVELY ('lighter') onto the project's own background inside a clip
+ * that lets the rows' glow bleed 15% past the box. The film grain (a seeded
+ * 256² noise tile, 'overlay' blend) finishes the surface.
  *
  * Audio: rows map their band with the reference's power curve (bin =
  * (r/rows)^1.35 × 45% of the spectrum — bass rows left, treble rows right)
@@ -3302,7 +3302,6 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
   const swayAmt = clamp(cfg.spectrumSway ?? 0.5, 0, 1)
   const speed = clamp(cfg.spectrumSpeed ?? 0.5, 0.05, 1)
   const grainAmt = clamp(cfg.spectrumGrain ?? 0.18, 0, 0.5)
-  const backdropAmt = clamp01(cfg.spectrumBackdrop ?? 0.85)
   // The shared Shape & motion dials the style answers like the bars do:
   // Roundness caps the row tips, Gap spreads the breathing room inside each
   // row slot, and the Mirror family re-lays the whole stack (fold / split).
@@ -3367,23 +3366,7 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
       ])
     : SPECTRUM_STOPS
 
-  /* ---- pass 1 — the style's own dark ground ----
-   * Light styles need a dark ground (the reference locks its ink backdrop).
-   * A cool near-black radial — a touch of lifted haze mid-frame sinking to
-   * the near-black edges. 0 on the dial keeps the project background bare. */
-  if (backdropAmt > 0.004) {
-    ctx.save()
-    ctx.globalAlpha = la
-    ctx.globalCompositeOperation = 'source-over'
-    const bg = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.hypot(W, H) * 0.62)
-    bg.addColorStop(0, withAlpha('#1b2026', backdropAmt))
-    bg.addColorStop(1, withAlpha('#101112', backdropAmt))
-    ctx.fillStyle = bg
-    ctx.fillRect(0, 0, W, H)
-    ctx.restore()
-  }
-
-  /* ---- pass 2 — the rows, painted twice (body + bloom halo) ----
+  /* ---- pass 1 — the rows, painted twice (body + bloom halo) ----
    * The reference paints the SAME rows into a ⅓-scale body buffer (the
    * readable streaks) and a ⅛-scale halo buffer (whose upscale IS the
    * bloom blur). Each row: a horizontal streak from off the left edge to
@@ -3465,12 +3448,12 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
   paintRows(bodyCtx, body.width, body.height, 0.1)
   paintRows(haloCtx, halo.width, halo.height, 0.06)
 
-  /* ---- pass 3 — the additive composite ----
+  /* ---- pass 2 — the additive composite ----
    * Edge-feather both buffers, then stack them additively ('lighter' — the
-   * rows burn over the ink like a light style should) inside a clip that
-   * bounds the spill. The halo runs at the Glow dial's alpha (0.72 is the
-   * reference's own bloom) and ONLY under the shared Glow switch, exactly
-   * like the vein tunnel's bloom; the body at the reference's 0.92. */
+   * rows burn over whatever's beneath, like a light style should) inside a
+   * clip that bounds the spill. The halo runs at the Glow dial's alpha (0.72
+   * is the reference's own bloom) and ONLY under the shared Glow switch,
+   * exactly like the vein tunnel's bloom; the body at the reference's 0.92. */
   spectrumFadeEdges(haloCtx, halo.width, halo.height)
   spectrumFadeEdges(bodyCtx, body.width, body.height)
   ctx.save()
@@ -3488,7 +3471,7 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
   ctx.drawImage(body, 0, by - spill, bw, reach)
   ctx.restore()
 
-  /* ---- pass 4 — the film grain ----
+  /* ---- pass 3 — the film grain ----
    * The reference finishes the light style with an 'overlay' grain over the
    * whole stage — the seeded tile keeps exports pixel-exact. 0 = clean. */
   if (grainAmt > 0.004) {
@@ -3569,23 +3552,6 @@ function flipAroundLine(c: CanvasRenderingContext2D, L: number): void {
   c.scale(1, -1)
 }
 
-/** The light styles' own dark ground — the same near-black radial the
- *  spectrum breathes on (light styles need it: additive glow washes out
- *  over light backgrounds, by design). 0 on the dial keeps the project
- *  background bare. */
-function lightStyleGround(ctx: CanvasRenderingContext2D, W: number, H: number, amt: number, la: number): void {
-  if (amt <= 0.004) return
-  ctx.save()
-  ctx.globalAlpha = la
-  ctx.globalCompositeOperation = 'source-over'
-  const bg = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.hypot(W, H) * 0.62)
-  bg.addColorStop(0, withAlpha('#1b2026', amt))
-  bg.addColorStop(1, withAlpha('#101112', amt))
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, W, H)
-  ctx.restore()
-}
-
 /** The film-grain finish shared with the spectrum (the seeded 256² tile in
  *  'overlay' — exports pixel-exact). 0 = clean. */
 function lightStyleGrain(ctx: CanvasRenderingContext2D, W: number, H: number, amt: number, la: number): void {
@@ -3652,7 +3618,6 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   const speed = clamp(cfg.prismSpeed ?? 0.5, 0.05, 1)
   const grainAmt = clamp(cfg.prismGrain ?? 0.14, 0, 0.5)
   const scanAmt = clamp01(cfg.prismScan ?? 1)
-  const backdropAmt = clamp01(cfg.prismBackdrop ?? 0.85)
   // The light styles' Gap answers are normalized around the app's factory
   // 0.35 — that state IS the reference's own spacing (a faithful port), so
   // the shipped look stays reference-true while the dial still slides:
@@ -3706,10 +3671,7 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   const copyLine = H * (0.22 + 0.56 * axisK)
   const toBufY = (yCanvas: number, th: number): number => ((yCanvas - (by - spill)) / reach) * th
 
-  /* ---- pass 1 — the style's own dark ground ---- */
-  lightStyleGround(ctx, W, H, backdropAmt, la)
-
-  /* ---- pass 2 — the streaks, painted twice (body + bloom halo) ----
+  /* ---- pass 1 — the streaks, painted twice (body + bloom halo) ----
    * The reference paints the SAME streaks into a ⅓-scale body buffer and a
    * ⅛-scale halo buffer that also carries the white peak flares (the top-3
    * loudest bands). Each streak: a vertical gradient bar centered on the
@@ -3816,7 +3778,7 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   paintStreaks(bodyCtx, body.width, body.height, false)
   paintStreaks(haloCtx, halo.width, halo.height, true)
 
-  /* ---- pass 3 — the composite + the white signal line + pixel blocks ----
+  /* ---- pass 2 — the composite + the white signal line + pixel blocks ----
    * Edge-feather both buffers and stack them additively inside the spill
    * clip (the halo at the Glow dial's alpha — 0.72 is the reference's bloom
    * — gated by the shared Glow switch, the body at the reference's 0.88),
@@ -3923,7 +3885,7 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   }
   ctx.restore()
 
-  /* ---- pass 4 — the CRT scanlines + film grain ----
+  /* ---- pass 3 — the CRT scanlines + film grain ----
    * The reference finishes the broadcast look with an 'overlay' scanline
    * field over the whole stage (the Scan dial scales it, 1 = the factory
    * texture) and the seeded grain tile. */
@@ -3984,7 +3946,6 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   const glowAmt = clamp(cfg.signalGlow ?? 0.55, 0, 1)
   const speed = clamp(cfg.signalSpeed ?? 0.5, 0.05, 1)
   const grainAmt = clamp(cfg.signalGrain ?? 0.16, 0, 0.5)
-  const backdropAmt = clamp01(cfg.signalBackdrop ?? 0.85)
   const gapAmt = clamp01(cfg.gap ?? 0)
   // Gap slides the dot grid's pitch around the shipped look (the factory
   // 0.35 IS the reference's own spacing): denser field at 0, sparser at 0.8.
@@ -4024,10 +3985,7 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   const copyLine = H * (0.22 + 0.56 * axisK)
   const toBufY = (yCanvas: number, th: number): number => ((yCanvas - (by - spill)) / reach) * th
 
-  /* ---- pass 1 — the style's own dark ground ---- */
-  lightStyleGround(ctx, W, H, backdropAmt, la)
-
-  /* ---- pass 2 — the glow ribbons, painted twice (body + bloom halo) ----
+  /* ---- pass 1 — the glow ribbons, painted twice (body + bloom halo) ----
    * Column gradients hanging from the curve — deep blue at the top fading
    * to the hot orange under the line — into the ⅓ body + ⅛ halo buffers.
    * Mirror hangs the exact flipped twin (painted into the same buffers). */
@@ -4085,7 +4043,7 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   paintGlow(bodyCtx, body.width, body.height)
   paintGlow(haloCtx, halo.width, halo.height)
 
-  /* ---- pass 3 — the additive composite ----
+  /* ---- pass 2 — the additive composite ----
    * Edge-feather both buffers and stack them additively — the halo at the
    * Glow dial's alpha (0.55 is the reference's bloom, gated by the shared
    * Glow switch), the body at the reference's 0.6. No spill clip: the
@@ -4102,7 +4060,7 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   ctx.globalAlpha = la * 0.6
   ctx.drawImage(body, 0, by - spill, bw, reach)
 
-  /* ---- pass 4 — the dot field ----
+  /* ---- pass 3 — the dot field ----
    * The reference's grid: every column samples the curve and builds dots —
    * the white core ON the line, the orange fringe just under it, blue
    * levels fading upward through the reach (each column's reach breathes
@@ -4178,7 +4136,7 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   }
   ctx.restore()
 
-  /* ---- pass 5 — the film grain ---- */
+  /* ---- pass 4 — the film grain ---- */
   lightStyleGrain(ctx, W, H, grainAmt, la)
 }
 

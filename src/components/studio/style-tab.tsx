@@ -723,27 +723,17 @@ export function StyleTab() {
             onChange={(spectrumGrain) => patchVisualizer({ spectrumGrain })}
             format={(v) => v.toFixed(2)}
           />
-          <SliderRow
-            label="Backdrop"
-            value={visualizer.spectrumBackdrop}
-            min={0}
-            max={1}
-            step={0.05}
-            onChange={(spectrumBackdrop) => patchVisualizer({ spectrumBackdrop })}
-            format={(v) => `${Math.round(v * 100)}%`}
-          />
           <p className="text-xs leading-relaxed text-zinc-500">
-            Soft gradient rows breathing on a dark ground — every row&apos;s
-            burning tip tracks its own slice of the spectrum (bass rows top,
-            treble rows bottom), trailing back through teal into a deep blue
-            that dissolves off the left edge. Colors: Signature keeps the
-            reference&apos;s own ramp; Palette paints every row with your
-            gradient from the editor below (first color at the dissolving
-            tail, last at the burning tip — the cycle sweep rides along).
-            Roundness, Gap, Mirror and Orientation live in Shape &amp;
-            motion. Sensitivity scales the punch. Backdrop 0% lets your own
-            background show behind the rows; Glow strength works with the
-            Glow switch in Shape &amp; motion.
+            Soft gradient rows breathing over your own background — every
+            row&apos;s burning tip tracks its own slice of the spectrum (bass
+            rows top, treble rows bottom), trailing back through teal into a
+            deep blue that dissolves off the left edge. Colors: Signature
+            keeps the reference&apos;s own ramp; Palette paints every row
+            with your gradient from the editor below (first color at the
+            dissolving tail, last at the burning tip — the cycle sweep rides
+            along). Roundness, Gap, Mirror and Orientation live in Shape
+            &amp; motion. Sensitivity scales the punch. Glow strength works
+            with the Glow switch in Shape &amp; motion.
           </p>
         </section>
       ) : null}
@@ -826,28 +816,17 @@ export function StyleTab() {
             onChange={(prismGrain) => patchVisualizer({ prismGrain })}
             format={(v) => v.toFixed(2)}
           />
-          <SliderRow
-            label="Backdrop"
-            value={visualizer.prismBackdrop}
-            min={0}
-            max={1}
-            step={0.05}
-            onChange={(prismBackdrop) => patchVisualizer({ prismBackdrop })}
-            format={(v) => `${Math.round(v * 100)}%`}
-          />
           <p className="text-xs leading-relaxed text-zinc-500">
             Rainbow light streaks riding the waveform around the stage&apos;s
-            waist — white-hot peak flares over the loudest streaks, a
-            chromatic-split signal line through them, pixel blocks sparking
-            along it, CRT scanlines finishing the broadcast look. Colors:
-            Signature keeps the reference&apos;s rainbow sweep; Palette paints
-            every streak with your gradient from the editor below (swept
-            across the strip — the cycle rides along). Streaks sets how many
-            light bars spread across the stage. Speed drives the hue sweep
-            and the flicker. Gap, Mirror, Orientation and Sensitivity live in
-            Shape &amp; motion. Backdrop 0% lets your own background show
-            behind the streaks; Glow strength works with the Glow switch in
-            Shape &amp; motion.
+            waist — a single white signal line through them, pixel blocks
+            sparking along it, CRT scanlines finishing the broadcast look.
+            Colors: Signature keeps the reference&apos;s rainbow sweep;
+            Palette paints every streak with your gradient from the editor
+            below (swept across the strip — the cycle rides along). Streaks
+            sets how many light bars spread across the stage. Speed drives
+            the hue sweep and the flicker. Gap, Mirror, Orientation and
+            Sensitivity live in Shape &amp; motion. Glow strength works with
+            the Glow switch in Shape &amp; motion.
           </p>
         </section>
       ) : null}
@@ -921,15 +900,6 @@ export function StyleTab() {
             onChange={(signalGrain) => patchVisualizer({ signalGrain })}
             format={(v) => v.toFixed(2)}
           />
-          <SliderRow
-            label="Backdrop"
-            value={visualizer.signalBackdrop}
-            min={0}
-            max={1}
-            step={0.05}
-            onChange={(signalBackdrop) => patchVisualizer({ signalBackdrop })}
-            format={(v) => `${Math.round(v * 100)}%`}
-          />
           <p className="text-xs leading-relaxed text-zinc-500">
             A dot matrix hugging a drifting signal curve — the white core
             traces the line, the orange fringe hugs it from below, and blue
@@ -940,8 +910,8 @@ export function StyleTab() {
             last at the burning core — the cycle sweep rides along). Density
             sets how many dot columns grid the stage; Speed drifts the curve.
             Gap, Mirror, Orientation and Sensitivity live in Shape &amp;
-            motion. Backdrop 0% lets your own background show behind the map;
-            Glow strength works with the Glow switch in Shape &amp; motion.
+            motion. Glow strength works with the Glow switch in Shape &amp;
+            motion.
           </p>
         </section>
       ) : null}

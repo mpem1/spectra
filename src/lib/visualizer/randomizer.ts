@@ -979,7 +979,6 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Sway', key: 'spectrumSway', min: 0, max: 1, step: 0.05, when: isStyle('spectrum') },
   { label: 'Speed', key: 'spectrumSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('spectrum') },
   { label: 'Grain', key: 'spectrumGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('spectrum') },
-  { label: 'Backdrop', key: 'spectrumBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('spectrum') },
   // Prism dressing — the light-style streaks' own dials. The shared Gap /
   // Mirror dials ride the Shape & motion entries above (Roundness excluded);
   // colors rolls through the Prism colors choice below.
@@ -988,13 +987,11 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Speed', key: 'prismSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('prism') },
   { label: 'Scanlines', key: 'prismScan', min: 0, max: 1, step: 0.05, when: isStyle('prism') },
   { label: 'Grain', key: 'prismGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('prism') },
-  { label: 'Backdrop', key: 'prismBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('prism') },
   // Signal Map dressing — the light-style dot field's own dials.
   { label: 'Density', key: 'signalDensity', min: 32, max: 96, step: 1, when: isStyle('signal') },
   { label: 'Glow strength', key: 'signalGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'signal' && viz.glow === true },
   { label: 'Speed', key: 'signalSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('signal') },
   { label: 'Grain', key: 'signalGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('signal') },
-  { label: 'Backdrop', key: 'signalBackdrop', min: 0, max: 1, step: 0.05, when: isStyle('signal') },
   // Mirror axis (bars / wave / grid with a mirror mode on)
   // The Perspective section's Depth dial — rolls only when the depth-tilt
   // coin landed ON (a sub-20% tilt reads as accidental skew, so the roll

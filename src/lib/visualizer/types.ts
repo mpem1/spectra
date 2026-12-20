@@ -326,11 +326,6 @@ export interface VisualizerConfig {
   /** Spectrum style — the film-grain overlay 0..0.5 (0 = clean rows;
    *  0.18 is the reference look's grain). */
   spectrumGrain: number
-  /** Spectrum style — the style's own dark space 0..1. 0.85 (the factory
-   *  look) paints the deep ink backdrop the glowing rows live on (light
-   *  styles need a dark ground, like the reference's locked ink);
-   *  0 keeps the project's background bare behind the rows. */
-  spectrumBackdrop: number
   /** Spectrum style — where the rows' colors come from. 'signature' keeps
    *  the reference's own deep-blue→teal→cream→orange→crimson ramp (the
    *  factory look); 'palette' paints every row with the shared gradient
@@ -354,11 +349,6 @@ export interface VisualizerConfig {
   /** Prism style — the CRT scanline overlay 0..1 (0 = off; 1 is the
    *  reference look's broadcast texture). */
   prismScan: number
-  /** Prism style — the style's own dark space 0..1. 0.85 (the factory
-   *  look) paints the deep ink backdrop the glowing streaks live on (light
-   *  styles need a dark ground, like the reference's locked ink);
-   *  0 keeps the project's background bare behind the streaks. */
-  prismBackdrop: number
   /** Prism style — where the streaks' colors come from. 'signature' keeps
    *  the reference's own rainbow sweep (hue riding the strip with the
    *  speed dial); 'palette' paints every streak with the shared gradient
@@ -380,10 +370,6 @@ export interface VisualizerConfig {
   /** Signal Map style — the film-grain overlay 0..0.5 (0 = clean;
    *  0.16 is the reference look's grain). */
   signalGrain: number
-  /** Signal Map style — the style's own dark space 0..1. 0.85 (the
-   *  factory look) paints the deep ink backdrop the dot field lives on;
-   *  0 keeps the project's background bare behind the map. */
-  signalBackdrop: number
   /** Signal Map style — where the map's colors come from. 'signature'
    *  keeps the reference's own deep-blue field rising to the white-hot
    *  core curve with its orange edge; 'palette' paints the glow ribbons
@@ -3479,13 +3465,13 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     veinColor1: '#3ff2d8',
     veinColor2: '#ffb347',
     // The reference look: seven soft horizontal gradient rows (deep blue
-    // tails into hot orange/crimson tips) breathing on a dark ink ground.
+    // tails into hot orange/crimson tips) burning over the project's own
+    // background.
     spectrumRows: 7,
     spectrumGlow: 0.72,
     spectrumSway: 0.5,
     spectrumSpeed: 0.5,
     spectrumGrain: 0.18,
-    spectrumBackdrop: 0.85,
     spectrumColors: 'signature',
     // The reference look: 40 rainbow light streaks riding the waveform
     // around the stage's waist over a chromatic-split signal line, CRT
@@ -3497,13 +3483,11 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     prismSpeed: 0.5,
     prismGrain: 0.14,
     prismScan: 1,
-    prismBackdrop: 0.85,
     prismColors: 'signature',
     signalDensity: 64,
     signalGlow: 0.55,
     signalSpeed: 0.5,
     signalGrain: 0.16,
-    signalBackdrop: 0.85,
     signalColors: 'signature',
     seratoWindow: 12,
     seratoHeight: 0.62,
