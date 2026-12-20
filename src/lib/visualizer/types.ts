@@ -3226,6 +3226,15 @@ export interface AudioFrame {
   styleTime: number
   /** Frequency magnitudes, normalized 0..1, length = barCount */
   freq: Float32Array
+  /**
+   * The RAW linear spectrum the bars were resampled from — normalized 0..1,
+   * length = fftSize / 2 (1024). The light styles (prism / signal map) map
+   * their bands over this exactly like the marialiscano reference does
+   * (band i → linear bin ⌊(i/n)^1.35 · len · 0.45⌋), so streaks span the
+   * full musical range instead of re-squeezing the already log-resampled
+   * bars (which would read only the bass/low-mid region).
+   */
+  rawFreq: Float32Array
   /** Waveform samples, normalized -1..1, length 2048 */
   wave: Float32Array
   /** Overall RMS energy 0..1 */

@@ -3307,7 +3307,11 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
   // Roundness caps the row tips, Gap spreads the breathing room inside each
   // row slot, and the Mirror family re-lays the whole stack (fold / split).
   const roundAmt = clamp01(cfg.roundness ?? 0)
-  const gapAmt = clamp01(cfg.gap ?? 0)
+  // The light styles' Gap answers are normalized around the app's factory
+  // 0.35 — that state IS the reference's own breathing room (a faithful
+  // port), so the shipped look stays reference-true while the dial still
+  // slides: fatter rows at 0, thinner at 0.8.
+  const gapK = clamp(1 - ((cfg.gap ?? 0) - 0.35), 0.4, 1.6)
   const mirrorMode = cfg.mirror ?? 'none'
   const mirrorK = clamp01(cfg.mirrorOffset ?? 0.5)
   const paletteMode = (cfg.spectrumColors ?? 'signature') === 'palette'
@@ -3437,10 +3441,11 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
       const sway = Math.sin(r * 1.3 + speedT) * (tw * 0.04 * swayAmt)
       const xe = tw * (0.38 + bandAt(r) * 0.55) + sway
       const xs = xe - tw * 0.84
-      // The band centers in its slot; Gap shrinks it symmetrically inside
-      // the slot (0 is the factory breathing room — the slot's own edge
-      // padding). Sub-pixel bands drop out instead of printing ghost lines.
-      const hh = h * (1 - padFrac * 2) * (1 - gapAmt)
+      // The band centers in its slot; Gap slides the row thickness around
+      // the shipped look (the factory 0.35 IS the reference's own breathing
+      // room — 0 packs the rows fatter, 0.8 thins them). Sub-pixel bands
+      // drop out instead of printing ghost lines.
+      const hh = h * (1 - padFrac * 2) * gapK
       if (hh < 0.75) continue
       const yy = y + (h - hh) / 2
       // Rounded tips: the radius caps the row's RIGHT end (the hot tip)
@@ -3503,8 +3508,10 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
 
 /**
  * The light styles' shared band sampler — the reference's sampleBands, port
- * exactly: every band maps its slice of the spectrum through the power curve
- * (bin = (i/n)^1.35 × 45% of the spectrum), the edge envelope lifts the
+ * exactly: every band maps its slice of the RAW LINEAR spectrum (frame.rawFreq,
+ * the 1024-bin analyser range the bars were resampled from) through the power
+ * curve (bin = (i/n)^1.35 × 45% of the bins — bass streaks left, treble right,
+ * the full musical range like the reference), the edge envelope lifts the
  * outer bands (0.55 + 0.45·sin), Sensitivity multiplies the punch, and the
  * attack/decay smoothing (fast up 0.5, slow down 0.12) gives the streaks
  * their flare-and-fall feel. Paused / silent tracks fall back to the
@@ -3526,15 +3533,19 @@ function lightBands(slot: string, n: number, frame: AudioFrame, sens: number, se
   }
   if (st.stamp === frame.styleTime) return st.data
   st.stamp = frame.styleTime
-  const freq = frame.freq
-  const len = Math.max(1, freq.length)
+  // The reference maps its bands over the RAW linear byte spectrum — one bin
+  // per band, 0..45% of the range. frame.freq is the LOG-resampled bars, so
+  // re-squeezing those would read only the bass/low-mid region (the whole
+  // wall throbbing with the kick instead of a spectrum-shaped field).
+  const raw = frame.rawFreq && frame.rawFreq.length > 0 ? frame.rawFreq : frame.freq
+  const len = Math.max(1, raw.length)
   const active = frame.energy > 0.002
   for (let i = 0; i < n; i++) {
     let target: number
     if (active) {
       const bin = Math.min(len - 1, Math.floor(Math.pow(i / n, 1.35) * len * 0.45))
       const env = 0.55 + 0.45 * Math.sin((Math.PI * (i + 0.5)) / n)
-      target = clamp01((freq[bin] ?? 0) * sens * (0.85 + 0.35 * env))
+      target = clamp01((raw[bin] ?? 0) * sens * (0.85 + 0.35 * env))
     } else {
       const env = 0.3 + 0.7 * Math.sin((Math.PI * (i + 0.5)) / n)
       target = clamp01(0.08 + env * 0.72 * Math.abs(Math.sin(i * 0.61 + seed) * Math.sin(i * 0.19 + seed * 2)))
@@ -3640,14 +3651,18 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   const grainAmt = clamp(cfg.prismGrain ?? 0.14, 0, 0.5)
   const scanAmt = clamp01(cfg.prismScan ?? 1)
   const backdropAmt = clamp01(cfg.prismBackdrop ?? 0.85)
-  const gapAmt = clamp01(cfg.gap ?? 0)
+  // The light styles' Gap answers are normalized around the app's factory
+  // 0.35 — that state IS the reference's own spacing (a faithful port), so
+  // the shipped look stays reference-true while the dial still slides:
+  // denser/fatter at 0, sparser/thinner at 0.8.
+  const gapK = clamp(1 - ((cfg.gap ?? 0) - 0.35), 0.4, 1.6)
   const mirrorMode = cfg.mirror ?? 'none'
   const axisK = clamp01(cfg.mirrorOffset ?? 0.5)
   const paletteMode = (cfg.prismColors ?? 'signature') === 'palette'
 
   // Speed 0.5 rides the reference's own clocks (its t·40 hue sweep and
   // t·13 flicker); the dial scales both together.
-  const speedRate = speed * 2
+  const speedRate = speed
   const hueClock = t * 80 * speedRate
   const flickClock = t * 26 * speedRate
 
@@ -3697,7 +3712,8 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
    * ⅛-scale halo buffer that also carries the white peak flares (the top-3
    * loudest bands). Each streak: a vertical gradient bar centered on the
    * waveform line, hue sweeping across the strip with the clock, width
-   * breathing with its band, Gap shrinking it inside its slot. Mirror hangs
+   * breathing with its band, Gap sliding the width around the shipped look
+   * (the factory 0.35 is the reference's own spacing). Mirror hangs
    * the exact flipped twin alongside (painted into the same buffers). */
   const bodyW = Math.max(32, Math.round(bw / 3))
   const bodyH = Math.max(24, Math.round(reach / 3))
@@ -3753,9 +3769,11 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
         g.addColorStop(0.58, cb)
         g.addColorStop(1, e1)
         tCtx.fillStyle = g
-        // Gap shrinks the streak symmetrically inside its slot (0 = the
-        // factory breathing room); sub-pixel streaks drop out.
-        const sw = Math.max(2, (tw / n) * (0.65 + a * 0.65)) * (1 - gapAmt)
+        // Gap slides the streak width around the shipped look — the factory
+        // 0.35 IS the reference's own breathing room (its streaks already
+        // overlap their slot additively); 0 packs them fatter, 0.8 thins
+        // them. Sub-pixel streaks drop out.
+        const sw = Math.max(2, (tw / n) * (0.65 + a * 0.65) * gapK)
         if (sw >= 1) tCtx.fillRect(x - sw / 2, cy - h / 2, sw, h)
       }
       if (includeFlares) {
@@ -3896,7 +3914,9 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
    * field over the whole stage (the Scan dial scales it, 1 = the factory
    * texture) and the seeded grain tile. */
   if (scanAmt > 0.004) {
-    const scanStep = Math.max(4, Math.round(H / 40))
+    // The reference's density tracks the look's own box height (its wh),
+    // not the frame.
+    const scanStep = Math.max(4, Math.round(bh / 40))
     const scanH = Math.max(1, Math.round(scanStep * 0.3))
     ctx.save()
     ctx.globalCompositeOperation = 'overlay'
@@ -3952,6 +3972,9 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   const grainAmt = clamp(cfg.signalGrain ?? 0.16, 0, 0.5)
   const backdropAmt = clamp01(cfg.signalBackdrop ?? 0.85)
   const gapAmt = clamp01(cfg.gap ?? 0)
+  // Gap slides the dot grid's pitch around the shipped look (the factory
+  // 0.35 IS the reference's own spacing): denser field at 0, sparser at 0.8.
+  const gapPitchK = clamp(1 + (gapAmt - 0.35) * 1.5, 0.55, 2)
   const mirrorMode = cfg.mirror ?? 'none'
   const axisK = clamp01(cfg.mirrorOffset ?? 0.5)
   const paletteMode = (cfg.signalColors ?? 'signature') === 'palette'
@@ -3969,7 +3992,7 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   const lev = sum / n
 
   // Speed 0.5 rides the reference's own clocks (its t·1.1 / t·1.7 drift).
-  const speedRate = speed * 2
+  const speedRate = speed
 
   /** The signal curve at strip position u: a slow carrier sine riding the
    *  average level plus a fast shimmer riding the local band. */
@@ -4069,9 +4092,10 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
    * The reference's grid: every column samples the curve and builds dots —
    * the white core ON the line, the orange fringe just under it, blue
    * levels fading upward through the reach (each column's reach breathes
-   * with its band), the edge fade keeping both ends quiet. Gap spreads the
-   * grid's pitch (sparser field). Mirror hangs the exact flipped twin. */
-  const step = Math.max(4, Math.round(bw / density)) * (1 + gapAmt)
+   * with its band), the edge fade keeping both ends quiet. Gap slides the
+   * grid's pitch around the shipped look. Mirror hangs the exact flipped
+   * twin. */
+  const step = Math.max(4, Math.round(bw / density)) * gapPitchK
   const dotR = step * 0.22
   const top = by - spill * 0.6
   const bottom = by + bh + spill * 0.6

@@ -41,6 +41,13 @@ export class OfflineAnalyzer {
   private readonly mags = new Float32Array(FFT_SIZE / 2)
   private readonly waveOut = new Float32Array(FFT_SIZE)
 
+  /** The normalized RAW linear spectrum for the frame (what the live path
+   *  reads straight off the analyser) — temporally smoothed exactly like the
+   *  bars are, so the light styles' preview == export. */
+  private readonly rawOut = new Float32Array(FFT_SIZE / 2)
+  private readonly rawPrev = new Float32Array(FFT_SIZE / 2)
+  private rawPrimed = false
+
   /** Scratch for the current (unsmoothed) bar spectrum, sized on demand. */
   private cur: Float32Array = new Float32Array(1)
   private curBarCount = -1
@@ -53,6 +60,7 @@ export class OfflineAnalyzer {
     time: 0,
     styleTime: 0,
     freq: new Float32Array(1),
+    rawFreq: this.rawOut,
     wave: this.waveOut,
     energy: 0,
     bass: 0,
@@ -115,6 +123,7 @@ export class OfflineAnalyzer {
     const bc = Math.max(1, Math.floor(barCount))
     const time = clamp(this.startSec + index / this.fps, 0, this.trackDuration)
     const start = Math.floor(time * this.rate)
+    const tau = clamp(smoothing, 0, 1)
 
     // --- Spectrum: 2048-sample Hann-windowed slice at the frame offset. ---
     this.re.fill(0)
@@ -125,6 +134,22 @@ export class OfflineAnalyzer {
     }
     computeSpectrum(this.re, this.im, this.mags)
     normalizeMagnitudesDb(this.mags, this.mags)
+
+    // --- Raw linear spectrum, temporally smoothed like the analyser does ---
+    // The live path's byte spectrum comes out of the AnalyserNode with
+    // smoothingTimeConstant applied; mirror that here so the light styles'
+    // band sources agree between preview and export.
+    const followRaw = 1 - tau
+    if (!this.rawPrimed) {
+      this.rawOut.set(this.mags)
+      this.rawPrimed = true
+    } else {
+      for (let i = 0; i < this.rawOut.length; i++) {
+        this.rawOut[i] = this.rawPrev[i] + (this.mags[i] - this.rawPrev[i]) * followRaw
+      }
+    }
+    this.rawPrev.set(this.rawOut)
+
     if (this.curBarCount !== bc) {
       this.cur = new Float32Array(bc)
       this.curBarCount = bc
@@ -132,7 +157,6 @@ export class OfflineAnalyzer {
     resampleSpectrumLog(this.mags, this.rate / FFT_SIZE, bc, this.cur)
 
     // --- Analyser-style temporal smoothing: prev + (cur - prev) * (1 - τ). ---
-    const tau = clamp(smoothing, 0, 1)
     if (!this.prev || this.prevBarCount !== bc) {
       this.prev = new Float32Array(bc) // AnalyserNode also starts from silence.
       this.prevBarCount = bc
@@ -168,5 +192,6 @@ export class OfflineAnalyzer {
   /** Drop the temporal-smoothing state (call after seeking to another frame). */
   resetSmoothing(): void {
     this.prev = null
+    this.rawPrimed = false
   }
 }

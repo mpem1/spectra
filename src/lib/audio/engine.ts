@@ -72,6 +72,11 @@ export class AudioEngine {
   private smoothing = 0.7
 
   private byteFreq = new Uint8Array(FFT_SIZE / 2)
+  /** The normalized RAW linear spectrum (byteFreq / 255) — aliased into the
+   *  live frame as `rawFreq` so the light styles (prism / signal map) can
+   *  map their bands over the full linear range like the reference does.
+   *  Fixed length: the analyser's fftSize is the constant FFT_SIZE, so
+   *  frequencyBinCount is always FFT_SIZE / 2. */
   private normFreq = new Float32Array(FFT_SIZE / 2)
   private floatTime = new Float32Array(FFT_SIZE)
   private outFreq = new Float32Array(this.barCount)
@@ -82,6 +87,7 @@ export class AudioEngine {
     time: 0,
     styleTime: 0,
     freq: this.outFreq,
+    rawFreq: this.normFreq,
     wave: this.outWave,
     energy: 0,
     bass: 0,
@@ -291,6 +297,7 @@ export class AudioEngine {
     // both), so the visuals react to the video even with the track paused.
     if ((!this.playing && !this.isVideoAudioLive) || !this.analyser || !this.ctx) {
       frame.freq.fill(0)
+      frame.rawFreq.fill(0)
       frame.wave.fill(0)
       frame.energy = 0
       frame.bass = 0
@@ -369,7 +376,6 @@ export class AudioEngine {
     this.analyser = analyser
     this.gain = gain
     this.byteFreq = new Uint8Array(analyser.frequencyBinCount)
-    this.normFreq = new Float32Array(analyser.frequencyBinCount)
     this.floatTime = new Float32Array(analyser.fftSize)
     return ctx
   }

@@ -193,6 +193,7 @@ function frameAt(t: number, sub: number, bass = sub): AudioFrame {
     time: t,
     styleTime: t,
     freq: new Float32Array(64),
+    rawFreq: new Float32Array(1024),
     wave: new Float32Array(2048),
     energy: 0.3,
     bass,

@@ -301,6 +301,7 @@ function frameAt(t: number): AudioFrame {
     time: t,
     styleTime: t,
     freq: new Float32Array(64),
+    rawFreq: new Float32Array(1024),
     wave: new Float32Array(2048),
     energy: 0.3,
     bass: 0.4,
@@ -2193,6 +2194,7 @@ console.log('S18 image-viz — the custom PNG style: inner spectrum, glowing edg
   const quiet = {
     ...frameAt(0.5),
     freq: new Float32Array(64),
+    rawFreq: new Float32Array(1024),
     wave: new Float32Array(2048),
     bass: 0,
     energy: 0,

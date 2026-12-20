@@ -8,6 +8,7 @@
 import type { AudioFrame } from './types'
 
 const WAVE_POINTS = 2048
+const RAW_BINS = 1024
 const TWO_PI = Math.PI * 2
 
 /**
@@ -43,10 +44,24 @@ export function makeIdleFrame(
     wave[i] = clamp(v, -1, 1)
   }
 
+  // The RAW linear spectrum the light styles (prism / signal map) sample:
+  // a bass-heavy tilt decaying across the 1024 linear bins, each bin
+  // wobbling on its own slow clocks — the same musical feel the bars have,
+  // so the prism's streak field reads bass-left → treble-right like it
+  // does on a real track.
+  const rawFreq = new Float32Array(RAW_BINS)
+  for (let k = 0; k < RAW_BINS; k++) {
+    const tilt = Math.pow(1 - k / RAW_BINS, 1.7)
+    const wA = 0.5 + 0.5 * Math.sin(time * 1.3 + k * 0.017)
+    const wB = 0.5 + 0.5 * Math.sin(time * 0.71 + k * 0.041 + 2.1)
+    rawFreq[k] = clamp01(tilt * (0.22 + 0.5 * wA * wB))
+  }
+
   return {
     time,
     styleTime,
     freq,
+    rawFreq,
     wave,
     // Gently swinging (not constant) so audio-reactive features — pulse
     // image, disc pulse, beat bounce — visibly breathe in the idle demo
