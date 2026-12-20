@@ -3569,9 +3569,11 @@ function lightStyleGrain(ctx: CanvasRenderingContext2D, W: number, H: number, am
 /**
  * Prism — the light-style look from the marialiscano waveform-video-maker
  * reference: a row of vertical rainbow light streaks riding the waveform
- * around the stage's waist, a single white signal line running through
- * them (its prism dispersion only a whisper — two faint red/blue fringes
- * hugging the core, never three separate beams), white-hot peak flares over
+ * around the stage's waist, a single soft white filament running through
+ * them (built from stacked additive strokes — a Gaussian cross-section with
+ * eased ends, the same fade language as the streaks and the bloom; its
+ * prism dispersion only a whisper — two faint red/blue fringes hug the
+ * core, never three separate beams), white-hot peak flares over
  * the loudest streaks, pixel blocks and
  * sparks snapping to a coarse grid along the line, CRT scanlines and film
  * grain finishing the broadcast look.
@@ -3803,34 +3805,39 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   const unit = Math.max(2, Math.round(bw / 160))
   const edgeFade = (u: number): number => Math.max(0, Math.min(1, u / 0.18, (1 - u) / 0.18))
   const drawSplitLine = (): void => {
-    // The signal line reads as ONE white stroke through the wall — the
-    // prism's dispersion is only a whisper: two faint, tight fringes ride
-    // just under the core (red lags, blue leads) so the additive sum burns
-    // white in the middle with the faintest chromatic edge, instead of the
-    // three visibly separate beams the first port drew (the reference's
-    // line never reads as three lines at stage scale).
+    // The signal line is a soft glowing filament, not a vector stroke —
+    // the same fade language as the rest of the wall: each pass stacks
+    // additive strokes of falling width and rising alpha (a Gaussian
+    // cross-section, the bloom's own falloff — no hard edges anywhere),
+    // and the lengthwise envelope eases in and out over the outer thirds
+    // so the ends dissolve like the buffers' feathered edges. ONE white
+    // filament; the prism's dispersion stays a whisper — two faint tight
+    // fringes (red lags, blue leads) riding just under the core.
     const steps = 96
-    const fringeAlpha = 0.28
-    const fringeW = Math.max(1, unit * 0.38)
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
     const fringeOff = Math.max(1, unit * 0.22)
-    const coreW = Math.max(1.5, unit * 0.55)
-    const traceLine = (off: number, w: number, col: string, alpha: number): void => {
-      const lg = ctx.createLinearGradient(0, 0, bw, 0)
-      lg.addColorStop(0, withAlpha(col, 0))
-      lg.addColorStop(0.18, withAlpha(col, alpha))
-      lg.addColorStop(0.82, withAlpha(col, alpha))
-      lg.addColorStop(1, withAlpha(col, 0))
-      ctx.strokeStyle = lg
-      ctx.lineWidth = w
-      ctx.beginPath()
-      for (let j = 0; j <= steps; j++) {
-        const u = j / steps
-        const x = u * bw + off
-        const y = waistY - waveYNorm(u) * (bh * 0.36)
-        if (j === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
+    const traceLine = (off: number, col: string, layers: Array<[number, number]>): void => {
+      for (const [wK, a] of layers) {
+        const lg = ctx.createLinearGradient(0, 0, bw, 0)
+        lg.addColorStop(0, withAlpha(col, 0))
+        lg.addColorStop(0.14, withAlpha(col, a * 0.3))
+        lg.addColorStop(0.3, withAlpha(col, a))
+        lg.addColorStop(0.7, withAlpha(col, a))
+        lg.addColorStop(0.86, withAlpha(col, a * 0.3))
+        lg.addColorStop(1, withAlpha(col, 0))
+        ctx.strokeStyle = lg
+        ctx.lineWidth = Math.max(1, unit * wK)
+        ctx.beginPath()
+        for (let j = 0; j <= steps; j++) {
+          const u = j / steps
+          const x = u * bw + off
+          const y = waistY - waveYNorm(u) * (bh * 0.36)
+          if (j === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+        ctx.stroke()
       }
-      ctx.stroke()
     }
     // Palette fringes take the user's gradient's own ends (same whisper),
     // signature keeps the reference's red/blue dispersion.
@@ -3840,9 +3847,20 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
           sampleGradient(cfg.gradient.stops, 0.78, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed),
         ]
       : ['rgb(255,60,90)', 'rgb(70,130,255)']
-    traceLine(-fringeOff, fringeW, fringeCols[0], fringeAlpha)
-    traceLine(fringeOff, fringeW, fringeCols[1], fringeAlpha)
-    traceLine(0, coreW, 'rgb(255,255,255)', 0.92)
+    traceLine(-fringeOff, fringeCols[0], [
+      [0.85, 0.05],
+      [0.3, 0.16],
+    ])
+    traceLine(fringeOff, fringeCols[1], [
+      [0.85, 0.05],
+      [0.3, 0.16],
+    ])
+    traceLine(0, 'rgb(255,255,255)', [
+      [1.5, 0.07],
+      [0.85, 0.18],
+      [0.4, 0.42],
+      [0.14, 0.78],
+    ])
   }
   const drawPixelBlocks = (): void => {
     // 72 white squares snapping to the unit grid along the center line, the
