@@ -3603,8 +3603,10 @@ function lightStyleGrain(ctx: CanvasRenderingContext2D, W: number, H: number, am
 /**
  * Prism — the light-style look from the marialiscano waveform-video-maker
  * reference: a row of vertical rainbow light streaks riding the waveform
- * around the stage's waist, a chromatic-split signal line running through
- * them, white-hot peak flares over the loudest streaks, pixel blocks and
+ * around the stage's waist, a single white signal line running through
+ * them (its prism dispersion only a whisper — two faint red/blue fringes
+ * hugging the core, never three separate beams), white-hot peak flares over
+ * the loudest streaks, pixel blocks and
  * sparks snapping to a coarse grid along the line, CRT scanlines and film
  * grain finishing the broadcast look.
  *
@@ -3631,8 +3633,8 @@ function lightStyleGrain(ctx: CanvasRenderingContext2D, W: number, H: number, am
  *
  * Colors: 'signature' keeps the reference's own rainbow sweep; 'palette'
  * paints every streak with the user's gradient sampled along the strip (the
- * cycle sweep rides along) and tints the split line's three passes — the
- * white-hot cores, the flares and the CRT dressing keep the reference look.
+ * cycle sweep rides along) and tints the white line's faint fringes — the
+ * white-hot core, the flares and the CRT dressing keep the reference look.
  *
  * Determinism: the sparks' rng is seeded per frame (mulberry32 from the
  * styleTime), the grain tile is seeded, every clock reads styleTime — same
@@ -3814,11 +3816,11 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   paintStreaks(bodyCtx, body.width, body.height, false)
   paintStreaks(haloCtx, halo.width, halo.height, true)
 
-  /* ---- pass 3 — the composite + the chromatic-split line + pixel blocks ----
+  /* ---- pass 3 — the composite + the white signal line + pixel blocks ----
    * Edge-feather both buffers and stack them additively inside the spill
    * clip (the halo at the Glow dial's alpha — 0.72 is the reference's bloom
    * — gated by the shared Glow switch, the body at the reference's 0.88),
-   * then the three RGB-split passes of the signal line and the 72 grid-
+   * then the white signal line (core + its whisper fringes) and the 72 grid-
    * snapped pixel blocks with their sparks, all 'lighter'. */
   spectrumFadeEdges(haloCtx, halo.width, halo.height)
   spectrumFadeEdges(bodyCtx, body.width, body.height)
@@ -3839,34 +3841,46 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
   const unit = Math.max(2, Math.round(bw / 160))
   const edgeFade = (u: number): number => Math.max(0, Math.min(1, u / 0.18, (1 - u) / 0.18))
   const drawSplitLine = (): void => {
-    ctx.lineWidth = Math.max(1.5, unit * 0.75)
-    // Signature: the reference's own RGB split (the chromatic aberration IS
-    // the look). Palette: three stops of the user's gradient split apart.
-    const cols: string[] = paletteMode
-      ? [0.12, 0.5, 0.88].map((at) =>
-          sampleGradient(cfg.gradient.stops, at, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed),
-        )
-      : ['rgb(255,40,80)', 'rgb(60,255,140)', 'rgb(60,110,255)']
-    const alphas = [0.85, 0.75, 0.85]
-    const offsets = [-unit, 0, unit]
+    // The signal line reads as ONE white stroke through the wall — the
+    // prism's dispersion is only a whisper: two faint, tight fringes ride
+    // just under the core (red lags, blue leads) so the additive sum burns
+    // white in the middle with the faintest chromatic edge, instead of the
+    // three visibly separate beams the first port drew (the reference's
+    // line never reads as three lines at stage scale).
     const steps = 96
-    for (let s = 0; s < 3; s++) {
+    const fringeAlpha = 0.28
+    const fringeW = Math.max(1, unit * 0.38)
+    const fringeOff = Math.max(1, unit * 0.22)
+    const coreW = Math.max(1.5, unit * 0.55)
+    const traceLine = (off: number, w: number, col: string, alpha: number): void => {
       const lg = ctx.createLinearGradient(0, 0, bw, 0)
-      lg.addColorStop(0, withAlpha(cols[s], 0))
-      lg.addColorStop(0.18, withAlpha(cols[s], alphas[s]))
-      lg.addColorStop(0.82, withAlpha(cols[s], alphas[s]))
-      lg.addColorStop(1, withAlpha(cols[s], 0))
+      lg.addColorStop(0, withAlpha(col, 0))
+      lg.addColorStop(0.18, withAlpha(col, alpha))
+      lg.addColorStop(0.82, withAlpha(col, alpha))
+      lg.addColorStop(1, withAlpha(col, 0))
       ctx.strokeStyle = lg
+      ctx.lineWidth = w
       ctx.beginPath()
       for (let j = 0; j <= steps; j++) {
         const u = j / steps
-        const x = u * bw + offsets[s]
+        const x = u * bw + off
         const y = waistY - waveYNorm(u) * (bh * 0.36)
         if (j === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
       }
       ctx.stroke()
     }
+    // Palette fringes take the user's gradient's own ends (same whisper),
+    // signature keeps the reference's red/blue dispersion.
+    const fringeCols: [string, string] = paletteMode
+      ? [
+          sampleGradient(cfg.gradient.stops, 0.22, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed),
+          sampleGradient(cfg.gradient.stops, 0.78, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed),
+        ]
+      : ['rgb(255,60,90)', 'rgb(70,130,255)']
+    traceLine(-fringeOff, fringeW, fringeCols[0], fringeAlpha)
+    traceLine(fringeOff, fringeW, fringeCols[1], fringeAlpha)
+    traceLine(0, coreW, 'rgb(255,255,255)', 0.92)
   }
   const drawPixelBlocks = (): void => {
     // 72 white squares snapping to the unit grid along the center line, the
