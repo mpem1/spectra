@@ -15,7 +15,7 @@ import type {
   StudioConfig,
   VisualizerConfig,
 } from './types'
-import { buildGradient, buildRadialGradient, gradientLine, sampleGradient, withAlpha } from './gradients'
+import { buildGradient, buildRadialGradient, gradientLine, parseColor, sampleGradient, withAlpha } from './gradients'
 import { getBackgroundImage } from './image-cache'
 import { getBackgroundMedia, getGifAnimation, gifFrameAt, isGifSrc } from './animated-bg'
 import { currentSeratoEnvelope } from './serato'
@@ -1230,6 +1230,13 @@ function drawVisualizer(
         // branch and answers no Mirror family (the mirrored tunnel just
         // doubled the web into mush; the core stays singular).
         drawVeinTunnel(target, frame, cfg, S)
+        break
+      case 'tube':
+        // The tube-viz neon ring — a centered circular look like the vein
+        // tunnel: it skips the vertical-orientation branch (a ring is
+        // symmetric — nothing to rotate) and answers no Mirror family (a
+        // mirrored ring is the same ring).
+        drawTubeStyle(target, frame, cfg, S)
         break
       case 'imgviz':
         // The custom PNG style — centered artwork + inner spectrum mask, glow
@@ -4156,6 +4163,282 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
 
   /* ---- pass 4 — the film grain ---- */
   lightStyleGrain(ctx, W, H, grainAmt, la)
+}
+
+/**
+ * Tube — the neon-ring look from the videobolt bbpixel TUBE Viz reference:
+ * a glowing neon tube breathing around the stage's center, dotted equalizer
+ * rays reaching in from the ring (each riding its own slice of the spectrum,
+ * the four cardinal streams running nearly to the center), concentric echo
+ * arcs rippling outward behind it like a tunnel receding into the dark —
+ * the whole stage pulsing to the beat over the project's own background.
+ *
+ * Pipeline (the neon language the reference burns with, straight additive —
+ * no backdrop, the ring needs the user's dark space): the ring is 72 arc
+ * segments each colored by its own position on the circular ramp (signature:
+ * the reference's magenta→teal sweep — hot pink at the top flowing to teal
+ * at the bottom through the sides), stacked in the wall's own fade language
+ * — halo / body / core strokes of falling width and rising alpha (a Gaussian
+ * cross-section, no hard edges), with a white-hot inner sheen; on a hard
+ * bass hit the ring fractures into four arcs whose rotating gaps widen with
+ * the punch (the reference's beat strobe), the ends dissolving like the
+ * buffers' feathered edges. The rays are columns of dots from just inside
+ * the ring inward, each dot's size and alpha falling toward the center, the
+ * N/E/S/W accents running longer and fatter. The tunnel echoes spawn at the
+ * ring and cycle outward, fading as they expand (the 3D depth cue), their
+ * spans breathing with the clock.
+ *
+ * Audio: the rays map the smoothed spectrum bands (Sensitivity scales the
+ * punch, the idle sculpt keeps the field alive while paused), the ring's
+ * radius breathes with the bass and its brightness with the smoothed level,
+ * the beat envelope (fast attack, slow release) drives the arc fracture,
+ * and the echoes brighten with the energy. Paused / silent tracks fall back
+ * to the idle sculpt — the ring hums, the rays sway, the tunnel still
+ * drifts.
+ *
+ * Shape & motion: tube answers the shared Sensitivity and Glow switch (the
+ * bloom layers ride the dial) — no Mirror family (a mirrored ring is the
+ * same ring), no Orientation (a ring is symmetric), no Roundness / Gap (the
+ * neon is strokes and dots — already soft and spaced).
+ *
+ * Colors: 'signature' keeps the reference's own magenta→teal circular sweep;
+ * 'palette' samples the user's gradient around the ring — first stop at the
+ * top, last at the bottom, the cycle sweep riding along. The white-hot
+ * cores and the grain keep the reference look either way.
+ *
+ * Determinism: the beat envelope lives in a stamp-guarded per-style slot
+ * (the dispatch re-runs the draw for the invert stencil, and a second run
+ * in the SAME frame must read the same pulse — not step it twice); every
+ * clock reads styleTime — same config + frame → same pixels in preview and
+ * export.
+ */
+const tubePulseState = new Map<string, { stamp: number; glow: number }>()
+
+function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
+  const { ctx, width: W, height: H } = rc
+  const t = frame.styleTime
+  const sens = clamp(cfg.sensitivity, 0, 3)
+  const la = visualizerLayerAlpha(cfg)
+  if (la <= 0.002) return
+
+  // Dials — every read through ?? so a stale raw config never NaNs the draw.
+  const rays = Math.round(clamp(cfg.tubeRays ?? 56, 24, 96))
+  const glowAmt = clamp(cfg.tubeGlow ?? 0.7, 0, 1)
+  const speed = clamp(cfg.tubeSpeed ?? 0.5, 0.05, 1)
+  const thickK = clamp(cfg.tubeThickness ?? 1, 0.4, 2.2)
+  const sizeK = clamp(cfg.tubeSize ?? 1, 0.55, 1.35)
+  const grainAmt = clamp(cfg.tubeGrain ?? 0.1, 0, 0.5)
+  const paletteMode = (cfg.tubeColors ?? 'signature') === 'palette'
+
+  // The rays' spectrum (the light styles' smoothed sampler — idle sculpt
+  // included), then level / bass read off the same bands so every element
+  // moves as one stage.
+  const bands = lightBands('tube', rays, frame, sens, 3.1 + t * (0.2 + speed * 0.6) * 0.35)
+  let sum = 0
+  let bsum = 0
+  const bn = Math.max(1, Math.round(rays * 0.22))
+  for (let i = 0; i < rays; i++) {
+    const b = bands[i] ?? 0
+    sum += b
+    if (i < bn) bsum += b
+  }
+  const level = clamp01(sum / rays)
+  const bass = clamp01((bsum / bn) * 1.15)
+
+  // The ring's brightness rides a smoothed level (stamp-guarded like the
+  // bands, so the invert stencil's second run reads the same pulse).
+  let ps = tubePulseState.get('tube')
+  if (!ps || ps.stamp !== t) {
+    const prev = ps ?? { stamp: NaN, glow: 0.35 }
+    const tgtGlow = clamp01(0.2 + level * 0.85)
+    ps = { stamp: t, glow: prev.glow + (tgtGlow - prev.glow) * 0.2 }
+    tubePulseState.set('tube', ps)
+  }
+  const glowLevel = ps.glow
+
+  // Geometry — the ring centers on the canvas, its radius breathing with
+  // the bass (the reference's pulse to every beat).
+  const cx = W / 2
+  const cy = H / 2
+  const R = Math.min(W, H) * 0.335 * sizeK * (1 + bass * 0.05 + level * 0.025)
+  const tubeW = Math.max(3, R * 0.062) * thickK
+  const TAU = Math.PI * 2
+
+  // The beat — the app's own kick-onset detector (the same one the
+  // background zoom flicker rides) listening to the clean sub channel: a
+  // real low-end SLAM fires the envelope (hold 0.3s, then a 0.25s linear
+  // release — the reference's arc strobe holds the beat), while sustained
+  // bass and the idle sculpt's hum never fire (their level is flat — no
+  // rise, no fracture, the ring stays whole). State lives per canvas + key,
+  // and a time regression (seek / loop restart) resets it.
+  const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'tubeRing').env
+
+  /* ---- colors ----
+   * Signature: the reference's magenta→teal sweep — u=0 at the TOP of the
+   * ring (hot pink-magenta), u=0.5 the bottom (teal), the sides the blend
+   * riding through the violet-blue; the hot variants push toward white for
+   * the core passes. Palette: the user's gradient sampled around the ring
+   * (the cycle sweep rides along). */
+  const sigRGB = (u: number): [number, number, number] => {
+    const k = (1 - Math.cos(u * TAU)) / 2
+    // hue 325° (magenta-pink) → 172° (teal) through the violet-blue side,
+    // full saturation, the neon lightness the tubes burn at
+    const hue = 325 - 153 * k
+    return hslToRgbLocal(hue)
+  }
+  const mixWhite = (rgb: [number, number, number], k: number): [number, number, number] => [
+    rgb[0] + (255 - rgb[0]) * k,
+    rgb[1] + (255 - rgb[1]) * k,
+    rgb[2] + (255 - rgb[2]) * k,
+  ]
+  const palRGB = (u: number): [number, number, number] => {
+    const c = parseColor(sampleGradient(cfg.gradient.stops, u, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed))
+    return c ? [c.r, c.g, c.b] : [255, 255, 255]
+  }
+  const rgbAt = (u: number): [number, number, number] => (paletteMode ? palRGB(u) : sigRGB(u))
+  const rgbaAt = (u: number, hot: number, a: number): string => {
+    const [r, g, b] = mixWhite(rgbAt(u), hot)
+    return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${clamp(a, 0, 1).toFixed(3)})`
+  }
+
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+
+  /* ---- pass 1 — the tunnel echo arcs ----
+   * Three echoes cycle outward from just past the ring (the 3D tunnel
+   * receding), fading as they expand; their spans breathe with the clock
+   * and their brightness rides the smoothed level — a whisper when the
+   * stage is quiet, a visible depth on the drop. One faint inner echo
+   * hugs inside the ring the same way. */
+  const echoK = 0.35 + glowLevel * 0.65
+  const drawEcho = (rE: number, fade: number, span: number, a0: number, wK: number, hot: number): void => {
+    const midU = (((a0 + span / 2 + Math.PI / 2) / TAU) % 1 + 1) % 1
+    ctx.lineWidth = Math.max(1, tubeW * wK)
+    // the echo's own halo + core (the tube's fade language, thinner)
+    ctx.strokeStyle = rgbaAt(midU, hot, fade * 0.35)
+    ctx.beginPath()
+    ctx.arc(cx, cy, rE, a0, a0 + span)
+    ctx.stroke()
+    ctx.strokeStyle = rgbaAt(midU, hot + 0.25, fade)
+    ctx.beginPath()
+    ctx.arc(cx, cy, rE, a0, a0 + span)
+    ctx.stroke()
+  }
+  for (let e = 0; e < 3; e++) {
+    const prog = (t * (0.09 + speed * 0.16) + e / 3) % 1
+    const rE = R * (1.24 + prog * 0.6)
+    const fade = (1 - prog) * (1 - prog) * 0.22 * echoK
+    const span = TAU * (0.18 + 0.09 * Math.sin(e * 2.1 + t * 0.18 * (0.4 + speed)))
+    const a0 = t * (0.16 + e * 0.08) * (0.4 + speed) * (e % 2 === 0 ? 1 : -1) + e * 1.7
+    drawEcho(rE, fade, span, a0, 0.42, 0)
+  }
+  // ...and the faint inner echo hugging inside the ring
+  drawEcho(R * 0.78, 0.09 * echoK, TAU * 0.24, t * 0.1 * (0.4 + speed) + 2.2, 0.4, 0)
+
+  /* ---- pass 2 — the neon ring ----
+   * 72 arc segments, each colored by its own position on the circular
+   * ramp, stacked halo→body→core (falling width, rising alpha — the
+   * Gaussian cross-section, no hard edges). On a hard bass hit the ring
+   * fractures into four arcs whose gaps widen with the punch and drift
+   * with the clock; the ends taper out over the gap's shoulder so nothing
+   * cuts hard. Brightness rides the smoothed level — faint in the quiet,
+   * blazing on the drop. */
+  const segN = 72
+  const arcRot = t * 0.3 * (0.3 + speed)
+  const gapAng = beat * (0.13 + 0.2 * beat)
+  const ringA = 0.24 + 0.76 * Math.pow(glowLevel, 1.2)
+  const drawRingPass = (wK: number, aK: number, hot: number): void => {
+    ctx.lineWidth = Math.max(1, tubeW * wK)
+    for (let s = 0; s < segN; s++) {
+      const a0 = (s / segN) * TAU
+      const u = ((((a0 + Math.PI / 2) / TAU) % 1) + 1) % 1
+      let env = 1
+      if (gapAng > 0.005) {
+        // distance from this segment to the nearest gap center (four,
+        // spaced a quarter turn, drifting with arcRot)
+        let d = Math.abs(a0 - arcRot) % (Math.PI / 2)
+        if (d > Math.PI / 4) d = Math.PI / 2 - d
+        if (d < gapAng) continue
+        env = Math.min(1, (d - gapAng) / (gapAng * 1.6))
+      }
+      ctx.strokeStyle = rgbaAt(u, hot, ringA * aK * env)
+      ctx.beginPath()
+      ctx.arc(cx, cy, R, a0, a0 + TAU / segN)
+      ctx.stroke()
+    }
+  }
+  if (cfg.glow && glowAmt > 0.004) drawRingPass(3.4, 0.17 * glowAmt, 0)
+  drawRingPass(1.9, 0.34, 0)
+  drawRingPass(0.85, 0.9, 0.28)
+  drawRingPass(0.32, 0.55, 0.75)
+
+  /* ---- pass 3 — the dotted equalizer rays ----
+   * Columns of dots from just inside the ring reaching in toward the
+   * center, each ray riding its own band: the dot run's length grows with
+   * the band, dots shrinking and fading toward the middle. The four
+   * cardinal streams (the reference's long N/S/E/W dotted lines through
+   * the level layout) run longer, fatter and brighter. */
+  const rOut = R - tubeW * 1.5 - R * 0.03
+  const pitch = Math.max(4, R * 0.058)
+  for (let i = 0; i < rays; i++) {
+    const u = i / rays
+    // The spectrum reads mirrored around the vertical axis — bass at the
+    // top, treble at the bottom, both sides reading the same band (the
+    // reference's symmetric circular spectrum).
+    const band = bands[Math.round(Math.abs(2 * u - 1) * (rays - 1))] ?? 0
+    // the four cardinals (u = 0, .25, .5, .75 — top / right / bottom / left)
+    const dq = Math.abs(u * 4 - Math.round(u * 4)) * rays
+    const cardinal = dq < 0.4
+    const ang = u * TAU - Math.PI / 2
+    const len = R * (0.30 + band * 0.56) * (cardinal ? 1.35 : 1)
+    const rIn = Math.max(R * 0.12, rOut - len)
+    const steps = Math.max(1, Math.round((rOut - rIn) / pitch))
+    const bright = 0.3 + 0.7 * band
+    const sizeK2 = cardinal ? 1.3 : 1
+    for (let d = 0; d <= steps; d++) {
+      const r = rOut - ((rOut - rIn) * d) / steps
+      const f = d / steps
+      const ds = Math.max(0.8, pitch * (0.3 - 0.12 * f)) * sizeK2
+      const x = cx + Math.cos(ang) * r
+      const y = cy + Math.sin(ang) * r
+      const aDot = (0.62 - 0.34 * f) * bright
+      if (cfg.glow && glowAmt > 0.004) {
+        ctx.fillStyle = rgbaAt(u, 0, aDot * 0.18 * glowAmt * (cardinal ? 1.4 : 1))
+        ctx.beginPath()
+        ctx.arc(x, y, ds * 2.2, 0, TAU)
+        ctx.fill()
+      }
+      ctx.fillStyle = rgbaAt(u, f * 0.22, aDot)
+      ctx.beginPath()
+      ctx.arc(x, y, ds, 0, TAU)
+      ctx.fill()
+    }
+  }
+
+  ctx.restore()
+
+  /* ---- pass 4 — the film grain ---- */
+  lightStyleGrain(ctx, W, H, grainAmt, la)
+}
+
+/** HSL → rgb for the tube's signature ramp (full saturation, neon
+ *  lightness) — a local helper so the ramp needs no color parsing. */
+function hslToRgbLocal(hue: number): [number, number, number] {
+  const h = ((hue % 360) + 360) % 360 / 360
+  const s = 1
+  const l = 0.58
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  const chan = (tt: number): number => {
+    let tc = tt
+    if (tc < 0) tc += 1
+    if (tc > 1) tc -= 1
+    if (tc < 1 / 6) return p + (q - p) * 6 * tc
+    if (tc < 1 / 2) return q
+    if (tc < 2 / 3) return p + (q - p) * (2 / 3 - tc) * 6
+    return p
+  }
+  return [chan(h + 1 / 3) * 255, chan(h) * 255, chan(h - 1 / 3) * 255]
 }
 
 /**

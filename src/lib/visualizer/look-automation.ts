@@ -206,6 +206,12 @@ export const AUTOMATABLE_PARAMS: readonly AutomatableParam[] = [
     p('signalGlow', 'Signal Map · Glow strength', "The glow ribbons' bloom (needs the Glow switch on)", 0, 1, 0.05, num2),
     p('signalSpeed', 'Signal Map · Speed', 'How fast the signal curve drifts', 0.05, 1, 0.05, num2),
     p('signalGrain', 'Signal Map · Grain', 'The film-grain overlay on the map', 0, 0.5, 0.02, num2),
+    p('tubeRays', 'Tube · Rays', 'How many dotted equalizer rays radiate around the neon ring', 24, 96, 1, int),
+    p('tubeSize', 'Tube · Ring size', "The ring's rest radius as a share of the canvas' short edge", 0.55, 1.35, 0.01, pct),
+    p('tubeThickness', 'Tube · Thickness', "The neon tube's width multiplier", 0.4, 2.2, 0.05, num2),
+    p('tubeGlow', 'Tube · Glow strength', "The bloom's intensity on the ring and rays (needs the Glow switch on)", 0, 1, 0.05, num2),
+    p('tubeSpeed', 'Tube · Speed', 'How fast the arc splits drift and the tunnel echoes ripple', 0.05, 1, 0.05, num2),
+    p('tubeGrain', 'Tube · Grain', 'The film-grain overlay on the ring', 0, 0.5, 0.02, num2),
   ]),
   /* Image visualizer */
   ...d('style', 'Image visualizer', 'visualizer', [
@@ -643,7 +649,7 @@ const PARAM_GATES: Record<string, ParamGate> = {
      ends fade out and the signal map's field is built from dots, so the
      dial would sit dead in their automation lists). */
   'visualizer.roundness': (s) =>
-    !['ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal'].includes(s.style),
+    !['ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal', 'tube'].includes(s.style),
   'visualizer.terrainMirrorDrop': styleIs('terrain'),
   'visualizer.sphereSpin': styleIs('sphere'),
   'visualizer.sphereQuills': styleIs('sphere'),
@@ -672,6 +678,12 @@ const PARAM_GATES: Record<string, ParamGate> = {
   'visualizer.signalGlow': (s) => s.style === 'signal' && s.glow === true,
   'visualizer.signalSpeed': styleIs('signal'),
   'visualizer.signalGrain': styleIs('signal'),
+  'visualizer.tubeRays': styleIs('tube'),
+  'visualizer.tubeSize': styleIs('tube'),
+  'visualizer.tubeThickness': styleIs('tube'),
+  'visualizer.tubeGlow': (s) => s.style === 'tube' && s.glow === true,
+  'visualizer.tubeSpeed': styleIs('tube'),
+  'visualizer.tubeGrain': styleIs('tube'),
   'visualizer.imgvizSize': styleIs('imgviz'),
   'visualizer.imgvizDim': styleIs('imgviz'),
   'visualizer.imgvizMotionAmount': styleIs('imgviz'),

@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { AudioWaveform, BarChart3, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Rows3, ScatterChart, Sparkles, Trash2, Triangle, Wand2, Waves, Waypoints } from 'lucide-react'
+import { AudioWaveform, BarChart3, CircleDot, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Rows3, ScatterChart, Sparkles, Trash2, Triangle, Wand2, Waves, Waypoints } from 'lucide-react'
 import { toast } from 'sonner'
 import type { VisualizerStyle } from '@/lib/visualizer/types'
 import { extractPaletteFromArt } from '@/lib/visualizer/palette'
@@ -39,6 +39,7 @@ const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] =
   { id: 'spectrum', label: 'Spectrum', icon: Rows3 },
   { id: 'prism', label: 'Prism', icon: Triangle },
   { id: 'signal', label: 'Signal Map', icon: ScatterChart },
+  { id: 'tube', label: 'Tube', icon: CircleDot },
 ]
 
 /** Plain uppercase section label (VISUALIZER / GRADIENT / …) like the reference UI. */
@@ -916,16 +917,120 @@ export function StyleTab() {
         </section>
       ) : null}
 
+      {/* Tube — the neon-ring style's own card. Colors chooses between the
+          reference's magenta→teal sweep and the user's palette (the shared
+          gradient editor below shows for the tube in Palette mode only). */}
+      {visualizer.style === 'tube' ? (
+        <section className={sectionShell('pink', 'space-y-2')}>
+          <SectionLabel accent="pink">TUBE</SectionLabel>
+          <div className="space-y-1.5">
+            <MicroLabel>Colors</MicroLabel>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+              {(
+                [
+                  { id: 'signature', label: 'Signature' },
+                  { id: 'palette', label: 'Palette' },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={visualizer.tubeColors === c.id}
+                  onClick={() => patchVisualizer({ tubeColors: c.id })}
+                  className={cn(
+                    'h-7 rounded-md text-xs transition-colors',
+                    visualizer.tubeColors === c.id
+                      ? 'bg-emerald-500 font-medium text-zinc-950'
+                      : 'text-zinc-300 hover:text-zinc-100',
+                  )}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <SliderRow
+            label="Rays"
+            value={visualizer.tubeRays}
+            min={24}
+            max={96}
+            step={1}
+            onChange={(tubeRays) => patchVisualizer({ tubeRays })}
+            format={(v) => `${Math.round(v)}`}
+          />
+          <SliderRow
+            label="Ring size"
+            value={visualizer.tubeSize}
+            min={0.55}
+            max={1.35}
+            step={0.01}
+            onChange={(tubeSize) => patchVisualizer({ tubeSize })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <SliderRow
+            label="Thickness"
+            value={visualizer.tubeThickness}
+            min={0.4}
+            max={2.2}
+            step={0.05}
+            onChange={(tubeThickness) => patchVisualizer({ tubeThickness })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Glow strength"
+            value={visualizer.tubeGlow}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(tubeGlow) => patchVisualizer({ tubeGlow })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Speed"
+            value={visualizer.tubeSpeed}
+            min={0.05}
+            max={1}
+            step={0.05}
+            onChange={(tubeSpeed) => patchVisualizer({ tubeSpeed })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Grain"
+            value={visualizer.tubeGrain}
+            min={0}
+            max={0.5}
+            step={0.01}
+            onChange={(tubeGrain) => patchVisualizer({ tubeGrain })}
+            format={(v) => v.toFixed(2)}
+          />
+          <p className="text-xs leading-relaxed text-zinc-500">
+            A glowing neon ring pulsing around the stage&apos;s center —
+            dotted spectrum rays reaching in from the tube, long accent
+            streams through the four cardinal points, echo arcs rippling
+            outward like a tunnel behind it. On a hard bass hit the ring
+            fractures into rotating arcs that reassemble on the release.
+            Colors: Signature keeps the reference&apos;s magenta→teal
+            sweep; Palette paints the ring and rays with your gradient from
+            the editor below (first color at the top, last at the bottom —
+            the cycle sweep rides along). Rays sets how many dotted rays
+            radiate around the circle. Sensitivity lives in Shape &amp;
+            motion. Glow strength works with the Glow switch in Shape &amp;
+            motion.
+          </p>
+        </section>
+      ) : null}
+
       {/* Gradient — the perspective style keeps its own strict two-color
           split (Up / Down pickers above) and the Vein Tunnel carries its
           own two vein hues the same way. The Spectrum / Prism / Signal Map
-          show the editor only in Palette mode — Signature is the
+          / Tube show the editor only in Palette mode — Signature is the
           reference's own colors, so the palette would sit there doing
           nothing; every other style sweeps the palette directly. */}
       {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' &&
       (visualizer.style !== 'spectrum' || visualizer.spectrumColors === 'palette') &&
       (visualizer.style !== 'prism' || visualizer.prismColors === 'palette') &&
-      (visualizer.style !== 'signal' || visualizer.signalColors === 'palette') ? (
+      (visualizer.style !== 'signal' || visualizer.signalColors === 'palette') &&
+      (visualizer.style !== 'tube' || visualizer.tubeColors === 'palette') ? (
         <section className={sectionShell('violet', 'space-y-2')}>
           <div className="flex items-center justify-between">
             <SectionLabel accent="violet">GRADIENT</SectionLabel>
@@ -1027,12 +1132,12 @@ export function StyleTab() {
           </div>
         ) : null}
 
-        {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' && visualizer.style !== 'spectrum' && visualizer.style !== 'prism' && visualizer.style !== 'signal' ? (
+        {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' && visualizer.style !== 'spectrum' && visualizer.style !== 'prism' && visualizer.style !== 'signal' && visualizer.style !== 'tube' ? (
           // Bar count — the spectrum's own count lives in its card as Rows
           // (the row stack maps its bands by row, not by bar), the prism's
-          // as Streaks and the signal map's as Density (each style maps its
-          // bands by its own unit), so the shared dial would sit there
-          // doing nothing on the light styles.
+          // as Streaks, the signal map's as Density and the tube's as Rays
+          // (each style maps its bands by its own unit), so the shared dial
+          // would sit there doing nothing on these styles.
           <SliderRow
             label="Bar count"
             value={visualizer.barCount}
@@ -1268,10 +1373,11 @@ export function StyleTab() {
           onChange={(sensitivity) => patchVisualizer({ sensitivity })}
           format={(v) => v.toFixed(1)}
         />
-        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel' && visualizer.style !== 'prism' && visualizer.style !== 'signal') ? (
+        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel' && visualizer.style !== 'prism' && visualizer.style !== 'signal' && visualizer.style !== 'tube') ? (
           // Roundness — the light styles have nothing to cap: the prism's
-          // streaks are vertical gradients whose ends fade out, and the
-          // signal map's field is built from dots (already round).
+          // streaks are vertical gradients whose ends fade out, the signal
+          // map's field is built from dots (already round), and the tube is
+          // strokes and dots the same way.
           <SliderRow
             label="Roundness"
             value={visualizer.roundness}
@@ -1287,6 +1393,7 @@ export function StyleTab() {
           visualizer.style !== 'sphere' &&
           visualizer.style !== 'dotsphere' &&
           visualizer.style !== 'veintunnel' &&
+          visualizer.style !== 'tube' &&
           visualizer.style !== 'serato') ? (
           <SliderRow
             label="Gap"
@@ -1299,7 +1406,7 @@ export function StyleTab() {
           />
         ) : null}
 
-        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' ? (
+        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' || visualizer.style === 'tube' ? (
           // The planet reads best as one clean orb — its mirrored twin just
           // doubled the dots into mush, so the sphere keeps no Mirror choice.
           // The dot sphere is a ball of dots the same way (and carries its
@@ -1309,9 +1416,11 @@ export function StyleTab() {
           // only. The vein tunnel is a head-on flight — a mirrored twin
           // just doubled the web into mush and the core stays singular, so
           // it answers the Glow switch only, exactly like the orb styles.
-          // The spectrum JOINED the full Mirror family below (its stack
-          // folds and parts like the bars'), so every remaining style here
-          // answers the Glow switch only.
+          // The tube's neon ring is symmetric — a mirrored ring is the same
+          // ring — so it answers the Glow switch only too. The spectrum
+          // JOINED the full Mirror family below (its stack folds and parts
+          // like the bars'), so every remaining style here answers the Glow
+          // switch only.
           <div className="space-y-1.5 pt-1">
             <MicroLabel>Glow</MicroLabel>
             <div className="flex h-8 items-center justify-end">

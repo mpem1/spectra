@@ -33,7 +33,7 @@ export type GradientPresetId = 'sunset' | 'aurora' | 'ember' | 'neon' | 'mono'
 
 /* --------------------------------- Visualizer -------------------------------- */
 
-export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel' | 'spectrum' | 'prism' | 'signal'
+export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel' | 'spectrum' | 'prism' | 'signal' | 'tube'
 export type MirrorMode = 'none' | 'mirror' | 'center'
 
 export interface VisualizerConfig {
@@ -376,6 +376,32 @@ export interface VisualizerConfig {
    *  and dot levels with the shared gradient editor — first stop deep in
    *  the field, last at the burning core, the cycle sweep riding along. */
   signalColors: 'signature' | 'palette'
+  /** Tube style — how many dotted equalizer rays radiate around the neon
+   *  ring (24..96; 56 is the reference look). Each ray rides its own slice
+   *  of the spectrum, its dotted column reaching in toward the center. */
+  tubeRays: number
+  /** Tube style — the bloom strength 0..1 on the ring and rays (the halo
+   *  passes; the shared Glow switch gates the whole bloom). 0.7 is the
+   *  reference look. */
+  tubeGlow: number
+  /** Tube style — how fast the ring's arc splits drift and the tunnel
+   *  echoes ripple outward, 0.05..1 (0.5 is the reference pace). */
+  tubeSpeed: number
+  /** Tube style — the neon ring's stroke width multiplier 0.4..2.2
+   *  (1 is the reference look's tube). */
+  tubeThickness: number
+  /** Tube style — the ring's rest radius as a share of the canvas' short
+   *  edge, 0.55..1.35 (1 = the reference look's framing). */
+  tubeSize: number
+  /** Tube style — the film-grain overlay 0..0.5 (0 = clean; 0.1 is the
+   *  reference look's subtle texture). */
+  tubeGrain: number
+  /** Tube style — where the ring's colors come from. 'signature' keeps
+   *  the reference's own magenta→teal sweep around the ring; 'palette'
+   *  paints every element with the shared gradient editor sampled around
+   *  the circle — first stop at the top, last at the bottom, the cycle
+   *  sweep riding along. */
+  tubeColors: 'signature' | 'palette'
   /** Serato style — seconds of the track visible across the strip (4..30).
    *  The turntable needle sits dead center and the whole-song waveform
    *  scrolls under it; this dial zooms the strip in and out. */
@@ -3489,6 +3515,17 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     signalSpeed: 0.5,
     signalGrain: 0.16,
     signalColors: 'signature',
+    // The reference look: a glowing neon tube ring breathing around the
+    // stage's center — dotted spectrum rays reaching in from the ring,
+    // four long accent streams through the cardinal points, concentric
+    // echo arcs receding like a tunnel behind it.
+    tubeRays: 56,
+    tubeGlow: 0.7,
+    tubeSpeed: 0.5,
+    tubeThickness: 1,
+    tubeSize: 1,
+    tubeGrain: 0.1,
+    tubeColors: 'signature',
     seratoWindow: 12,
     seratoHeight: 0.62,
     seratoColors: 'rainbow',

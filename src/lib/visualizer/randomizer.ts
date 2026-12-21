@@ -909,6 +909,7 @@ const VISUALIZER_STYLES: { id: VisualizerStyle; label: string }[] = [
   { id: 'spectrum', label: 'Spectrum' },
   { id: 'prism', label: 'Prism' },
   { id: 'signal', label: 'Signal Map' },
+  { id: 'tube', label: 'Tube' },
 ]
 
 /**
@@ -933,10 +934,10 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Size', key: 'scale', min: 0.2, max: 1.6, step: 0.05 },
   { label: 'Transparency', key: 'transparency', min: 0, max: 1, step: 0.05 },
   // Shape & motion — every style except Serato / Dot Sphere
-  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere', 'spectrum', 'prism', 'signal') },
+  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere', 'spectrum', 'prism', 'signal', 'tube') },
   { label: 'Smoothing', key: 'smoothing', min: 0, max: 0.95, step: 0.05, when: notStyle('serato', 'dotsphere') },
-  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal') },
-  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato') },
+  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal', 'tube') },
+  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato', 'tube') },
   { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 1, step: 0.1, when: notStyle('serato') },
   // Sensitivity ceiling: the randomizer never rolls past 1.0 — beyond it
   // the bars overreact into mush and the look reads broken. The UI slider
@@ -992,6 +993,15 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Glow strength', key: 'signalGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'signal' && viz.glow === true },
   { label: 'Speed', key: 'signalSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('signal') },
   { label: 'Grain', key: 'signalGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('signal') },
+  // Tube dressing — the neon-ring style's own dials. The shared
+  // Sensitivity rides the Shape & motion entry above; colors rolls through
+  // the Tube colors choice below.
+  { label: 'Rays', key: 'tubeRays', min: 24, max: 96, step: 1, when: isStyle('tube') },
+  { label: 'Ring size', key: 'tubeSize', min: 0.55, max: 1.35, step: 0.01, when: isStyle('tube') },
+  { label: 'Thickness', key: 'tubeThickness', min: 0.4, max: 2.2, step: 0.05, when: isStyle('tube') },
+  { label: 'Glow strength', key: 'tubeGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'tube' && viz.glow === true },
+  { label: 'Speed', key: 'tubeSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('tube') },
+  { label: 'Grain', key: 'tubeGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('tube') },
   // Mirror axis (bars / wave / grid with a mirror mode on)
   // The Perspective section's Depth dial — rolls only when the depth-tilt
   // coin landed ON (a sub-20% tilt reads as accidental skew, so the roll
@@ -1106,7 +1116,7 @@ const STYLE_CHOICES: StyleChoice[] = [
     label: 'Mirror',
     key: 'mirror',
     options: ['none', 'mirror', 'center'],
-    when: notStyle('sphere', 'dotsphere', 'serato', 'imgviz'),
+    when: notStyle('sphere', 'dotsphere', 'serato', 'imgviz', 'tube'),
     say: { mirror: 'mirror', center: 'center' },
   },
   {
@@ -1135,6 +1145,13 @@ const STYLE_CHOICES: StyleChoice[] = [
     key: 'signalColors',
     options: ['signature', 'palette'],
     when: isStyle('signal'),
+    say: { palette: 'palette colors' },
+  },
+  {
+    label: 'Tube colors',
+    key: 'tubeColors',
+    options: ['signature', 'palette'],
+    when: isStyle('tube'),
     say: { palette: 'palette colors' },
   },
   {
