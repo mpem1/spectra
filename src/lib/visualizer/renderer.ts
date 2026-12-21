@@ -60,7 +60,13 @@ import { drawShakeFilter } from './shake-filter'
 import { drawStrobeFilter } from './strobe-filter'
 import { drawDotSphereStyle } from './dot-sphere-style'
 import { getWork, resetWork } from './filter-utils'
-import { applyPerspectiveWarp, makePerspectiveMap, warpPerspRect } from './perspective-warp'
+import {
+  applyPerspectiveWarp,
+  makePerspectiveMap,
+  makeSharedElementWarp,
+  warpPerspRect,
+  type ElementWarpStage,
+} from './perspective-warp'
 import {
   applyVizColorKey,
   applyVizColorKeyRestore,
@@ -126,6 +132,56 @@ function fillRoundRect(
     roundRectFallback(ctx, x, y, w, h, radius)
   }
   ctx.fill()
+}
+
+/* ----------------------------- padded tilt stage -----------------------------
+ * The tilt's padded stage for the circular dressing styles — the tube's
+ * echo arcs and the portal's groove circles / combs / dots draw well past
+ * the canvas borders, but the plain tilt stage is the CANVAS RECT exactly,
+ * so every border-crossing stroke clipped mid-content at the stage edge —
+ * and the tilt then showed those cuts INSIDE the frame (the far region's
+ * compression pulls the clipped border toward the vanishing end), reading
+ * as the style being "limited to a box". makeSharedElementWarp gives them
+ * the same treatment the vinyl / cover / pulse-image element cards got
+ * (the "can NO LONGER be cut off in a box at any size or park" fix): the
+ * stage holds the style's FULL draw extent plus its projected bbox, the
+ * map wraps the canvas-anchored projection exactly — the canvas-rect
+ * pixels rasterize identically, only content the plain stage clipped is
+ * added — and the workspace border crops the FINAL blit only, so the
+ * dressing runs off the frame honestly with no mid-air chop anywhere.
+ *
+ * Returns null for the styles that fill the canvas rect (the strip styles'
+ * content meets the border exactly where the warp crops the blit — no
+ * visible cut to heal, and their full-bleed stage stays canvas-sized),
+ * 'hidden' when neither the content nor its warp reaches the canvas (the
+ * same cull a flat draw gets from the canvas clip), and the padded stage
+ * otherwise. The stage cap tripping ('off') falls back to the plain
+ * stage — kinder to clip at the border than to fail the draw. */
+function tiltPaddedStage(
+  cfg: VisualizerConfig,
+  W: number,
+  H: number,
+  tilt: number,
+  direction: number,
+): ElementWarpStage | 'hidden' | null {
+  if (cfg.style !== 'tube' && cfg.style !== 'portal') return null
+  const minWH = Math.min(W, H)
+  // the ring's rest radius with the bass/level breath headroom, then the
+  // outermost dressing multiplier (tube echoes reach 1.84× + stroke;
+  // portal echoes 2.2× + groove stroke) — every dial the styles read,
+  // read through the same clamps the draws use
+  const sizeK = clamp(cfg.style === 'tube' ? cfg.tubeSize ?? 1 : cfg.portalSize ?? 1, 0.55, 1.35)
+  const ringR = minWH * (cfg.style === 'tube' ? 0.335 : 0.38) * sizeK * 1.08
+  const reach = ringR * (cfg.style === 'tube' ? 1.9 : 2.3) + 32
+  const res = makeSharedElementWarp(W, H, tilt, direction, {
+    x: W / 2 - reach,
+    y: H / 2 - reach,
+    w: reach * 2,
+    h: reach * 2,
+  })
+  if (res.kind === 'warp') return res.stage
+  if (res.kind === 'hidden') return 'hidden'
+  return null
 }
 
 /* --------------------------------- renderFrame ------------------------------- */
@@ -1303,32 +1359,53 @@ function drawVisualizer(
     }
     const TW = target.width
     const TH = target.height
-    // 1 — the FULL-BLEED stage draw into a copy of the target (its live
+    // 1 — the PADDED stage for the circular dressing styles (tube, portal —
+    // see tiltPaddedStage): the stage holds the style's whole draw extent
+    // (its dressing decorates past the canvas borders), so nothing clips
+    // mid-content at the stage edge and the border crops the FINAL blit
+    // only. Everything else keeps the canvas-rect stage — the strip
+    // styles' content meets the border exactly where the blit crops.
+    // 'hidden' means neither the content nor its warp reaches the canvas —
+    // the same cull a flat draw gets from the canvas clip.
+    const pad = tiltPaddedStage(cfg, TW, TH, tilt, direction)
+    if (pad === 'hidden') return
+    const SW = pad ? pad.w : TW
+    const SH = pad ? pad.h : TH
+    // 2 — the FULL-BLEED stage draw into a copy of the target (its live
     // transform — the caller's space, NO layout — and its baseline alpha
-    // carried over, so the Transparency baseline behaves identically).
-    const src = getWork('viz:perspSrc', TW, TH)
+    // carried over, so the Transparency baseline behaves identically). The
+    // padded stage draws with the style's own W/H coordinates translated
+    // by the stage origin, so the style code is untouched — its content
+    // just lands centered in the bigger surface with the padding catching
+    // what used to clip.
+    const src = getWork('viz:perspSrc', SW, SH)
     const srcCtx = resetWork(src.getContext('2d')!)
-    srcCtx.clearRect(0, 0, TW, TH)
+    srcCtx.clearRect(0, 0, SW, SH)
     const t = target.ctx.getTransform()
     srcCtx.setTransform(t.a, t.b, t.c, t.d, t.e, t.f)
+    if (pad) srcCtx.translate(-pad.ox, -pad.oy)
     srcCtx.globalAlpha = target.ctx.globalAlpha
     const srcRc: RenderContext = { ...target, ctx: srcCtx }
     runStyleDirect(srcRc)
-    // 2 — the keystone: slice the full-screen stage into depth.
-    const out = getWork('viz:perspDst', TW, TH)
+    // 3 — the keystone: slice the stage into depth (the padded path warps
+    // through the stage-wrapped map, which reproduces the canvas-anchored
+    // projection exactly — only the previously-clipped content is added).
+    const out = getWork('viz:perspDst', SW, SH)
     const outCtx = resetWork(out.getContext('2d')!)
-    outCtx.clearRect(0, 0, TW, TH)
-    applyPerspectiveWarp(src, outCtx, TW, TH, perspMap)
-    // 3 — blit the tilted stage FRAMED BY THE LAYOUT (the stage fills the
+    outCtx.clearRect(0, 0, SW, SH)
+    applyPerspectiveWarp(src, outCtx, SW, SH, pad ? pad.map : perspMap)
+    // 4 — blit the tilted stage FRAMED BY THE LAYOUT (the stage fills the
     // canvas; the layout transform parks and scales it — at the factory
     // framing that composes to the identity and the blit is canvas-space
-    // exactly like the pre-plane path). The layer alpha rides INSIDE the
-    // captured draw, so the blit is opaque; save/restore leaves every
-    // caller state (the vertical branch's rotation included) untouched.
+    // exactly like the pre-plane path). The padded stage blits at its
+    // origin so stage pixels land on their canvas coordinates. The layer
+    // alpha rides INSIDE the captured draw, so the blit is opaque;
+    // save/restore leaves every caller state (the vertical branch's
+    // rotation included) untouched.
     target.ctx.save()
     target.ctx.globalAlpha = 1
     applyLayout(target.ctx)
-    target.ctx.drawImage(out, 0, 0)
+    target.ctx.drawImage(out, pad ? pad.ox : 0, pad ? pad.oy : 0)
     target.ctx.restore()
     // The Image style's artwork footprint follows the tilt AND the framing
     // (the camcorder tape-frame anchor stays on the picture): the warp
