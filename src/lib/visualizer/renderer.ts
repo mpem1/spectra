@@ -3463,35 +3463,42 @@ function drawSpectrumStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualizer
    * exactly like the vein tunnel's bloom; the body at the reference's 0.92. */
   spectrumFadeEdges(haloCtx, halo.width, halo.height)
   spectrumFadeEdges(bodyCtx, body.width, body.height)
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, by - spill, bw, reach)
-  ctx.clip()
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
-  ctx.globalCompositeOperation = 'lighter'
+  // The composite stages through a full-res snapshot of the style's own
+  // content (see lightContent): the rows sum additively in the snapshot and
+  // blit back with the same burn as drawing straight onto the layer — and
+  // the grain paints THROUGH the snapshot's alpha. Over the perspective
+  // warp's transparent stage copy an unmasked 'overlay' fill would slab the
+  // whole tilted frame (the user's "ugly box"); masked, the grain rides the
+  // rows exactly like it does on the composed canvas.
+  const content = lightContent(ctx, 'viz:specContent')
+  const cCtx = content.ctx
+  cCtx.save()
+  cCtx.beginPath()
+  cCtx.rect(0, by - spill, bw, reach)
+  cCtx.clip()
+  cCtx.imageSmoothingEnabled = true
+  cCtx.imageSmoothingQuality = 'high'
+  cCtx.globalCompositeOperation = 'lighter'
   if (cfg.glow && glowAmt > 0.004) {
-    ctx.globalAlpha = la * glowAmt
-    ctx.drawImage(halo, 0, by - spill, bw, reach)
+    cCtx.globalAlpha = la * glowAmt
+    cCtx.drawImage(halo, 0, by - spill, bw, reach)
   }
-  ctx.globalAlpha = la * 0.92
-  ctx.drawImage(body, 0, by - spill, bw, reach)
-  ctx.restore()
+  cCtx.globalAlpha = la * 0.92
+  cCtx.drawImage(body, 0, by - spill, bw, reach)
+  cCtx.restore()
+  blitLightContent(ctx, content.canvas)
 
-  /* ---- pass 3 — the film grain ----
-   * The reference finishes the light style with an 'overlay' grain over the
-   * whole stage — the seeded tile keeps exports pixel-exact. 0 = clean. */
-  if (grainAmt > 0.004) {
-    const pat = spectrumGrainPattern(ctx)
+  /* ---- pass 3 — the film grain (masked to the rows) ----
+   * The reference finishes the light style with an 'overlay' grain — the
+   * seeded tile keeps exports pixel-exact, and it now dresses the rows
+   * through their own alpha so the tilted stage never slabs. 0 = clean. */
+  lightDressing(ctx, content.canvas, grainAmt, (dctx) => {
+    const pat = spectrumGrainPattern(dctx)
     if (pat) {
-      ctx.save()
-      ctx.globalAlpha = la * grainAmt
-      ctx.globalCompositeOperation = 'overlay'
-      ctx.fillStyle = pat
-      ctx.fillRect(0, 0, W, H)
-      ctx.restore()
+      dctx.fillStyle = pat
+      dctx.fillRect(0, 0, W, H)
     }
-  }
+  })
 }
 
 /* --------------- Prism & Signal Map (the two other light styles) --------------- */
@@ -3559,17 +3566,75 @@ function flipAroundLine(c: CanvasRenderingContext2D, L: number): void {
   c.scale(1, -1)
 }
 
-/** The film-grain finish shared with the spectrum (the seeded 256² tile in
- *  'overlay' — exports pixel-exact). 0 = clean. */
-function lightStyleGrain(ctx: CanvasRenderingContext2D, W: number, H: number, amt: number, la: number): void {
-  if (amt <= 0.004) return
-  const pat = spectrumGrainPattern(ctx)
-  if (!pat) return
+/** A full-resolution snapshot canvas in the style's own draw space: the
+ *  layer context's live transform baked in, so rc-space coordinates land on
+ *  the same device pixels whether the strip branch rotated the canvas, the
+ *  layout parked it, or the perspective warp handed the draw a stage copy.
+ *  The light styles sum their additive content here and blit it back with
+ *  blitLightContent, so the full-stage dressing passes (grain, scanlines)
+ *  can mask through the snapshot's alpha — see lightDressing. */
+function lightContent(
+  ctx: CanvasRenderingContext2D,
+  key: string,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = getWork(key, ctx.canvas.width, ctx.canvas.height)
+  const c = resetWork(canvas.getContext('2d')!)
+  c.clearRect(0, 0, canvas.width, canvas.height) // resetWork resets state, not pixels
+  const t = ctx.getTransform()
+  c.setTransform(t.a, t.b, t.c, t.d, t.e, t.f)
+  return { canvas, ctx: c }
+}
+
+/** The content snapshot blitted back onto the layer additively ('lighter' —
+ *  additive is associative, so the pre-summed snapshot burns exactly like
+ *  the same draws landing straight on the canvas), pixel-aligned through an
+ *  identity transform, every other context state left untouched. */
+function blitLightContent(ctx: CanvasRenderingContext2D, content: HTMLCanvasElement): void {
   ctx.save()
-  ctx.globalAlpha = la * amt
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.globalCompositeOperation = 'lighter'
+  ctx.globalAlpha = 1
+  ctx.drawImage(content, 0, 0)
+  ctx.restore()
+}
+
+/** The light styles' full-stage dressing passes (the film grain, the CRT
+ *  scanlines) staged through the style's own content alpha.
+ *
+ *  The reference composites these 'overlay' fills over an OPAQUE ink ground,
+ *  and in the flat path they land on the composed canvas the same way — but
+ *  the perspective tilt runs the whole style draw through a TRANSPARENT
+ *  stage copy, where a blend fill degenerates to a plain paint: the grain
+ *  tile / scanline rows would slab the entire tilted frame (the user's
+ *  "ugly box"). So the dressing paints into a scratch in the layer's own
+ *  transform, is erased everywhere the style drew nothing ('destination-in'
+ *  with the content snapshot), and lands with the same blend — modulating
+ *  the style's own light where it exists and leaving the rest of the frame
+ *  untouched, identically in the flat and the tilted path. alpha rides the
+ *  raw dial: the mask already carries the layer alpha baked into the
+ *  snapshot. */
+function lightDressing(
+  ctx: CanvasRenderingContext2D,
+  content: HTMLCanvasElement,
+  alpha: number,
+  paint: (dctx: CanvasRenderingContext2D) => void,
+): void {
+  if (alpha <= 0.004 || content.width < 2 || content.height < 2) return
+  const buf = getWork('viz:dressing', content.width, content.height)
+  const dctx = resetWork(buf.getContext('2d')!)
+  dctx.clearRect(0, 0, buf.width, buf.height) // resetWork resets state, not pixels
+  const dt = ctx.getTransform()
+  dctx.setTransform(dt.a, dt.b, dt.c, dt.d, dt.e, dt.f)
+  paint(dctx)
+  dctx.setTransform(1, 0, 0, 1, 0, 0)
+  dctx.globalCompositeOperation = 'destination-in'
+  dctx.drawImage(content, 0, 0)
+  dctx.globalCompositeOperation = 'source-over'
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.globalAlpha = alpha
   ctx.globalCompositeOperation = 'overlay'
-  ctx.fillStyle = pat
-  ctx.fillRect(0, 0, W, H)
+  ctx.drawImage(buf, 0, 0)
   ctx.restore()
 }
 
@@ -3589,9 +3654,12 @@ function lightStyleGrain(ctx: CanvasRenderingContext2D, W: number, H: number, am
  * low-res work buffers — body (⅓ scale, the readable bars) + halo (⅛ scale,
  * whose upscale IS the bloom, carrying the white peak flares) — both
  * edge-feathered, composited ADDITIVELY ('lighter') inside a clip that lets
- * the glow spill 15% past the box; the split line + pixel blocks draw
- * straight onto the canvas inside the same clip, scanlines and grain over
- * the whole stage.
+ * the glow spill 15% past the box; the split line + pixel blocks draw into
+ * the same clipped composite, staged through a full-res snapshot of the
+ * style's own content (lightContent) so the CRT scanlines and grain dress
+ * the wall THROUGH its alpha (lightDressing) — over the perspective warp's
+ * transparent stage copy an unmasked 'overlay' fill would slab the whole
+ * tilted frame.
  *
  * Audio: the streaks' heights track the smoothed spectrum bands (Sensitivity
  * scales the punch), their centers ride the raw waveform (the reference's
@@ -3795,23 +3863,29 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
    * snapped pixel blocks with their sparks, all 'lighter'. */
   spectrumFadeEdges(haloCtx, halo.width, halo.height)
   spectrumFadeEdges(bodyCtx, body.width, body.height)
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, by - spill, bw, reach)
-  ctx.clip()
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
-  ctx.globalCompositeOperation = 'lighter'
+  // The whole wall stages through a full-res snapshot of the style's own
+  // content (see lightContent): buffers, line and blocks sum additively in
+  // the snapshot and blit back with the same burn — and the CRT dressing
+  // masks through the snapshot's alpha, so the tilted stage never slabs.
+  const content = lightContent(ctx, 'viz:prismContent')
+  const pCtx = content.ctx
+  pCtx.save()
+  pCtx.beginPath()
+  pCtx.rect(0, by - spill, bw, reach)
+  pCtx.clip()
+  pCtx.imageSmoothingEnabled = true
+  pCtx.imageSmoothingQuality = 'high'
+  pCtx.globalCompositeOperation = 'lighter'
   if (cfg.glow && glowAmt > 0.004) {
-    ctx.globalAlpha = la * glowAmt
-    ctx.drawImage(halo, 0, by - spill, bw, reach)
+    pCtx.globalAlpha = la * glowAmt
+    pCtx.drawImage(halo, 0, by - spill, bw, reach)
   }
-  ctx.globalAlpha = la * 0.88
-  ctx.drawImage(body, 0, by - spill, bw, reach)
+  pCtx.globalAlpha = la * 0.88
+  pCtx.drawImage(body, 0, by - spill, bw, reach)
 
   const unit = Math.max(2, Math.round(bw / 160))
   const edgeFade = (u: number): number => Math.max(0, Math.min(1, u / 0.18, (1 - u) / 0.18))
-  const drawSplitLine = (): void => {
+  const drawSplitLine = (ctx: CanvasRenderingContext2D): void => {
     // The signal line is a soft glowing filament, not a vector stroke —
     // the same fade language as the rest of the wall: each pass stacks
     // additive strokes of falling width and rising alpha (a Gaussian
@@ -3869,7 +3943,7 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
       [0.14, 0.78],
     ])
   }
-  const drawPixelBlocks = (): void => {
+  const drawPixelBlocks = (ctx: CanvasRenderingContext2D): void => {
     // 72 white squares snapping to the unit grid along the center line, the
     // loudest zones brightest (the edge fade keeps the ends quiet); the
     // sparks are seeded per frame — same frame, same sparks, exports exact.
@@ -3897,36 +3971,41 @@ function drawPrismStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
       }
     }
   }
-  drawSplitLine()
-  drawPixelBlocks()
+  drawSplitLine(pCtx)
+  drawPixelBlocks(pCtx)
   if (mirrorMode === 'mirror') {
     // The flipped twin of the line + blocks (the streaks' twin is already
     // in the buffers).
-    ctx.save()
-    flipAroundLine(ctx, copyLine)
-    drawSplitLine()
-    drawPixelBlocks()
-    ctx.restore()
+    pCtx.save()
+    flipAroundLine(pCtx, copyLine)
+    drawSplitLine(pCtx)
+    drawPixelBlocks(pCtx)
+    pCtx.restore()
   }
-  ctx.restore()
+  pCtx.restore()
+  blitLightContent(ctx, content.canvas)
 
-  /* ---- pass 3 — the CRT scanlines + film grain ----
+  /* ---- pass 3 — the CRT scanlines + film grain (masked to the wall) ----
    * The reference finishes the broadcast look with an 'overlay' scanline
-   * field over the whole stage (the Scan dial scales it, 1 = the factory
-   * texture) and the seeded grain tile. */
-  if (scanAmt > 0.004) {
-    // The reference's density tracks the look's own box height (its wh),
-    // not the frame.
+   * field (the Scan dial scales it, 1 = the factory texture) and the seeded
+   * grain tile — both painted through the wall's own alpha (lightDressing):
+   * on the flat canvas they modulate the light exactly like the reference's
+   * ink-ground composite, and over the perspective warp's transparent stage
+   * copy they can't slab the tilted frame. The scanline density tracks the
+   * look's own box height (its wh), not the frame. */
+  lightDressing(ctx, content.canvas, 0.32 * scanAmt, (dctx) => {
     const scanStep = Math.max(4, Math.round(bh / 40))
     const scanH = Math.max(1, Math.round(scanStep * 0.3))
-    ctx.save()
-    ctx.globalCompositeOperation = 'overlay'
-    ctx.globalAlpha = la * 0.32 * scanAmt
-    ctx.fillStyle = '#ffffff'
-    for (let ly = 0; ly < H; ly += scanStep) ctx.fillRect(0, ly, W, scanH)
-    ctx.restore()
-  }
-  lightStyleGrain(ctx, W, H, grainAmt, la)
+    dctx.fillStyle = '#ffffff'
+    for (let ly = 0; ly < H; ly += scanStep) dctx.fillRect(0, ly, W, scanH)
+  })
+  lightDressing(ctx, content.canvas, grainAmt, (dctx) => {
+    const pat = spectrumGrainPattern(dctx)
+    if (pat) {
+      dctx.fillStyle = pat
+      dctx.fillRect(0, 0, W, H)
+    }
+  })
 }
 
 /**
@@ -4075,15 +4154,21 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
    * buffers' own feather bounds the glow, exactly like the reference. */
   spectrumFadeEdges(haloCtx, halo.width, halo.height)
   spectrumFadeEdges(bodyCtx, body.width, body.height)
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
-  ctx.globalCompositeOperation = 'lighter'
+  // The map stages through a full-res snapshot of the style's own content
+  // (see lightContent): ribbons and dots sum additively in the snapshot and
+  // blit back with the same burn — and the grain masks through the
+  // snapshot's alpha, so the tilted stage never slabs.
+  const content = lightContent(ctx, 'viz:sigContent')
+  const sCtx = content.ctx
+  sCtx.imageSmoothingEnabled = true
+  sCtx.imageSmoothingQuality = 'high'
+  sCtx.globalCompositeOperation = 'lighter'
   if (cfg.glow && glowAmt > 0.004) {
-    ctx.globalAlpha = la * glowAmt
-    ctx.drawImage(halo, 0, by - spill, bw, reach)
+    sCtx.globalAlpha = la * glowAmt
+    sCtx.drawImage(halo, 0, by - spill, bw, reach)
   }
-  ctx.globalAlpha = la * 0.6
-  ctx.drawImage(body, 0, by - spill, bw, reach)
+  sCtx.globalAlpha = la * 0.6
+  sCtx.drawImage(body, 0, by - spill, bw, reach)
 
   /* ---- pass 3 — the dot field ----
    * The reference's grid: every column samples the curve and builds dots —
@@ -4140,7 +4225,7 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
   const coreCol = paletteMode
     ? withAlpha(sampleGradient(g.stops, 1, t, g.cycleColors, g.cycleSpeed), 0.98)
     : 'rgba(255,245,235,0.98)'
-  const drawDots = (): void => {
+  const drawDots = (ctx: CanvasRenderingContext2D): void => {
     for (let i = 0; i < levelsN; i++) {
       ctx.fillStyle = levelCol(i)
       ctx.fill(paths.blue[i])
@@ -4150,19 +4235,26 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
     ctx.fillStyle = coreCol
     ctx.fill(paths.core)
   }
-  ctx.save()
-  ctx.globalCompositeOperation = 'lighter'
-  drawDots()
+  sCtx.save()
+  sCtx.globalCompositeOperation = 'lighter'
+  drawDots(sCtx)
   if (mirrorMode === 'mirror') {
-    ctx.save()
-    flipAroundLine(ctx, copyLine)
-    drawDots()
-    ctx.restore()
+    sCtx.save()
+    flipAroundLine(sCtx, copyLine)
+    drawDots(sCtx)
+    sCtx.restore()
   }
-  ctx.restore()
+  sCtx.restore()
+  blitLightContent(ctx, content.canvas)
 
-  /* ---- pass 4 — the film grain ---- */
-  lightStyleGrain(ctx, W, H, grainAmt, la)
+  /* ---- pass 4 — the film grain (masked to the map) ---- */
+  lightDressing(ctx, content.canvas, grainAmt, (dctx) => {
+    const pat = spectrumGrainPattern(dctx)
+    if (pat) {
+      dctx.fillStyle = pat
+      dctx.fillRect(0, 0, W, H)
+    }
+  })
 }
 
 /**
@@ -4215,11 +4307,23 @@ function drawSignalMapStyle(rc: RenderContext, frame: AudioFrame, cfg: Visualize
 const tubePulseState = new Map<string, { stamp: number; glow: number }>()
 
 function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
-  const { ctx, width: W, height: H } = rc
+  const { width: W, height: H } = rc
   const t = frame.styleTime
   const sens = clamp(cfg.sensitivity, 0, 3)
   const la = visualizerLayerAlpha(cfg)
   if (la <= 0.002) return
+  // The whole neon stage sums through a full-res snapshot of its own
+  // content (see lightContent): ring, rays and echoes land in the snapshot
+  // with the layer context's live transform baked in, then blit back
+  // additively — the same burn as drawing straight onto the layer — and the
+  // film grain masks through the snapshot's alpha. Over the perspective
+  // warp's transparent stage copy an unmasked 'overlay' grain would slab
+  // the whole tilted frame (the user's "ugly box"); masked, it rides the
+  // neon exactly like it does on the composed canvas. The snapshot's
+  // context is the same object every frame, so the kick detector's
+  // per-canvas envelope state rides it unchanged.
+  const content = lightContent(rc.ctx, 'viz:tubeContent')
+  const ctx = content.ctx
 
   // Dials — every read through ?? so a stale raw config never NaNs the draw.
   const rays = Math.round(clamp(cfg.tubeRays ?? 56, 24, 96))
@@ -4416,9 +4520,16 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   }
 
   ctx.restore()
+  blitLightContent(rc.ctx, content.canvas)
 
-  /* ---- pass 4 — the film grain ---- */
-  lightStyleGrain(ctx, W, H, grainAmt, la)
+  /* ---- pass 4 — the film grain (masked to the neon) ---- */
+  lightDressing(rc.ctx, content.canvas, grainAmt, (dctx) => {
+    const pat = spectrumGrainPattern(dctx)
+    if (pat) {
+      dctx.fillStyle = pat
+      dctx.fillRect(0, 0, W, H)
+    }
+  })
 }
 
 /** HSL → rgb for the tube's signature ramp (full saturation, neon
@@ -4519,18 +4630,25 @@ function drawVeinTunnel(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCon
 
   /* ---- pass 1 — the tunnel's own dark space ----
    * The deep warm near-black the reference's glow lives on. Radial: the
-   * center lifts a touch (warm brown-mauve like the reference's haze), the
-   * edges sink to near-black. 0 on the dial keeps the project background
-   * bare. Painted under the layer alpha, so Transparency fades it with the
-   * rest of the style. */
+   * center lifts a touch (warm brown-mauve like the reference's haze), and
+   * the pool eases out to fully transparent BEFORE the stage borders — the
+   * old full-bleed fill held its dark to the canvas edge, so the
+   * perspective tilt showed the stage's own border as a hard dark box
+   * floating on the project background (the user's "ugly box"). On the
+   * default ink look the fade is invisible — the pool's outer colors sit on
+   * the same near-black — and on any other background the tunnel reads as a
+   * soft pool of depth, not a slab. The fade completes by a third of the
+   * gradient radius, inside the nearest border at every sane aspect. 0 on
+   * the dial keeps the project background bare. Painted under the layer
+   * alpha, so Transparency fades it with the rest of the style. */
   if (backdropAmt > 0.004) {
     ctx.globalAlpha = la
     ctx.globalCompositeOperation = 'source-over'
     const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(W, H) * 0.62)
     bg.addColorStop(0, withAlpha('#170c0a', backdropAmt))
-    bg.addColorStop(0.42, withAlpha('#150a09', backdropAmt * 0.92))
-    bg.addColorStop(0.8, withAlpha('#0c0506', backdropAmt * 0.95))
-    bg.addColorStop(1, withAlpha('#060203', backdropAmt))
+    bg.addColorStop(0.13, withAlpha('#150a09', backdropAmt * 0.85))
+    bg.addColorStop(0.22, withAlpha('#0c0506', backdropAmt * 0.45))
+    bg.addColorStop(0.3, withAlpha('#060203', 0))
     ctx.fillStyle = bg
     ctx.fillRect(0, 0, W, H)
   }
