@@ -402,10 +402,12 @@ export interface VisualizerConfig {
    *  the circle — first stop at the top, last at the bottom, the cycle
    *  sweep riding along. */
   tubeColors: 'signature' | 'palette'
-  /** Portal style — how many depth rows of dash rungs fly through the
-   *  tunnel (12..36; 26 is the reference look). Each row lands a ring of
-   *  horizontal dashes on the tube wall, projected head-on — the rows
-   *  bunch toward the vanishing point as the perspective squeezes them. */
+  /** Portal style — how many depth rows of dash rungs ride the outward
+   *  flight (12..36; 30 is the reference look). Each row lands a ring of
+   *  horizontal dashes that streams from the vanishing point out past
+   *  the ring toward the camera — the rows bunch toward the vanishing
+   *  point as the perspective squeezes them and spread wide in the
+   *  outer band beyond the ring. */
   portalRows: number
   /** Portal style — the bloom strength 0..1 on the ring and rungs (the
    *  halo passes; the shared Glow switch gates the whole bloom). 0.7 is
@@ -3553,11 +3555,11 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     tubeSize: 1,
     tubeGrain: 0.1,
     tubeColors: 'signature',
-    // The second take at the same reference: the true 3D tube — horizontal
-    // dash rungs flying out of the depth toward a neon mouth ring, rib
-    // arcs receding to the vanishing point, waist dot rows riding the
-    // centerline, echo arcs cycling outside the mouth.
-    portalRows: 26,
+    // The second take at the same reference: the ripple flight — dash
+    // rungs streaming from the vanishing point out PAST the fixed neon
+    // ring (the user's correction), rib arcs filling the frame, waist
+    // dot rows riding the centerline, echo arcs cycling the corners.
+    portalRows: 30,
     portalGlow: 0.7,
     portalSpeed: 0.5,
     portalThickness: 1,
