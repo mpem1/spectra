@@ -11,6 +11,7 @@
 import type {
   AudioFrame,
   BackgroundConfig,
+  ColorStop,
   RenderContext,
   StudioConfig,
   VisualizerConfig,
@@ -4341,7 +4342,6 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   const thickK = clamp(cfg.tubeThickness ?? 1, 0.4, 2.2)
   const sizeK = clamp(cfg.tubeSize ?? 1, 0.55, 1.35)
   const grainAmt = clamp(cfg.tubeGrain ?? 0.1, 0, 0.5)
-  const paletteMode = (cfg.tubeColors ?? 'signature') === 'palette'
 
   // The rays' spectrum (the light styles' smoothed sampler — idle sculpt
   // included), then level / bass read off the same bands so every element
@@ -4387,28 +4387,27 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'tubeRing').env
 
   /* ---- colors ----
-   * Signature: the reference's magenta→teal sweep — u=0 at the TOP of the
-   * ring (hot pink-magenta), u=0.5 the bottom (teal), the sides the blend
-   * riding through the violet-blue; the hot variants push toward white for
-   * the core passes. Palette: the user's gradient sampled around the ring
-   * (the cycle sweep rides along). */
-  const sigRGB = (u: number): [number, number, number] => {
-    const k = (1 - Math.cos(u * TAU)) / 2
-    // hue 325° (magenta-pink) → 172° (teal) through the violet-blue side,
-    // full saturation, the neon lightness the tubes burn at
-    const hue = 325 - 153 * k
-    return hslToRgbLocal(hue)
-  }
+   * The circular ramp, three sources, one orientation format — a pole at
+   * the TOP of the ring (u=0), the other at the BOTTOM (u=0.5), the sides
+   * the blend, the loop closing seamlessly at 12 o'clock. Signature: the
+   * reference's magenta→teal arc. Custom: the two picked tube colors
+   * blended the same way. Palette: the user's gradient folded symmetric
+   * around the circle (first stop at the top, last at the bottom, no
+   * seam). The hot variants push toward white for the core passes. */
+  const rgbAt = circularRampRGB(
+    cfg.tubeColors ?? 'signature',
+    cfg.tubeColorTop ?? '#ff29a6',
+    cfg.tubeColorBottom ?? '#29ffe2',
+    cfg.gradient.stops,
+    t,
+    cfg.gradient.cycleColors,
+    cfg.gradient.cycleSpeed,
+  )
   const mixWhite = (rgb: [number, number, number], k: number): [number, number, number] => [
     rgb[0] + (255 - rgb[0]) * k,
     rgb[1] + (255 - rgb[1]) * k,
     rgb[2] + (255 - rgb[2]) * k,
   ]
-  const palRGB = (u: number): [number, number, number] => {
-    const c = parseColor(sampleGradient(cfg.gradient.stops, u, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed))
-    return c ? [c.r, c.g, c.b] : [255, 255, 255]
-  }
-  const rgbAt = (u: number): [number, number, number] => (paletteMode ? palRGB(u) : sigRGB(u))
   const rgbaAt = (u: number, hot: number, a: number): string => {
     const [r, g, b] = mixWhite(rgbAt(u), hot)
     return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${clamp(a, 0, 1).toFixed(3)})`
@@ -4541,12 +4540,13 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   })
 }
 
-/** HSL → rgb for the tube's signature ramp (full saturation, neon
- *  lightness) — a local helper so the ramp needs no color parsing. */
-function hslToRgbLocal(hue: number): [number, number, number] {
+/** HSL → rgb for the tube/portal signature ramp (the factory call uses
+ *  full saturation and the neon lightness) — a local helper so the ramp
+ *  needs no color parsing. */
+function hslToRgbLocal(hue: number, sat = 1, lig = 0.58): [number, number, number] {
   const h = ((hue % 360) + 360) % 360 / 360
-  const s = 1
-  const l = 0.58
+  const s = sat
+  const l = lig
   const q = l < 0.5 ? l * (1 + s) : l + s - l * s
   const p = 2 * l - q
   const chan = (tt: number): number => {
@@ -4559,6 +4559,89 @@ function hslToRgbLocal(hue: number): [number, number, number] {
     return p
   }
   return [chan(h + 1 / 3) * 255, chan(h) * 255, chan(h - 1 / 3) * 255]
+}
+
+/** rgb (0–255) → hsl — the Custom poles' parse step (pairs with
+ *  hslToRgbLocal so the picked colors blend in the ramp's own space). */
+function rgbToHslLocal(rgb: [number, number, number]): [number, number, number] {
+  const r = rgb[0] / 255
+  const g = rgb[1] / 255
+  const b = rgb[2] / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  const c = max - min
+  if (c < 0.0001) return [0, 0, l]
+  let h: number
+  if (max === r) h = 60 * (((g - b) / c) % 6)
+  else if (max === g) h = 60 * ((b - r) / c + 2)
+  else h = 60 * ((r - g) / c + 4)
+  if (h < 0) h += 360
+  const s = c / (1 - Math.abs(2 * l - 1))
+  return [h, Math.min(1, Math.max(0, s)), l]
+}
+
+/** The circular color ramp the tube and portal stages burn — ONE
+ *  orientation format, whichever mode paints it: a pole at the top of
+ *  the ring (u=0), the other pole at the bottom (u=0.5), the sides the
+ *  blend, so the loop closes seamlessly at 12 o'clock.
+ *
+ *  - Signature: the reference's magenta→teal hue arc (325° → 172°
+ *    through the violet-blue sides, the exact colors the template
+ *    preview shows).
+ *  - Custom: the two picked colors blended the same way — shortest hue
+ *    path between the poles, saturation and lightness lerped along it
+ *    (the factory pickers hold the signature poles, so untouched Custom
+ *    is the Signature look; picking two near colors collapses the sweep
+ *    into that family).
+ *  - Palette: the user's gradient folded SYMMETRICALLY around the
+ *    circle — first stop at the top, last at the bottom, the ramp's
+ *    middle on BOTH sides (u mirrors 1-|2u-1|) — so the ring closes
+ *    seamlessly even though a linear gradient's ends don't match; the
+ *    cycle sweep rides along inside the fold.
+ *
+ *  Returns the rgb sampler every element of the style reads. */
+function circularRampRGB(
+  mode: 'signature' | 'custom' | 'palette',
+  topColor: string,
+  bottomColor: string,
+  stops: ColorStop[],
+  time: number,
+  cycle: boolean,
+  cycleSpeed: number,
+): (u: number) => [number, number, number] {
+  const TAU = Math.PI * 2
+  // The signature arc — shared by both styles, u=0 the top pole.
+  const sigRGB = (u: number): [number, number, number] => {
+    const k = (1 - Math.cos(u * TAU)) / 2
+    return hslToRgbLocal(325 - 153 * k)
+  }
+  if (mode === 'palette') {
+    return (u: number): [number, number, number] => {
+      const folded = 1 - Math.abs(2 * u - 1)
+      const c = parseColor(sampleGradient(stops, folded, time, cycle, cycleSpeed))
+      return c ? [c.r, c.g, c.b] : sigRGB(u)
+    }
+  }
+  if (mode === 'custom') {
+    const top = parseColor(topColor)
+    const bottom = parseColor(bottomColor)
+    if (top && bottom) {
+      const [h1, s1, l1] = rgbToHslLocal([top.r, top.g, top.b])
+      const [h2, s2, l2] = rgbToHslLocal([bottom.r, bottom.g, bottom.b])
+      // shortest hue path between the poles (the signature's own arc is
+      // exactly this: 325° → 172° runs -153°, through the violet side)
+      let dh = h2 - h1
+      if (dh > 180) dh -= 360
+      if (dh < -180) dh += 360
+      return (u: number): [number, number, number] => {
+        const f = 1 - Math.abs(2 * u - 1)
+        return hslToRgbLocal(h1 + dh * f, s1 + (s2 - s1) * f, l1 + (l2 - l1) * f)
+      }
+    }
+    return sigRGB
+  }
+  return sigRGB
 }
 
 /**
@@ -4643,7 +4726,6 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const thickK = clamp(cfg.portalThickness ?? 1, 0.4, 2.2)
   const sizeK = clamp(cfg.portalSize ?? 1, 0.55, 1.35)
   const grainAmt = clamp(cfg.portalGrain ?? 0.1, 0, 0.5)
-  const paletteMode = (cfg.portalColors ?? 'signature') === 'palette'
 
   // The wall's spectrum (the light styles' smoothed sampler — idle sculpt
   // included), then level / bass read off the same bands so every element
@@ -4691,26 +4773,28 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'portalRing').env
 
   /* ---- colors ----
-   * The tube's ramp — the reference's magenta→teal sweep: u=0 at the TOP
-   * (hot pink-magenta), u=0.5 the bottom (teal), the sides the blend
-   * riding through the violet-blue; the hot variants push toward white
-   * for the cores and the near rungs. Palette: the user's gradient
-   * sampled around the circle (the cycle sweep rides along). */
-  const sigRGB = (u: number): [number, number, number] => {
-    const k = (1 - Math.cos(u * TAU)) / 2
-    const hue = 325 - 153 * k
-    return hslToRgbLocal(hue)
-  }
+   * The tube's circular ramp, three sources, one orientation format — a
+   * pole at the TOP of the ring (u=0), the other at the BOTTOM (u=0.5),
+   * the sides the blend, the loop closing seamlessly at 12 o'clock.
+   * Signature: the reference's magenta→teal arc. Custom: the two picked
+   * portal colors blended the same way. Palette: the user's gradient
+   * folded symmetric around the circle (first stop at the top, last at
+   * the bottom, no seam). The hot variants push toward white for the
+   * cores and the near ticks. */
+  const rgbAt = circularRampRGB(
+    cfg.portalColors ?? 'signature',
+    cfg.portalColorTop ?? '#ff29a6',
+    cfg.portalColorBottom ?? '#29ffe2',
+    cfg.gradient.stops,
+    t,
+    cfg.gradient.cycleColors,
+    cfg.gradient.cycleSpeed,
+  )
   const mixWhite = (rgb: [number, number, number], k: number): [number, number, number] => [
     rgb[0] + (255 - rgb[0]) * k,
     rgb[1] + (255 - rgb[1]) * k,
     rgb[2] + (255 - rgb[2]) * k,
   ]
-  const palRGB = (u: number): [number, number, number] => {
-    const c = parseColor(sampleGradient(cfg.gradient.stops, u, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed))
-    return c ? [c.r, c.g, c.b] : [255, 255, 255]
-  }
-  const rgbAt = (u: number): [number, number, number] => (paletteMode ? palRGB(u) : sigRGB(u))
   const rgbaAt = (u: number, hot: number, a: number): string => {
     const [r, g, b] = mixWhite(rgbAt(u), hot)
     return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${clamp(a, 0, 1).toFixed(3)})`

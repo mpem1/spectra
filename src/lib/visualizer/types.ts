@@ -397,11 +397,24 @@ export interface VisualizerConfig {
    *  reference look's subtle texture). */
   tubeGrain: number
   /** Tube style — where the ring's colors come from. 'signature' keeps
-   *  the reference's own magenta→teal sweep around the ring; 'palette'
-   *  paints every element with the shared gradient editor sampled around
-   *  the circle — first stop at the top, last at the bottom, the cycle
-   *  sweep riding along. */
-  tubeColors: 'signature' | 'palette'
+   *  the reference's own magenta→teal sweep around the ring; 'custom'
+   *  blends the two picked tube colors the same way (top pole, bottom
+   *  pole, the sides the blend); 'palette' paints every element with the
+   *  shared gradient editor folded symmetrically around the circle —
+   *  first stop at the top, last at the bottom, the ramp's middle on
+   *  BOTH sides so the loop closes seamlessly, the cycle sweep riding
+   *  along. Every mode keeps the same orientation format: one color
+   *  family at the top of the ring, the other at the bottom. */
+  tubeColors: 'signature' | 'custom' | 'palette'
+  /** Tube style — the Custom mode's top pole: the color that lands at
+   *  the ring's 12 o'clock (8-digit hex). The factory value is the
+   *  signature ramp's own top color, so Custom with untouched pickers is
+   *  the Signature look. */
+  tubeColorTop: string
+  /** Tube style — the Custom mode's bottom pole: the color that lands
+   *  at the ring's 6 o'clock (8-digit hex). The factory value is the
+   *  signature ramp's own bottom color. */
+  tubeColorBottom: string
   /** Portal style — how many fixed tick rows the four spectrum combs
    *  ladder outward on (12..36; 30 is the reference look). Each row is a
    *  concentric circle of tangential ticks pulsing in place with its own
@@ -426,10 +439,23 @@ export interface VisualizerConfig {
   portalGrain: number
   /** Portal style — where the stage's colors come from. 'signature'
    *  keeps the reference's own magenta→teal sweep around the circle;
-   *  'palette' paints every element with the shared gradient editor
-   *  sampled around the circle — first stop at the top, last at the
-   *  bottom, the cycle sweep riding along. */
-  portalColors: 'signature' | 'palette'
+   *  'custom' blends the two picked portal colors the same way (top
+   *  pole, bottom pole, the sides the blend); 'palette' paints every
+   *  element with the shared gradient editor folded symmetrically around
+   *  the circle — first stop at the top, last at the bottom, the ramp's
+   *  middle on BOTH sides so the loop closes seamlessly, the cycle sweep
+   *  riding along. Every mode keeps the same orientation format: one
+   *  color family at the top of the ring, the other at the bottom. */
+  portalColors: 'signature' | 'custom' | 'palette'
+  /** Portal style — the Custom mode's top pole: the color that lands at
+   *  the ring's 12 o'clock (8-digit hex). The factory value is the
+   *  signature ramp's own top color, so Custom with untouched pickers is
+   *  the Signature look. */
+  portalColorTop: string
+  /** Portal style — the Custom mode's bottom pole: the color that lands
+   *  at the ring's 6 o'clock (8-digit hex). The factory value is the
+   *  signature ramp's own bottom color. */
+  portalColorBottom: string
   /** Serato style — seconds of the track visible across the strip (4..30).
    *  The turntable needle sits dead center and the whole-song waveform
    *  scrolls under it; this dial zooms the strip in and out. */
@@ -3554,6 +3580,11 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     tubeSize: 1,
     tubeGrain: 0.1,
     tubeColors: 'signature',
+    // The Custom poles = the signature ramp's own top / bottom colors
+    // (hsl 325° / 172° at full sat, the neon lightness), so Custom with
+    // untouched pickers is the Signature look.
+    tubeColorTop: '#ff29a6',
+    tubeColorBottom: '#29ffe2',
     // The second take at the same reference: the circular-spectrum stage —
     // four mirror-symmetric combs of tangential ticks on fixed concentric
     // circles pulsing in place (NOT a tunnel — the user's correction),
@@ -3565,6 +3596,10 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     portalSize: 1,
     portalGrain: 0.1,
     portalColors: 'signature',
+    // The Custom poles = the signature ramp's own top / bottom colors,
+    // same factory pair as the tube's (the styles share the ramp).
+    portalColorTop: '#ff29a6',
+    portalColorBottom: '#29ffe2',
     seratoWindow: 12,
     seratoHeight: 0.62,
     seratoColors: 'rainbow',

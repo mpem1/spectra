@@ -1161,16 +1161,16 @@ const STYLE_CHOICES: StyleChoice[] = [
   {
     label: 'Tube colors',
     key: 'tubeColors',
-    options: ['signature', 'palette'],
+    options: ['signature', 'custom', 'palette'],
     when: isStyle('tube'),
-    say: { palette: 'palette colors' },
+    say: { custom: 'custom tube colors', palette: 'palette colors' },
   },
   {
     label: 'Portal colors',
     key: 'portalColors',
-    options: ['signature', 'palette'],
+    options: ['signature', 'custom', 'palette'],
     when: isStyle('portal'),
-    say: { palette: 'palette colors' },
+    say: { custom: 'custom portal colors', palette: 'palette colors' },
   },
   {
     label: 'Dot colors',
@@ -1276,7 +1276,11 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   prismColors: 'signature',
   signalColors: 'signature',
   tubeColors: 'signature',
+  tubeColorTop: '#ff29a6',
+  tubeColorBottom: '#29ffe2',
   portalColors: 'signature',
+  portalColorTop: '#ff29a6',
+  portalColorBottom: '#29ffe2',
   perspUp: '#ff1f1f',
   perspDown: '#1e6bff',
   dotSphereColors: 'neon',
@@ -1389,6 +1393,22 @@ function rollShapeMotion(): string {
     patch.perspUp = trimVivid(hue, 0.7 + Math.random() * 0.25, 0.5 + Math.random() * 0.15)
     patch.perspDown = trimVivid(hue + 120 + Math.random() * 120, 0.7 + Math.random() * 0.25, 0.5 + Math.random() * 0.15)
     note('up/down colors')
+  }
+  // The tube / portal Custom colors: two vivid neon poles a half-wheel
+  // apart (the perspective's own two-color pattern) — the top pole lands
+  // at the ring's 12 o'clock, the bottom at 6, the sides blending between
+  // them, so the rolled pair keeps the styles' orientation format.
+  if (viz0.style === 'tube' && vizR().tubeColors === 'custom') {
+    const hue = randHue()
+    patch.tubeColorTop = trimVivid(hue, 0.85 + Math.random() * 0.15, 0.5 + Math.random() * 0.15)
+    patch.tubeColorBottom = trimVivid(hue + 120 + Math.random() * 120, 0.85 + Math.random() * 0.15, 0.5 + Math.random() * 0.15)
+    note('fresh tube colors')
+  }
+  if (viz0.style === 'portal' && vizR().portalColors === 'custom') {
+    const hue = randHue()
+    patch.portalColorTop = trimVivid(hue, 0.85 + Math.random() * 0.15, 0.5 + Math.random() * 0.15)
+    patch.portalColorBottom = trimVivid(hue + 120 + Math.random() * 120, 0.85 + Math.random() * 0.15, 0.5 + Math.random() * 0.15)
+    note('fresh portal colors')
   }
   if (patch.imgvizGlowMode === 'custom') patch.imgvizGlowColor = vividColor()
   if (patch.imgvizBoltMode === 'custom') patch.imgvizBoltColor = vividColor()

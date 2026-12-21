@@ -919,17 +919,19 @@ export function StyleTab() {
       ) : null}
 
       {/* Tube — the neon-ring style's own card. Colors chooses between the
-          reference's magenta→teal sweep and the user's palette (the shared
-          gradient editor below shows for the tube in Palette mode only). */}
+          reference's magenta→teal sweep, two picked colors blended in the
+          same orientation, and the user's palette (the shared gradient
+          editor below shows for the tube in Palette mode only). */}
       {visualizer.style === 'tube' ? (
         <section className={sectionShell('pink', 'space-y-2')}>
           <SectionLabel accent="pink">TUBE</SectionLabel>
           <div className="space-y-1.5">
             <MicroLabel>Colors</MicroLabel>
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
               {(
                 [
                   { id: 'signature', label: 'Signature' },
+                  { id: 'custom', label: 'Custom' },
                   { id: 'palette', label: 'Palette' },
                 ] as const
               ).map((c) => (
@@ -950,6 +952,33 @@ export function StyleTab() {
               ))}
             </div>
           </div>
+          {visualizer.tubeColors === 'custom' ? (
+            // Custom keeps the ring's own orientation format: the top
+            // picker lands at 12 o'clock, the bottom at 6, the sides
+            // blending between them exactly like the signature ramp does.
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <MicroLabel>Top color</MicroLabel>
+                <div className="flex h-8 items-center">
+                  <ColorPickerButton
+                    value={visualizer.tubeColorTop}
+                    onChange={(tubeColorTop) => patchVisualizer({ tubeColorTop })}
+                    ariaLabel="Tube top color"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <MicroLabel>Bottom color</MicroLabel>
+                <div className="flex h-8 items-center">
+                  <ColorPickerButton
+                    value={visualizer.tubeColorBottom}
+                    onChange={(tubeColorBottom) => patchVisualizer({ tubeColorBottom })}
+                    ariaLabel="Tube bottom color"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : null}
           <SliderRow
             label="Rays"
             value={visualizer.tubeRays}
@@ -1011,30 +1040,35 @@ export function StyleTab() {
             outward like a tunnel behind it. On a hard bass hit the ring
             fractures into rotating arcs that reassemble on the release.
             Colors: Signature keeps the reference&apos;s magenta→teal
-            sweep; Palette paints the ring and rays with your gradient from
-            the editor below (first color at the top, last at the bottom —
-            the cycle sweep rides along). Rays sets how many dotted rays
-            radiate around the circle. Sensitivity lives in Shape &amp;
-            motion. Glow strength works with the Glow switch in Shape &amp;
-            motion.
+            sweep; Custom blends your two picked colors the same way (Top
+            color at the ring&apos;s 12 o&apos;clock, Bottom color at 6,
+            the sides blending between them — the factory pair is the
+            signature&apos;s own colors); Palette sweeps your gradient
+            around the ring (first color at the top, last at the bottom,
+            the loop closing seamlessly — the cycle sweep rides along).
+            Rays sets how many dotted rays radiate around the circle.
+            Sensitivity lives in Shape &amp; motion. Glow strength works
+            with the Glow switch in Shape &amp; motion.
           </p>
         </section>
       ) : null}
 
-      {/* Portal — the tube-viz tunnel take's own card (the second port of
-          the same reference, following its actual 3D design). Colors
-          chooses between the reference's magenta→teal sweep and the
-          user's palette (the shared gradient editor below shows for the
-          portal in Palette mode only). */}
+      {/* Portal — the tube-viz stage's own card (the second port of the
+          same reference, following its actual design). Colors chooses
+          between the reference's magenta→teal sweep, two picked colors
+          blended in the same orientation, and the user's palette (the
+          shared gradient editor below shows for the portal in Palette
+          mode only). */}
       {visualizer.style === 'portal' ? (
         <section className={sectionShell('cyan', 'space-y-2')}>
           <SectionLabel accent="cyan">PORTAL</SectionLabel>
           <div className="space-y-1.5">
             <MicroLabel>Colors</MicroLabel>
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
               {(
                 [
                   { id: 'signature', label: 'Signature' },
+                  { id: 'custom', label: 'Custom' },
                   { id: 'palette', label: 'Palette' },
                 ] as const
               ).map((c) => (
@@ -1055,6 +1089,33 @@ export function StyleTab() {
               ))}
             </div>
           </div>
+          {visualizer.portalColors === 'custom' ? (
+            // Custom keeps the stage's own orientation format: the top
+            // picker lands at the ring's 12 o'clock, the bottom at 6, the
+            // sides blending between them exactly like the signature.
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <MicroLabel>Top color</MicroLabel>
+                <div className="flex h-8 items-center">
+                  <ColorPickerButton
+                    value={visualizer.portalColorTop}
+                    onChange={(portalColorTop) => patchVisualizer({ portalColorTop })}
+                    ariaLabel="Portal top color"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <MicroLabel>Bottom color</MicroLabel>
+                <div className="flex h-8 items-center">
+                  <ColorPickerButton
+                    value={visualizer.portalColorBottom}
+                    onChange={(portalColorBottom) => patchVisualizer({ portalColorBottom })}
+                    ariaLabel="Portal bottom color"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : null}
           <SliderRow
             label="Rows"
             value={visualizer.portalRows}
@@ -1110,31 +1171,35 @@ export function StyleTab() {
             format={(v) => v.toFixed(2)}
           />
           <p className="text-xs leading-relaxed text-zinc-500">
-            The tube-viz tunnel, followed to the letter: fly head-on down a
-            glowing neon tube whose wall is built from horizontal dash
-            rungs — rows bunching toward the vanishing point inside the
-            mouth ring, waist dot rows riding the centerline, rib arcs
-            receding into the depth, echo arcs cycling outside the mouth.
-            The rungs ride the spectrum (bass at the top, treble at the
-            bottom, both sides matching), the ring breathes with the bass,
-            and a hard kick opens its drifting gaps while the flight
-            surges. Colors: Signature keeps the reference&apos;s
-            magenta→teal sweep; Palette paints the tunnel with your
-            gradient from the editor below (first color at the top, last
-            at the bottom — the cycle sweep rides along). Rows sets how
-            many depth rows fly through. Sensitivity lives in Shape &amp;
-            motion. Glow strength works with the Glow switch in Shape &amp;
-            motion.
+            The tube-viz stage, followed to the letter: a fixed circular
+            spectrum pulsing in place — four mirror-symmetric combs of
+            tangential ticks laddering outward on fixed concentric circles
+            (bass rows live beyond the ring, what slams on the drop),
+            faint groove circles filling the frame, echo arcs cycling past
+            the mouth, and the neon ring broken into drifting arcs in the
+            quiet that close into a full blazing circle on a hard hit.
+            Colors: Signature keeps the reference&apos;s magenta→teal
+            sweep; Custom blends your two picked colors the same way (Top
+            color at the ring&apos;s 12 o&apos;clock, Bottom color at 6,
+            the sides blending between them — the factory pair is the
+            signature&apos;s own colors); Palette sweeps your gradient
+            around the circle (first color at the top, last at the bottom,
+            the loop closing seamlessly — the cycle sweep rides along).
+            Rows sets how many tick rows the combs ladder on. Sensitivity
+            lives in Shape &amp; motion. Glow strength works with the Glow
+            switch in Shape &amp; motion.
           </p>
         </section>
       ) : null}
 
       {/* Gradient — the perspective style keeps its own strict two-color
-          split (Up / Down pickers above) and the Vein Tunnel carries its
-          own two vein hues the same way. The Spectrum / Prism / Signal Map
-          / Tube show the editor only in Palette mode — Signature is the
-          reference's own colors, so the palette would sit there doing
-          nothing; every other style sweeps the palette directly. */}
+          split (Up / Down pickers above), the Vein Tunnel carries its
+          own two vein hues the same way, and the Tube / Portal Custom
+          mode runs off its own two ring-pole pickers. The Spectrum /
+          Prism / Signal Map / Tube / Portal show the editor only in
+          Palette mode — Signature and Custom carry their own colors, so
+          the palette would sit there doing nothing; every other style
+          sweeps the palette directly. */}
       {visualizer.style !== 'perspective' && visualizer.style !== 'veintunnel' &&
       (visualizer.style !== 'spectrum' || visualizer.spectrumColors === 'palette') &&
       (visualizer.style !== 'prism' || visualizer.prismColors === 'palette') &&
