@@ -921,7 +921,11 @@ export function StyleTab() {
       {/* Tube — the neon-ring style's own card. Colors chooses between the
           reference's magenta→teal sweep, two picked colors blended in the
           same orientation, and the user's palette (the shared gradient
-          editor below shows for the tube in Palette mode only). */}
+          editor below shows for the tube in Palette mode only). The two
+          pole swatches stay on the card outside Palette mode — they show
+          the exact colors the ring burns, and picking one flips the mode
+          to Custom on the spot so recoloring is one tap ("change the
+          pink out"), not a mode hunt. */}
       {visualizer.style === 'tube' ? (
         <section className={sectionShell('pink', 'space-y-2')}>
           <SectionLabel accent="pink">TUBE</SectionLabel>
@@ -952,17 +956,28 @@ export function StyleTab() {
               ))}
             </div>
           </div>
-          {visualizer.tubeColors === 'custom' ? (
-            // Custom keeps the ring's own orientation format: the top
-            // picker lands at 12 o'clock, the bottom at 6, the sides
-            // blending between them exactly like the signature ramp does.
+          {visualizer.tubeColors !== 'palette' ? (
+            // The ring's own orientation format: the top picker lands at
+            // 12 o'clock, the bottom at 6, the sides blending between them
+            // exactly like the signature ramp does. Visible in Signature
+            // mode too — the swatches there are the factory poles the ring
+            // is burning, and picking either one switches the mode to
+            // Custom in the same patch, so the new color lands instantly
+            // (no silent swatch that does nothing). Palette hands the
+            // colors to the gradient editor below instead.
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <MicroLabel>Top color</MicroLabel>
                 <div className="flex h-8 items-center">
                   <ColorPickerButton
-                    value={visualizer.tubeColorTop}
-                    onChange={(tubeColorTop) => patchVisualizer({ tubeColorTop })}
+                    value={
+                      visualizer.tubeColors === 'signature'
+                        ? '#ff29a6'
+                        : visualizer.tubeColorTop
+                    }
+                    onChange={(tubeColorTop) =>
+                      patchVisualizer({ tubeColorTop, tubeColors: 'custom' })
+                    }
                     ariaLabel="Tube top color"
                   />
                 </div>
@@ -971,8 +986,14 @@ export function StyleTab() {
                 <MicroLabel>Bottom color</MicroLabel>
                 <div className="flex h-8 items-center">
                   <ColorPickerButton
-                    value={visualizer.tubeColorBottom}
-                    onChange={(tubeColorBottom) => patchVisualizer({ tubeColorBottom })}
+                    value={
+                      visualizer.tubeColors === 'signature'
+                        ? '#29ffe2'
+                        : visualizer.tubeColorBottom
+                    }
+                    onChange={(tubeColorBottom) =>
+                      patchVisualizer({ tubeColorBottom, tubeColors: 'custom' })
+                    }
                     ariaLabel="Tube bottom color"
                   />
                 </div>
@@ -1039,13 +1060,14 @@ export function StyleTab() {
             streams through the four cardinal points, echo arcs rippling
             outward like a tunnel behind it. On a hard bass hit the ring
             fractures into rotating arcs that reassemble on the release.
-            Colors: Signature keeps the reference&apos;s magenta→teal
-            sweep; Custom blends your two picked colors the same way (Top
-            color at the ring&apos;s 12 o&apos;clock, Bottom color at 6,
-            the sides blending between them — the factory pair is the
-            signature&apos;s own colors); Palette sweeps your gradient
-            around the ring (first color at the top, last at the bottom,
-            the loop closing seamlessly — the cycle sweep rides along).
+            Colors: the Top / Bottom swatches are the ring&apos;s own
+            poles — tap either to recolor that end of the sweep (Top at
+            12 o&apos;clock, Bottom at 6, the sides blending between
+            them); picking from the factory pink/teal pair switches the
+            mode to Custom for you, and Signature restores the reference&apos;s
+            magenta→teal. Palette sweeps your gradient around the ring
+            (first color at the top, last at the bottom, the loop closing
+            seamlessly — the cycle sweep rides along).
             Rays sets how many dotted rays radiate around the circle.
             Sensitivity lives in Shape &amp; motion. Glow strength works
             with the Glow switch in Shape &amp; motion.
@@ -1058,7 +1080,9 @@ export function StyleTab() {
           between the reference's magenta→teal sweep, two picked colors
           blended in the same orientation, and the user's palette (the
           shared gradient editor below shows for the portal in Palette
-          mode only). */}
+          mode only). Same tap-to-recolor poles as the tube: the swatches
+          stay visible outside Palette mode and picking one flips the
+          mode to Custom in the same patch. */}
       {visualizer.style === 'portal' ? (
         <section className={sectionShell('cyan', 'space-y-2')}>
           <SectionLabel accent="cyan">PORTAL</SectionLabel>
@@ -1089,17 +1113,27 @@ export function StyleTab() {
               ))}
             </div>
           </div>
-          {visualizer.portalColors === 'custom' ? (
-            // Custom keeps the stage's own orientation format: the top
-            // picker lands at the ring's 12 o'clock, the bottom at 6, the
-            // sides blending between them exactly like the signature.
+          {visualizer.portalColors !== 'palette' ? (
+            // The stage's own orientation format: the top picker lands at
+            // the ring's 12 o'clock, the bottom at 6, the sides blending
+            // between them exactly like the signature. Visible in
+            // Signature mode too (the swatches are the factory poles the
+            // stage is burning) and picking either one switches the mode
+            // to Custom in the same patch. Palette hands the colors to
+            // the gradient editor below instead.
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <MicroLabel>Top color</MicroLabel>
                 <div className="flex h-8 items-center">
                   <ColorPickerButton
-                    value={visualizer.portalColorTop}
-                    onChange={(portalColorTop) => patchVisualizer({ portalColorTop })}
+                    value={
+                      visualizer.portalColors === 'signature'
+                        ? '#ff29a6'
+                        : visualizer.portalColorTop
+                    }
+                    onChange={(portalColorTop) =>
+                      patchVisualizer({ portalColorTop, portalColors: 'custom' })
+                    }
                     ariaLabel="Portal top color"
                   />
                 </div>
@@ -1108,8 +1142,14 @@ export function StyleTab() {
                 <MicroLabel>Bottom color</MicroLabel>
                 <div className="flex h-8 items-center">
                   <ColorPickerButton
-                    value={visualizer.portalColorBottom}
-                    onChange={(portalColorBottom) => patchVisualizer({ portalColorBottom })}
+                    value={
+                      visualizer.portalColors === 'signature'
+                        ? '#29ffe2'
+                        : visualizer.portalColorBottom
+                    }
+                    onChange={(portalColorBottom) =>
+                      patchVisualizer({ portalColorBottom, portalColors: 'custom' })
+                    }
                     ariaLabel="Portal bottom color"
                   />
                 </div>
@@ -1178,13 +1218,14 @@ export function StyleTab() {
             faint groove circles filling the frame, echo arcs cycling past
             the mouth, and the neon ring broken into drifting arcs in the
             quiet that close into a full blazing circle on a hard hit.
-            Colors: Signature keeps the reference&apos;s magenta→teal
-            sweep; Custom blends your two picked colors the same way (Top
-            color at the ring&apos;s 12 o&apos;clock, Bottom color at 6,
-            the sides blending between them — the factory pair is the
-            signature&apos;s own colors); Palette sweeps your gradient
-            around the circle (first color at the top, last at the bottom,
-            the loop closing seamlessly — the cycle sweep rides along).
+            Colors: the Top / Bottom swatches are the stage&apos;s own
+            poles — tap either to recolor that end of the sweep (Top at
+            12 o&apos;clock, Bottom at 6, the sides blending between
+            them); picking from the factory pink/teal pair switches the
+            mode to Custom for you, and Signature restores the reference&apos;s
+            magenta→teal. Palette sweeps your gradient around the circle
+            (first color at the top, last at the bottom, the loop closing
+            seamlessly — the cycle sweep rides along).
             Rows sets how many tick rows the combs ladder on. Sensitivity
             lives in Shape &amp; motion. Glow strength works with the Glow
             switch in Shape &amp; motion.
