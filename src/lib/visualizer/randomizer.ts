@@ -910,6 +910,7 @@ const VISUALIZER_STYLES: { id: VisualizerStyle; label: string }[] = [
   { id: 'prism', label: 'Prism' },
   { id: 'signal', label: 'Signal Map' },
   { id: 'tube', label: 'Tube' },
+  { id: 'portal', label: 'Portal' },
 ]
 
 /**
@@ -934,10 +935,10 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Size', key: 'scale', min: 0.2, max: 1.6, step: 0.05 },
   { label: 'Transparency', key: 'transparency', min: 0, max: 1, step: 0.05 },
   // Shape & motion — every style except Serato / Dot Sphere
-  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere', 'spectrum', 'prism', 'signal', 'tube') },
+  { label: 'Bar count', key: 'barCount', min: 16, max: 256, step: 8, when: notStyle('serato', 'dotsphere', 'spectrum', 'prism', 'signal', 'tube', 'portal') },
   { label: 'Smoothing', key: 'smoothing', min: 0, max: 0.95, step: 0.05, when: notStyle('serato', 'dotsphere') },
-  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal', 'tube') },
-  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato', 'tube') },
+  { label: 'Roundness', key: 'roundness', min: 0, max: 1, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal', 'tube', 'portal') },
+  { label: 'Gap', key: 'gap', min: 0, max: 0.8, step: 0.05, when: notStyle('ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'serato', 'tube', 'portal') },
   { label: 'Sensitivity', key: 'sensitivity', min: 0.1, max: 1, step: 0.1, when: notStyle('serato') },
   // Sensitivity ceiling: the randomizer never rolls past 1.0 — beyond it
   // the bars overreact into mush and the look reads broken. The UI slider
@@ -1002,6 +1003,16 @@ const STYLE_DIALS: StyleDial[] = [
   { label: 'Glow strength', key: 'tubeGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'tube' && viz.glow === true },
   { label: 'Speed', key: 'tubeSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('tube') },
   { label: 'Grain', key: 'tubeGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('tube') },
+  // Portal dressing — the tube-viz tunnel take's own dials. The shared
+  // Bar count / Roundness / Gap / Mirror exclusions above already cover
+  // it (the portal answers the tube's rules); the Portal colors choice
+  // below.
+  { label: 'Rows', key: 'portalRows', min: 12, max: 36, step: 1, when: isStyle('portal') },
+  { label: 'Ring size', key: 'portalSize', min: 0.55, max: 1.35, step: 0.01, when: isStyle('portal') },
+  { label: 'Thickness', key: 'portalThickness', min: 0.4, max: 2.2, step: 0.05, when: isStyle('portal') },
+  { label: 'Glow strength', key: 'portalGlow', min: 0, max: 1, step: 0.05, when: (viz) => viz.style === 'portal' && viz.glow === true },
+  { label: 'Speed', key: 'portalSpeed', min: 0.05, max: 1, step: 0.05, when: isStyle('portal') },
+  { label: 'Grain', key: 'portalGrain', min: 0, max: 0.4, step: 0.02, when: isStyle('portal') },
   // Mirror axis (bars / wave / grid with a mirror mode on)
   // The Perspective section's Depth dial — rolls only when the depth-tilt
   // coin landed ON (a sub-20% tilt reads as accidental skew, so the roll
@@ -1116,7 +1127,7 @@ const STYLE_CHOICES: StyleChoice[] = [
     label: 'Mirror',
     key: 'mirror',
     options: ['none', 'mirror', 'center'],
-    when: notStyle('sphere', 'dotsphere', 'serato', 'imgviz', 'tube'),
+    when: notStyle('sphere', 'dotsphere', 'serato', 'imgviz', 'tube', 'portal'),
     say: { mirror: 'mirror', center: 'center' },
   },
   {
@@ -1152,6 +1163,13 @@ const STYLE_CHOICES: StyleChoice[] = [
     key: 'tubeColors',
     options: ['signature', 'palette'],
     when: isStyle('tube'),
+    say: { palette: 'palette colors' },
+  },
+  {
+    label: 'Portal colors',
+    key: 'portalColors',
+    options: ['signature', 'palette'],
+    when: isStyle('portal'),
     say: { palette: 'palette colors' },
   },
   {
@@ -1257,6 +1275,8 @@ const STYLE_FIELD_RESET: Record<string, unknown> = {
   spectrumColors: 'signature',
   prismColors: 'signature',
   signalColors: 'signature',
+  tubeColors: 'signature',
+  portalColors: 'signature',
   perspUp: '#ff1f1f',
   perspDown: '#1e6bff',
   dotSphereColors: 'neon',

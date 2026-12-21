@@ -1238,6 +1238,15 @@ function drawVisualizer(
         // mirrored ring is the same ring).
         drawTubeStyle(target, frame, cfg, S)
         break
+      case 'portal':
+        // The tube-viz tunnel take — the second port of the same bbpixel
+        // reference, following its actual 3D design (the dash-rung flight
+        // down a glowing tube). A centered circular look like the tube: it
+        // skips the vertical-orientation branch (a tunnel is symmetric —
+        // nothing to rotate) and answers no Mirror family (a mirrored
+        // tunnel is the same tunnel).
+        drawPortalStyle(target, frame, cfg, S)
+        break
       case 'imgviz':
         // The custom PNG style — centered artwork + inner spectrum mask, glow
         // and bolts. Not a strip: it skips the vertical-orientation branch.
@@ -4550,6 +4559,361 @@ function hslToRgbLocal(hue: number): [number, number, number] {
     return p
   }
   return [chan(h + 1 / 3) * 255, chan(h) * 255, chan(h - 1 / 3) * 255]
+}
+
+/**
+ * Portal — the second take at the videobolt bbpixel TUBE Viz reference
+ * (the user liked the flat-ring "Tube" port but asked for another style
+ * that follows the actual design: "try on another visualizer to get
+ * closer to the style in tube-viz, just make a new name for it"). The
+ * reference's captured frames read as a head-on flight down a glowing
+ * neon tube, its wall built from horizontal dash rungs:
+ *
+ *  - THE MOUTH RING — the neon tube the reference burns around its
+ *    vanishing point, pink at the top flowing to teal at the bottom
+ *    through the violet-blue sides, the waists burning whiter; its arc
+ *    gaps drift with the clock and widen on a kick (quiet frames break
+ *    it into stacked arcs, drops close it into a full blazing circle);
+ *  - THE TUNNEL — horizontal DASH RUNGS lying on the tube wall at every
+ *    depth, projected head-on: a point on the wall at depth d lands at
+ *    screen radius R·s with the perspective scale s = 1/(1 + d·D), so a
+ *    rung near the top of the wall lands high on screen, one near the
+ *    waist lands ON the centerline — equal depths draw the reference's
+ *    horizontal dash rows AND its vertical cardinal stacks, bunching
+ *    toward the vanishing point exactly like the frame. Every rung is
+ *    horizontal regardless of where it sits (the reference's tell);
+ *  - THE FLIGHT — rung rows flow out of the depth (d decreases, wraps
+ *    far → near) at the Speed pace, surging on kicks; each row fades
+ *    before its mouth wrap so the flight never pops;
+ *  - the dressing: faint rib arcs at every few depths (the tube's
+ *    structural rings), a dot row riding each waist line, huge echo arcs
+ *    cycling outside the mouth, film grain finishing.
+ *
+ * Audio: the rungs ride the smoothed spectrum bands mirrored around the
+ * vertical axis (bass at the top, treble at the bottom — both sides
+ * matching, the reference's circular spectrum — bass lands on the pink
+ * swarm that visibly goes wild on the beat), their dash length grows
+ * with the band; the mouth ring breathes with the bass and burns with
+ * the smoothed level; the app's own kick onset detector (the clean sub
+ * channel) opens the ring's gaps and surges the flight; paused / silent
+ * tracks fall back to the idle sculpt — the tunnel keeps flying.
+ *
+ * Shape & motion: a centered circular look like the vein tunnel / tube —
+ * skips the vertical-orientation branch, answers no Mirror family /
+ * Roundness / Gap; shares Sensitivity + the Glow switch (the halo
+ * passes ride portalGlow).
+ *
+ * Colors: 'signature' keeps the reference's magenta→teal sweep (the same
+ * ramp the Tube burns); 'palette' samples the user's gradient around the
+ * circle — first stop at the top, last at the bottom, the cycle sweep
+ * riding along.
+ *
+ * Determinism: rung jitter / skip come from mulberry32 pulled in a fixed
+ * per-frame order (no Math.random), the level smoother lives in a
+ * stamp-guarded slot (the invert stencil's second run in the same frame
+ * reads the same pulse, not a second step), the kick detector keys on
+ * the content snapshot's context, and every clock reads styleTime —
+ * same config + frame → same pixels in preview and export.
+ */
+const portalPulseState = new Map<string, { stamp: number; glow: number }>()
+
+function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
+  const { width: W, height: H } = rc
+  const t = frame.styleTime
+  const sens = clamp(cfg.sensitivity, 0, 3)
+  const la = visualizerLayerAlpha(cfg)
+  if (la <= 0.002) return
+  // The whole neon stage sums through a full-res snapshot of its own
+  // content (see lightContent — the same language the tube answers the
+  // perspective tilt with): rungs, ring and echoes land in the snapshot
+  // with the layer context's live transform baked in, then blit back
+  // additively — the same burn as drawing straight onto the layer — and
+  // the film grain masks through the snapshot's alpha.
+  const content = lightContent(rc.ctx, 'viz:portalContent')
+  const ctx = content.ctx
+
+  // Dials — every read through ?? so a stale raw config never NaNs the draw.
+  const rows = Math.round(clamp(cfg.portalRows ?? 26, 12, 36))
+  const glowAmt = clamp(cfg.portalGlow ?? 0.7, 0, 1)
+  const speed = clamp(cfg.portalSpeed ?? 0.5, 0.05, 1)
+  const thickK = clamp(cfg.portalThickness ?? 1, 0.4, 2.2)
+  const sizeK = clamp(cfg.portalSize ?? 1, 0.55, 1.35)
+  const grainAmt = clamp(cfg.portalGrain ?? 0.1, 0, 0.5)
+  const paletteMode = (cfg.portalColors ?? 'signature') === 'palette'
+
+  // The wall's spectrum (the light styles' smoothed sampler — idle sculpt
+  // included), then level / bass read off the same bands so every element
+  // moves as one stage.
+  const bands = lightBands('portal', 48, frame, sens, 2.4 + t * (0.2 + speed * 0.6) * 0.3)
+  const bn = bands.length
+  let sum = 0
+  let bsum = 0
+  const bnLow = Math.max(1, Math.round(bn * 0.22))
+  for (let i = 0; i < bn; i++) {
+    const b = bands[i] ?? 0
+    sum += b
+    if (i < bnLow) bsum += b
+  }
+  const level = clamp01(sum / bn)
+  const bass = clamp01((bsum / bnLow) * 1.15)
+
+  // The mouth ring's brightness rides a smoothed level (stamp-guarded like
+  // the bands — the invert stencil's second run reads the same pulse).
+  let ps = portalPulseState.get('portal')
+  if (!ps || ps.stamp !== t) {
+    const prev = ps ?? { stamp: NaN, glow: 0.35 }
+    const tgtGlow = clamp01(0.2 + level * 0.85)
+    ps = { stamp: t, glow: prev.glow + (tgtGlow - prev.glow) * 0.2 }
+    portalPulseState.set('portal', ps)
+  }
+  const glowLevel = ps.glow
+
+  // Geometry — the vanishing point sits on the canvas center, the mouth
+  // ring's radius breathing with the bass (the reference's pulse to every
+  // beat) and easing out a touch with the overall level.
+  const cx = W / 2
+  const cy = H / 2
+  const R = Math.min(W, H) * 0.335 * sizeK * (1 + bass * 0.055 + level * 0.02)
+  const tubeW = Math.max(3, R * 0.058) * thickK
+  const TAU = Math.PI * 2
+
+  // The kick — the app's own onset detector on the clean sub channel (the
+  // same one the tube ring's fracture rides): a real low-end SLAM opens
+  // the mouth ring's gaps and surges the tunnel flight (hold 0.3s, then a
+  // 0.25s linear release — the reference's beat strobe). State lives per
+  // canvas + key; a time regression (seek / loop restart) resets it.
+  const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'portalRing').env
+
+  /* ---- colors ----
+   * The tube's ramp — the reference's magenta→teal sweep: u=0 at the TOP
+   * (hot pink-magenta), u=0.5 the bottom (teal), the sides the blend
+   * riding through the violet-blue; the hot variants push toward white
+   * for the cores and the near rungs. Palette: the user's gradient
+   * sampled around the circle (the cycle sweep rides along). */
+  const sigRGB = (u: number): [number, number, number] => {
+    const k = (1 - Math.cos(u * TAU)) / 2
+    const hue = 325 - 153 * k
+    return hslToRgbLocal(hue)
+  }
+  const mixWhite = (rgb: [number, number, number], k: number): [number, number, number] => [
+    rgb[0] + (255 - rgb[0]) * k,
+    rgb[1] + (255 - rgb[1]) * k,
+    rgb[2] + (255 - rgb[2]) * k,
+  ]
+  const palRGB = (u: number): [number, number, number] => {
+    const c = parseColor(sampleGradient(cfg.gradient.stops, u, t, cfg.gradient.cycleColors, cfg.gradient.cycleSpeed))
+    return c ? [c.r, c.g, c.b] : [255, 255, 255]
+  }
+  const rgbAt = (u: number): [number, number, number] => (paletteMode ? palRGB(u) : sigRGB(u))
+  const rgbaAt = (u: number, hot: number, a: number): string => {
+    const [r, g, b] = mixWhite(rgbAt(u), hot)
+    return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${clamp(a, 0, 1).toFixed(3)})`
+  }
+
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+  ctx.lineCap = 'round'
+
+  /* ---- pass 1 — the echo arcs outside the mouth ----
+   * Three huge faint arcs cycle outward past the ring (the tunnel wall
+   * nearer than the mouth — the depth cue the reference's corners carry),
+   * fading as they expand, their spans breathing with the clock. */
+  const echoK = 0.35 + glowLevel * 0.65
+  const drawEcho = (rE: number, fade: number, span: number, a0: number, wK: number): void => {
+    const midU = ((((a0 + span / 2 + Math.PI / 2) / TAU) % 1) + 1) % 1
+    ctx.lineWidth = Math.max(1, tubeW * wK)
+    ctx.strokeStyle = rgbaAt(midU, 0, fade * 0.35)
+    ctx.beginPath()
+    ctx.arc(cx, cy, rE, a0, a0 + span)
+    ctx.stroke()
+    ctx.strokeStyle = rgbaAt(midU, 0.2, fade)
+    ctx.beginPath()
+    ctx.arc(cx, cy, rE, a0, a0 + span)
+    ctx.stroke()
+  }
+  for (let e = 0; e < 3; e++) {
+    const prog = (t * (0.08 + speed * 0.14) + e / 3) % 1
+    const rE = R * (1.22 + prog * 0.62)
+    const fade = (1 - prog) * (1 - prog) * 0.2 * echoK
+    const span = TAU * (0.16 + 0.08 * Math.sin(e * 2.3 + t * 0.16 * (0.4 + speed)))
+    const a0 = t * (0.14 + e * 0.07) * (0.4 + speed) * (e % 2 === 0 ? 1 : -1) + e * 1.9
+    drawEcho(rE, fade, span, a0, 0.4)
+  }
+
+  /* ---- pass 2 — the tunnel: dash rungs flying out of the depth ----
+   * The reference's swarm. Depth d ∈ [0..1] (0 = the mouth plane, 1 =
+   * the far end), screen scale s = 1/(1 + d·PERSP): PERSP 10 puts the far
+   * wall at 9% of the mouth radius — the compression the reference's
+   * dashes bunch with toward the vanishing point. Each row wraps the
+   * wall with dashes at jittered angles; the rung length peaks at the
+   * cardinal sectors (the long top/bottom swarms) and shrinks to dots at
+   * the waists; a seeded keep-probability breaks each row into the
+   * reference's dash groups. The rows flow OUT of the depth (d
+   * decreases, wraps far → near) at the Speed pace, surging on kicks;
+   * each rung's brightness rides its own spectrum band (mirrored around
+   * the vertical axis — bass at the top, treble at the bottom, both
+   * sides matching). */
+  const PERSP = 5.5
+  const dNear = 0.02
+  const flow = (0.045 + speed * 0.16) * (1 + beat * 0.9 + level * 0.3)
+  const ANGS = 40
+  const rnd = mulberry32(0x5eed | 0)
+  const bandAtU = (u: number): number => bands[Math.round((1 - Math.abs(2 * u - 1)) * (bn - 1))] ?? 0
+  // the whole wall's brightness rides the smoothed level (a whisper in
+  // the quiet, the blazing swarm on the drop)
+  const wallBright = 0.3 + 0.7 * glowLevel
+  for (let k = 0; k < rows; k++) {
+    // flow toward the camera: dk decreases over time, wrapping 1 → 0
+    const dk = ((k / rows - t * flow) % 1 + 1) % 1
+    // perspective-biased depth: rows stack up near the mouth (the
+    // reference's brightest dashes sit just inside the ring) and the
+    // flight ACCELERATES toward the camera like a real perspective fly-
+    // through — constant dk-speed reads as accelerating screen speed
+    const d = dNear + Math.pow(dk, 2.2) * (1 - dNear)
+    const s = 1 / (1 + d * PERSP)
+    const r = R * s
+    // fade just inside the mouth (the wrap pops at s ≈ 0.90) so the
+    // flight never pops — the fade rides the SCREEN scale, not the raw
+    // depth: with the perspective squeeze a fixed dk window would eat the
+    // whole outer half of the swarm
+    const env = s > 0.78 ? clamp01((0.9 - s) / 0.12) : 1
+    if (env < 0.02) continue
+    // the structural rib arc every few depths — the tube's faint rings
+    // receding to the vanishing point (24 segments so the rib carries the
+    // circular ramp like everything else)
+    if (k % 3 === 0) {
+      const aRib = env * Math.pow(s, 1.8) * 0.13 * (0.4 + 0.6 * glowLevel)
+      if (aRib > 0.004) {
+        ctx.lineWidth = Math.max(0.6, 2.2 * S * s * thickK)
+        for (let sg = 0; sg < 24; sg++) {
+          const a0 = (sg / 24) * TAU
+          const u = ((((a0 + Math.PI / 2) / TAU) % 1) + 1) % 1
+          ctx.strokeStyle = rgbaAt(u, 0, aRib)
+          ctx.beginPath()
+          ctx.arc(cx, cy, r, a0, a0 + TAU / 24)
+          ctx.stroke()
+        }
+      }
+    }
+    for (let i = 0; i < ANGS; i++) {
+      // two pulls per slot in a fixed order — deterministic per frame
+      const jit = (rnd() - 0.5) * (TAU / ANGS) * 0.55
+      const keepRoll = rnd()
+      const theta = (i / ANGS) * TAU - Math.PI / 2 + jit
+      const sinA = Math.abs(Math.sin(theta))
+      // broken dash groups: dense at the cardinal sectors, sparse dots
+      // toward the waists (the reference's swarm gathers at the N/S/E/W)
+      const pKeep = 0.34 + 0.52 * Math.pow(sinA, 1.4)
+      if (keepRoll > pKeep) continue
+      const u = ((((theta + Math.PI / 2) / TAU) % 1) + 1) % 1
+      const band = bandAtU(u)
+      // the rung: a HORIZONTAL dash on the wall (the reference's tell —
+      // every tick is horizontal wherever it sits), length peaking at the
+      // cardinal sectors and growing with the band, foreshortened by s
+      const half = R * 0.17 * (1 + band * 0.55) * s * (0.16 + 0.84 * Math.pow(sinA, 1.7))
+      if (half < 0.6) continue
+      const x = cx + Math.cos(theta) * r
+      const y = cy + Math.sin(theta) * r
+      const lw = Math.max(1, R * 0.034 * Math.pow(s, 0.75) * thickK)
+      const hot = s * 0.42 + band * 0.15
+      const a = env * Math.pow(s, 0.75) * (0.28 + 0.72 * band) * 0.85 * wallBright
+      if (a < 0.004) continue
+      if (cfg.glow && glowAmt > 0.004) {
+        ctx.strokeStyle = rgbaAt(u, hot, a * 0.22 * glowAmt)
+        ctx.lineWidth = lw * 2.6
+        ctx.beginPath()
+        ctx.moveTo(x - half * 1.15, y)
+        ctx.lineTo(x + half * 1.15, y)
+        ctx.stroke()
+      }
+      ctx.strokeStyle = rgbaAt(u, hot, a)
+      ctx.lineWidth = lw
+      ctx.beginPath()
+      ctx.moveTo(x - half, y)
+      ctx.lineTo(x + half, y)
+      ctx.stroke()
+    }
+    // the waist dot rows — glowing dots riding the horizontal centerline
+    // from the mouth toward the vanishing point (the reference's clean
+    // dotted waist lines)
+    for (const side of [0, Math.PI]) {
+      const u = side === 0 ? 0.25 : 0.75
+      const band = bandAtU(u)
+      const ds = Math.max(0.8, R * 0.017 * Math.pow(s, 0.9))
+      const a = env * Math.pow(s, 1.2) * (0.3 + 0.4 * band) * wallBright
+      if (a < 0.004) continue
+      const x = cx + Math.cos(side) * r
+      if (cfg.glow && glowAmt > 0.004) {
+        ctx.fillStyle = rgbaAt(u, 0.2, a * 0.3 * glowAmt)
+        ctx.beginPath()
+        ctx.arc(x, cy, ds * 2.2, 0, TAU)
+        ctx.fill()
+      }
+      ctx.fillStyle = rgbaAt(u, 0.25, a)
+      ctx.beginPath()
+      ctx.arc(x, cy, ds, 0, TAU)
+      ctx.fill()
+    }
+  }
+
+  /* ---- pass 3 — the mouth ring ----
+   * The neon tube at the near plane: each pass strokes FOUR continuous
+   * arcs (between the four drifting gaps) with a CONIC GRADIENT carrying
+   * the circular ramp — one smooth tube per pass (no segment seams: 72
+   * short strokes either bead like pills or hairline-crack, both read
+   * wrong at this line width; the conic sweep paints the exact ramp),
+   * stacked halo→body→core→sheath in the wall's fade language (falling
+   * width, rising alpha — the Gaussian cross-section, no hard edges).
+   * The gap centers drift with the clock and widen with the kick (quiet
+   * frames break the ring into stacked arcs, drops close it into a full
+   * circle), the round caps softening every cut; extra hot stops whiten
+   * the waists (the reference's pale side segments). */
+  const arcRot = t * 0.22 * (0.3 + speed)
+  const gapAng = 0.05 + beat * (0.12 + 0.18 * beat)
+  const ringA = 0.22 + 0.78 * Math.pow(glowLevel, 1.2)
+  // the conic ramp: u=0 at the TOP (start angle −π/2, sweeping clockwise
+  // — the same u every other element reads), one stop pair at each waist
+  // pushed toward white (the reference's pale side segments)
+  const ringGradient = (hot: number, a: number, waistHot: number): CanvasGradient => {
+    const g = ctx.createConicGradient(-Math.PI / 2, cx, cy)
+    const K = 24
+    for (let k = 0; k <= K; k++) {
+      const u = k / K
+      const waist = Math.pow(Math.cos((u - 0.25) * TAU / 2), 6) + Math.pow(Math.cos((u - 0.75) * TAU / 2), 6)
+      const [r, gg, b] = mixWhite(rgbAt(u), hot + waistHot * waist)
+      g.addColorStop(u, `rgba(${Math.round(r)}, ${Math.round(gg)}, ${Math.round(b)}, ${clamp(a, 0, 1).toFixed(3)})`)
+    }
+    return g
+  }
+  const drawRingPass = (wK: number, aK: number, hot: number, waistHot: number): void => {
+    ctx.lineWidth = Math.max(1, tubeW * wK)
+    ctx.strokeStyle = ringGradient(hot, ringA * aK, waistHot)
+    // the four arcs between the gaps — each gap center drifts with the
+    // clock, the cut widening with the beat; round caps soften the ends
+    const edge = gapAng * 1.5
+    for (let q = 0; q < 4; q++) {
+      const gc = arcRot + q * (Math.PI / 2)
+      ctx.beginPath()
+      ctx.arc(cx, cy, R, gc + edge, gc + Math.PI / 2 - edge)
+      ctx.stroke()
+    }
+  }
+  if (cfg.glow && glowAmt > 0.004) drawRingPass(3.4, 0.15 * glowAmt, 0, 0)
+  drawRingPass(1.9, 0.32, 0, 0)
+  drawRingPass(0.85, 0.88, 0.22, 0.3)
+  drawRingPass(0.32, 0.5, 0.7, 0.25)
+
+  ctx.restore()
+  blitLightContent(rc.ctx, content.canvas)
+
+  /* ---- pass 4 — the film grain (masked to the neon) ---- */
+  lightDressing(rc.ctx, content.canvas, grainAmt, (dctx) => {
+    const pat = spectrumGrainPattern(dctx)
+    if (pat) {
+      dctx.fillStyle = pat
+      dctx.fillRect(0, 0, W, H)
+    }
+  })
 }
 
 /**

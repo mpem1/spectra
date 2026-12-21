@@ -212,6 +212,12 @@ export const AUTOMATABLE_PARAMS: readonly AutomatableParam[] = [
     p('tubeGlow', 'Tube · Glow strength', "The bloom's intensity on the ring and rays (needs the Glow switch on)", 0, 1, 0.05, num2),
     p('tubeSpeed', 'Tube · Speed', 'How fast the arc splits drift and the tunnel echoes ripple', 0.05, 1, 0.05, num2),
     p('tubeGrain', 'Tube · Grain', 'The film-grain overlay on the ring', 0, 0.5, 0.02, num2),
+    p('portalRows', 'Portal · Rows', 'How many depth rows of dash rungs fly through the tunnel', 12, 36, 1, int),
+    p('portalSize', 'Portal · Ring size', "The mouth ring's rest radius as a share of the canvas' short edge", 0.55, 1.35, 0.01, pct),
+    p('portalThickness', 'Portal · Thickness', "The neon tube's width multiplier (the ring and the rungs)", 0.4, 2.2, 0.05, num2),
+    p('portalGlow', 'Portal · Glow strength', "The bloom's intensity on the ring and rungs (needs the Glow switch on)", 0, 1, 0.05, num2),
+    p('portalSpeed', 'Portal · Speed', 'How fast the rungs fly out of the depth and the arc gaps drift', 0.05, 1, 0.05, num2),
+    p('portalGrain', 'Portal · Grain', 'The film-grain overlay on the tunnel', 0, 0.5, 0.02, num2),
   ]),
   /* Image visualizer */
   ...d('style', 'Image visualizer', 'visualizer', [
@@ -649,7 +655,7 @@ const PARAM_GATES: Record<string, ParamGate> = {
      ends fade out and the signal map's field is built from dots, so the
      dial would sit dead in their automation lists). */
   'visualizer.roundness': (s) =>
-    !['ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal', 'tube'].includes(s.style),
+    !['ribbon', 'terrain', 'sphere', 'dotsphere', 'veintunnel', 'prism', 'signal', 'tube', 'portal'].includes(s.style),
   'visualizer.terrainMirrorDrop': styleIs('terrain'),
   'visualizer.sphereSpin': styleIs('sphere'),
   'visualizer.sphereQuills': styleIs('sphere'),
@@ -684,6 +690,12 @@ const PARAM_GATES: Record<string, ParamGate> = {
   'visualizer.tubeGlow': (s) => s.style === 'tube' && s.glow === true,
   'visualizer.tubeSpeed': styleIs('tube'),
   'visualizer.tubeGrain': styleIs('tube'),
+  'visualizer.portalRows': styleIs('portal'),
+  'visualizer.portalSize': styleIs('portal'),
+  'visualizer.portalThickness': styleIs('portal'),
+  'visualizer.portalGlow': (s) => s.style === 'portal' && s.glow === true,
+  'visualizer.portalSpeed': styleIs('portal'),
+  'visualizer.portalGrain': styleIs('portal'),
   'visualizer.imgvizSize': styleIs('imgviz'),
   'visualizer.imgvizDim': styleIs('imgviz'),
   'visualizer.imgvizMotionAmount': styleIs('imgviz'),

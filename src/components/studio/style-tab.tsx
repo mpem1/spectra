@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { AudioWaveform, BarChart3, CircleDot, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Rows3, ScatterChart, Sparkles, Trash2, Triangle, Wand2, Waves, Waypoints } from 'lucide-react'
+import { AudioWaveform, BarChart3, CircleDashed, CircleDot, Disc3, Droplet, Globe, Grid3x3, ImagePlus, Loader2, Mountain, Move3d, Orbit, Radar, Rows3, ScatterChart, Sparkles, Trash2, Triangle, Wand2, Waves, Waypoints } from 'lucide-react'
 import { toast } from 'sonner'
 import type { VisualizerStyle } from '@/lib/visualizer/types'
 import { extractPaletteFromArt } from '@/lib/visualizer/palette'
@@ -40,6 +40,7 @@ const STYLES: { id: VisualizerStyle; label: string; icon: typeof BarChart3 }[] =
   { id: 'prism', label: 'Prism', icon: Triangle },
   { id: 'signal', label: 'Signal Map', icon: ScatterChart },
   { id: 'tube', label: 'Tube', icon: CircleDot },
+  { id: 'portal', label: 'Portal', icon: CircleDashed },
 ]
 
 /** Plain uppercase section label (VISUALIZER / GRADIENT / …) like the reference UI. */
@@ -1020,6 +1021,114 @@ export function StyleTab() {
         </section>
       ) : null}
 
+      {/* Portal — the tube-viz tunnel take's own card (the second port of
+          the same reference, following its actual 3D design). Colors
+          chooses between the reference's magenta→teal sweep and the
+          user's palette (the shared gradient editor below shows for the
+          portal in Palette mode only). */}
+      {visualizer.style === 'portal' ? (
+        <section className={sectionShell('cyan', 'space-y-2')}>
+          <SectionLabel accent="cyan">PORTAL</SectionLabel>
+          <div className="space-y-1.5">
+            <MicroLabel>Colors</MicroLabel>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+              {(
+                [
+                  { id: 'signature', label: 'Signature' },
+                  { id: 'palette', label: 'Palette' },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={visualizer.portalColors === c.id}
+                  onClick={() => patchVisualizer({ portalColors: c.id })}
+                  className={cn(
+                    'h-7 rounded-md text-xs transition-colors',
+                    visualizer.portalColors === c.id
+                      ? 'bg-emerald-500 font-medium text-zinc-950'
+                      : 'text-zinc-300 hover:text-zinc-100',
+                  )}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <SliderRow
+            label="Rows"
+            value={visualizer.portalRows}
+            min={12}
+            max={36}
+            step={1}
+            onChange={(portalRows) => patchVisualizer({ portalRows })}
+            format={(v) => `${Math.round(v)}`}
+          />
+          <SliderRow
+            label="Ring size"
+            value={visualizer.portalSize}
+            min={0.55}
+            max={1.35}
+            step={0.01}
+            onChange={(portalSize) => patchVisualizer({ portalSize })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+          <SliderRow
+            label="Thickness"
+            value={visualizer.portalThickness}
+            min={0.4}
+            max={2.2}
+            step={0.05}
+            onChange={(portalThickness) => patchVisualizer({ portalThickness })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Glow strength"
+            value={visualizer.portalGlow}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(portalGlow) => patchVisualizer({ portalGlow })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Speed"
+            value={visualizer.portalSpeed}
+            min={0.05}
+            max={1}
+            step={0.05}
+            onChange={(portalSpeed) => patchVisualizer({ portalSpeed })}
+            format={(v) => v.toFixed(2)}
+          />
+          <SliderRow
+            label="Grain"
+            value={visualizer.portalGrain}
+            min={0}
+            max={0.5}
+            step={0.01}
+            onChange={(portalGrain) => patchVisualizer({ portalGrain })}
+            format={(v) => v.toFixed(2)}
+          />
+          <p className="text-xs leading-relaxed text-zinc-500">
+            The tube-viz tunnel, followed to the letter: fly head-on down a
+            glowing neon tube whose wall is built from horizontal dash
+            rungs — rows bunching toward the vanishing point inside the
+            mouth ring, waist dot rows riding the centerline, rib arcs
+            receding into the depth, echo arcs cycling outside the mouth.
+            The rungs ride the spectrum (bass at the top, treble at the
+            bottom, both sides matching), the ring breathes with the bass,
+            and a hard kick opens its drifting gaps while the flight
+            surges. Colors: Signature keeps the reference&apos;s
+            magenta→teal sweep; Palette paints the tunnel with your
+            gradient from the editor below (first color at the top, last
+            at the bottom — the cycle sweep rides along). Rows sets how
+            many depth rows fly through. Sensitivity lives in Shape &amp;
+            motion. Glow strength works with the Glow switch in Shape &amp;
+            motion.
+          </p>
+        </section>
+      ) : null}
+
       {/* Gradient — the perspective style keeps its own strict two-color
           split (Up / Down pickers above) and the Vein Tunnel carries its
           own two vein hues the same way. The Spectrum / Prism / Signal Map
@@ -1030,7 +1139,8 @@ export function StyleTab() {
       (visualizer.style !== 'spectrum' || visualizer.spectrumColors === 'palette') &&
       (visualizer.style !== 'prism' || visualizer.prismColors === 'palette') &&
       (visualizer.style !== 'signal' || visualizer.signalColors === 'palette') &&
-      (visualizer.style !== 'tube' || visualizer.tubeColors === 'palette') ? (
+      (visualizer.style !== 'tube' || visualizer.tubeColors === 'palette') &&
+      (visualizer.style !== 'portal' || visualizer.portalColors === 'palette') ? (
         <section className={sectionShell('violet', 'space-y-2')}>
           <div className="flex items-center justify-between">
             <SectionLabel accent="violet">GRADIENT</SectionLabel>
@@ -1132,12 +1242,13 @@ export function StyleTab() {
           </div>
         ) : null}
 
-        {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' && visualizer.style !== 'spectrum' && visualizer.style !== 'prism' && visualizer.style !== 'signal' && visualizer.style !== 'tube' ? (
+        {visualizer.style !== 'serato' && visualizer.style !== 'dotsphere' && visualizer.style !== 'spectrum' && visualizer.style !== 'prism' && visualizer.style !== 'signal' && visualizer.style !== 'tube' && visualizer.style !== 'portal' ? (
           // Bar count — the spectrum's own count lives in its card as Rows
           // (the row stack maps its bands by row, not by bar), the prism's
-          // as Streaks, the signal map's as Density and the tube's as Rays
-          // (each style maps its bands by its own unit), so the shared dial
-          // would sit there doing nothing on these styles.
+          // as Streaks, the signal map's as Density, the tube's as Rays and
+          // the portal's as Rows (each style maps its bands by its own
+          // unit), so the shared dial would sit there doing nothing on
+          // these styles.
           <SliderRow
             label="Bar count"
             value={visualizer.barCount}
@@ -1373,11 +1484,11 @@ export function StyleTab() {
           onChange={(sensitivity) => patchVisualizer({ sensitivity })}
           format={(v) => v.toFixed(1)}
         />
-        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel' && visualizer.style !== 'prism' && visualizer.style !== 'signal' && visualizer.style !== 'tube') ? (
+        {(visualizer.style !== 'ribbon' && visualizer.style !== 'terrain' && visualizer.style !== 'sphere' && visualizer.style !== 'dotsphere' && visualizer.style !== 'veintunnel' && visualizer.style !== 'prism' && visualizer.style !== 'signal' && visualizer.style !== 'tube' && visualizer.style !== 'portal') ? (
           // Roundness — the light styles have nothing to cap: the prism's
           // streaks are vertical gradients whose ends fade out, the signal
-          // map's field is built from dots (already round), and the tube is
-          // strokes and dots the same way.
+          // map's field is built from dots (already round), and the tube
+          // and portal are strokes and dots the same way.
           <SliderRow
             label="Roundness"
             value={visualizer.roundness}
@@ -1394,6 +1505,7 @@ export function StyleTab() {
           visualizer.style !== 'dotsphere' &&
           visualizer.style !== 'veintunnel' &&
           visualizer.style !== 'tube' &&
+          visualizer.style !== 'portal' &&
           visualizer.style !== 'serato') ? (
           <SliderRow
             label="Gap"
@@ -1406,7 +1518,7 @@ export function StyleTab() {
           />
         ) : null}
 
-        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' || visualizer.style === 'tube' ? (
+        {visualizer.style === 'sphere' || visualizer.style === 'dotsphere' || visualizer.style === 'serato' || visualizer.style === 'imgviz' || visualizer.style === 'veintunnel' || visualizer.style === 'tube' || visualizer.style === 'portal' ? (
           // The planet reads best as one clean orb — its mirrored twin just
           // doubled the dots into mush, so the sphere keeps no Mirror choice.
           // The dot sphere is a ball of dots the same way (and carries its

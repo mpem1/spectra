@@ -33,7 +33,7 @@ export type GradientPresetId = 'sunset' | 'aurora' | 'ember' | 'neon' | 'mono'
 
 /* --------------------------------- Visualizer -------------------------------- */
 
-export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel' | 'spectrum' | 'prism' | 'signal' | 'tube'
+export type VisualizerStyle = 'bars' | 'wave' | 'radial' | 'particles' | 'blob' | 'grid' | 'ribbon' | 'perspective' | 'terrain' | 'sphere' | 'dotsphere' | 'serato' | 'imgviz' | 'veintunnel' | 'spectrum' | 'prism' | 'signal' | 'tube' | 'portal'
 export type MirrorMode = 'none' | 'mirror' | 'center'
 
 export interface VisualizerConfig {
@@ -402,6 +402,33 @@ export interface VisualizerConfig {
    *  the circle — first stop at the top, last at the bottom, the cycle
    *  sweep riding along. */
   tubeColors: 'signature' | 'palette'
+  /** Portal style — how many depth rows of dash rungs fly through the
+   *  tunnel (12..36; 26 is the reference look). Each row lands a ring of
+   *  horizontal dashes on the tube wall, projected head-on — the rows
+   *  bunch toward the vanishing point as the perspective squeezes them. */
+  portalRows: number
+  /** Portal style — the bloom strength 0..1 on the ring and rungs (the
+   *  halo passes; the shared Glow switch gates the whole bloom). 0.7 is
+   *  the reference look. */
+  portalGlow: number
+  /** Portal style — how fast the dash rungs fly out of the depth and the
+   *  mouth ring's arc gaps drift, 0.05..1 (0.5 is the reference pace). */
+  portalSpeed: number
+  /** Portal style — the neon stroke width multiplier 0.4..2.2 (the mouth
+   *  ring and the rungs; 1 is the reference look's tube). */
+  portalThickness: number
+  /** Portal style — the mouth ring's rest radius as a share of the
+   *  canvas' short edge, 0.55..1.35 (1 = the reference look's framing). */
+  portalSize: number
+  /** Portal style — the film-grain overlay 0..0.5 (0 = clean; 0.1 is the
+   *  reference look's subtle texture). */
+  portalGrain: number
+  /** Portal style — where the tunnel's colors come from. 'signature'
+   *  keeps the reference's own magenta→teal sweep around the circle;
+   *  'palette' paints every element with the shared gradient editor
+   *  sampled around the circle — first stop at the top, last at the
+   *  bottom, the cycle sweep riding along. */
+  portalColors: 'signature' | 'palette'
   /** Serato style — seconds of the track visible across the strip (4..30).
    *  The turntable needle sits dead center and the whole-song waveform
    *  scrolls under it; this dial zooms the strip in and out. */
@@ -3526,6 +3553,17 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     tubeSize: 1,
     tubeGrain: 0.1,
     tubeColors: 'signature',
+    // The second take at the same reference: the true 3D tube — horizontal
+    // dash rungs flying out of the depth toward a neon mouth ring, rib
+    // arcs receding to the vanishing point, waist dot rows riding the
+    // centerline, echo arcs cycling outside the mouth.
+    portalRows: 26,
+    portalGlow: 0.7,
+    portalSpeed: 0.5,
+    portalThickness: 1,
+    portalSize: 1,
+    portalGrain: 0.1,
+    portalColors: 'signature',
     seratoWindow: 12,
     seratoHeight: 0.62,
     seratoColors: 'rainbow',
