@@ -212,12 +212,12 @@ export const AUTOMATABLE_PARAMS: readonly AutomatableParam[] = [
     p('tubeGlow', 'Tube · Glow strength', "The bloom's intensity on the ring and rays (needs the Glow switch on)", 0, 1, 0.05, num2),
     p('tubeSpeed', 'Tube · Speed', 'How fast the arc splits drift and the tunnel echoes ripple', 0.05, 1, 0.05, num2),
     p('tubeGrain', 'Tube · Grain', 'The film-grain overlay on the ring', 0, 0.5, 0.02, num2),
-    p('portalRows', 'Portal · Rows', 'How many depth rows of dash rungs stream out past the ring', 12, 36, 1, int),
-    p('portalSize', 'Portal · Ring size', "The mouth ring's rest radius as a share of the canvas' short edge", 0.55, 1.35, 0.01, pct),
-    p('portalThickness', 'Portal · Thickness', "The neon tube's width multiplier (the ring and the rungs)", 0.4, 2.2, 0.05, num2),
-    p('portalGlow', 'Portal · Glow strength', "The bloom's intensity on the ring and rungs (needs the Glow switch on)", 0, 1, 0.05, num2),
-    p('portalSpeed', 'Portal · Speed', 'How fast the rungs fly out of the depth and the arc gaps drift', 0.05, 1, 0.05, num2),
-    p('portalGrain', 'Portal · Grain', 'The film-grain overlay on the tunnel', 0, 0.5, 0.02, num2),
+    p('portalRows', 'Portal · Rows', 'How many fixed tick rows the spectrum combs ladder outward on', 12, 36, 1, int),
+    p('portalSize', 'Portal · Ring size', "The neon ring's rest radius as a share of the canvas' short edge", 0.55, 1.35, 0.01, pct),
+    p('portalThickness', 'Portal · Thickness', "The neon stroke's width multiplier (the ring and the combs' ticks)", 0.4, 2.2, 0.05, num2),
+    p('portalGlow', 'Portal · Glow strength', "The bloom's intensity on the ring and ticks (needs the Glow switch on)", 0, 1, 0.05, num2),
+    p('portalSpeed', 'Portal · Speed', 'How fast the combs breathe, the echo arcs drift and the ring gaps wander', 0.05, 1, 0.05, num2),
+    p('portalGrain', 'Portal · Grain', 'The film-grain overlay on the stage', 0, 0.5, 0.02, num2),
   ]),
   /* Image visualizer */
   ...d('style', 'Image visualizer', 'visualizer', [

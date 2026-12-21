@@ -402,22 +402,21 @@ export interface VisualizerConfig {
    *  the circle — first stop at the top, last at the bottom, the cycle
    *  sweep riding along. */
   tubeColors: 'signature' | 'palette'
-  /** Portal style — how many depth rows of dash rungs ride the outward
-   *  flight (12..36; 30 is the reference look). Each row lands a ring of
-   *  horizontal dashes that streams from the vanishing point out past
-   *  the ring toward the camera — the rows bunch toward the vanishing
-   *  point as the perspective squeezes them and spread wide in the
-   *  outer band beyond the ring. */
+  /** Portal style — how many fixed tick rows the four spectrum combs
+   *  ladder outward on (12..36; 30 is the reference look). Each row is a
+   *  concentric circle of tangential ticks pulsing in place with its own
+   *  band — the rows bunch toward the center and spread wide beyond the
+   *  ring. */
   portalRows: number
   /** Portal style — the bloom strength 0..1 on the ring and rungs (the
    *  halo passes; the shared Glow switch gates the whole bloom). 0.7 is
    *  the reference look. */
   portalGlow: number
-  /** Portal style — how fast the dash rungs fly out of the depth and the
-   *  mouth ring's arc gaps drift, 0.05..1 (0.5 is the reference pace). */
+  /** Portal style — how fast the combs breathe and the ring's arc gaps
+   *  wander, 0.05..1 (0.5 is the reference pace). */
   portalSpeed: number
-  /** Portal style — the neon stroke width multiplier 0.4..2.2 (the mouth
-   *  ring and the rungs; 1 is the reference look's tube). */
+  /** Portal style — the neon stroke width multiplier 0.4..2.2 (the ring
+   *  and the combs' ticks; 1 is the reference look's tube). */
   portalThickness: number
   /** Portal style — the mouth ring's rest radius as a share of the
    *  canvas' short edge, 0.55..1.35 (1 = the reference look's framing). */
@@ -425,7 +424,7 @@ export interface VisualizerConfig {
   /** Portal style — the film-grain overlay 0..0.5 (0 = clean; 0.1 is the
    *  reference look's subtle texture). */
   portalGrain: number
-  /** Portal style — where the tunnel's colors come from. 'signature'
+  /** Portal style — where the stage's colors come from. 'signature'
    *  keeps the reference's own magenta→teal sweep around the circle;
    *  'palette' paints every element with the shared gradient editor
    *  sampled around the circle — first stop at the top, last at the
@@ -3555,10 +3554,10 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     tubeSize: 1,
     tubeGrain: 0.1,
     tubeColors: 'signature',
-    // The second take at the same reference: the ripple flight — dash
-    // rungs streaming from the vanishing point out PAST the fixed neon
-    // ring (the user's correction), rib arcs filling the frame, waist
-    // dot rows riding the centerline, echo arcs cycling the corners.
+    // The second take at the same reference: the circular-spectrum stage —
+    // four mirror-symmetric combs of tangential ticks on fixed concentric
+    // circles pulsing in place (NOT a tunnel — the user's correction),
+    // the fixed neon ring closing on drops, grooves filling the frame.
     portalRows: 30,
     portalGlow: 0.7,
     portalSpeed: 0.5,

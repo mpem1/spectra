@@ -4566,46 +4566,41 @@ function hslToRgbLocal(hue: number): [number, number, number] {
  * (the user liked the flat-ring "Tube" port but asked for another style
  * that follows the actual design: "try on another visualizer to get
  * closer to the style in tube-viz, just make a new name for it"). The
- * reference's captured frames read as a head-on flight down a glowing
- * neon tube, its wall built from horizontal dash rungs:
+ * design was cracked from the template's own DASH preview stream
+ * (reassembled + every frame pulled): it is a STAGE, not a flight —
+ * the user said it outright ("it's not a tunnel as you're showing"):
  *
- *  - THE PORTAL RING — the smooth neon tube the reference burns at a
- *    fixed radius, pink at the top flowing to teal at the bottom
- *    through the violet-blue sides, the waists burning whiter; its arc
- *    gaps drift with the clock and widen on a kick (quiet frames break
- *    it into stacked arcs, drops close it into a full blazing circle);
- *  - THE SWARM — horizontal DASH RUNGS on concentric circles radiating
- *    from the vanishing point, projected head-on: a point on the wall
- *    at depth d lands at screen radius r = K·R·s with the perspective
- *    scale s = 1/(1 + d·D) and the camera-plane radius K > the ring, so
- *    depths NEARER than the ring's own land OUTSIDE it — the user's
- *    correction on the first build ("the moving portion is outside the
- *    ring not inside it"): rungs spawn tiny at the vanishing point,
- *    grow and accelerate outward, cross the ring and die past the
- *    frame edges, the biggest brightest bars filling the outer band.
- *    Equal depths still draw the reference's horizontal dash rows AND
- *    its vertical cardinal stacks, bunching toward the vanishing point
- *    exactly like the frame. Every rung is horizontal regardless of
- *    where it sits (the reference's tell);
- *  - THE FLIGHT — rung rows flow out of the depth (d decreases, wraps
- *    far → near) at the Speed pace, surging on kicks; each rung fades
- *    where its own angle leaves the frame rect (top/bottom bars die at
- *    the horizontal edges, waist bars run wide), a camera-plane fade
- *    backs the waist crossings, and a fade-in keeps the far wrap from
- *    popping at the vanishing point;
- *  - the dressing: faint rib arcs at every few depths (the tube's
- *    structural grooves filling the frame out past the corners), a dot
- *    row riding each waist line out just past the ring, huge echo arcs
- *    cycling through the corners, film grain finishing.
+ *  - THE PORTAL RING — the smooth neon tube at its fixed radius, pink
+ *    at the top flowing to teal at the bottom through the violet-blue
+ *    sides; in the quiet it breaks into arcs (the gaps drift with the
+ *    clock), on drops it closes into a full blazing circle whose WAIST
+ *    segments burn white-hot (the drop frames' side bloom);
+ *  - THE COMBS — four mirror-symmetric combs growing out of the four
+ *    cardinal axes: a ladder of tick rows on FIXED concentric circles
+ *    (log-spaced, bunching toward the center like the frame), every
+ *    tick TANGENTIAL to its circle — horizontal at the N/S axes,
+ *    VERTICAL at the E/W waists, perpendicular to its radius (the
+ *    design's real tell; the first builds' all-horizontal rungs were a
+ *    misread of the top strip only). Each circle's ticks ride ONE
+ *    spectrum band (outer circles carry the bass — the big bars beyond
+ *    the ring are what slam on the drop), slots mirror across each
+ *    axis so the combs stay symmetric, the fan opens with radius, and
+ *    the diagonals stay nearly empty (a sprinkle of lone dots);
+ *  - THE PULSE — nothing flies: rows sit still and PULSE in place
+ *    (frame-diff confirmed, no drift), each tick's arc length and
+ *    brightness riding its band, the smoothed level and the kick
+ *    detector surging the whole stage on drops; the ladder fades in
+ *    from the vanishing point and dies past the ring at the frame
+ *    edge — the moving portion is the outer band, outside the ring;
+ *  - the dressing: faint groove circles filling the frame out past the
+ *    corners, huge echo arcs cycling through them, film grain finishing.
  *
- * Audio: the rungs ride the smoothed spectrum bands mirrored around the
- * vertical axis (bass at the top, treble at the bottom — both sides
- * matching, the reference's circular spectrum — bass lands on the pink
- * swarm that visibly goes wild on the beat), their dash length grows
- * with the band; the mouth ring breathes with the bass and burns with
- * the smoothed level; the app's own kick onset detector (the clean sub
- * channel) opens the ring's gaps and surges the flight; paused / silent
- * tracks fall back to the idle sculpt — the tunnel keeps flying.
+ * Audio: every circle maps to one band of the smoothed spectrum (outer
+ * = bass), mirrored across both axes so all four combs breathe as one;
+ * the ring's brightness rides the smoothed level, its gaps close and
+ * its waists whiten with the kick (the clean sub channel's onset
+ * detector); paused / silent tracks fall back to the idle sculpt —
+ * the stage keeps breathing.
  *
  * Shape & motion: a centered circular look like the vein tunnel / tube —
  * skips the vertical-orientation branch, answers no Mirror family /
@@ -4751,61 +4746,44 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     drawEcho(rE, fade, span, a0, 0.5)
   }
 
-  /* ---- pass 2 — the swarm: dash rungs streaming OUT past the ring ----
-   * The corrected read of the reference (the user: "the moving portion
-   * is outside the ring not inside it"). The flight is the WHOLE ripple
-   * field: rungs spawn at the vanishing point, grow and accelerate
-   * outward, cross the ring's radius and exit past the frame edges —
-   * the ring is a fixed porthole the flight passes through. Screen
-   * radius r = K·R·s with s = 1/(1 + d·PERSP): depths nearer than the
-   * ring's own (s > 1/K) land OUTSIDE it, and the dk^2.2 bias stacks
-   * rows near the camera so the outer band carries the big bright bars
-   * while the deep rows still bunch toward the vanishing point. Each
-   * rung fades where its OWN angle leaves the frame rect (the top/
-   * bottom bars die at the horizontal edges, the waist bars run wide)
-   * with a camera-plane fade as backup, and a gentle fade-in keeps the
-   * far wrap from popping at the vanishing point. */
-  const PERSP = 5.5
-  const K = 2.6 // camera-plane radius in R units — the ring sits at s = 1/K
-  const dNear = 0.02
-  const dFar = 3.2 // far end → s ≈ 0.054 → r ≈ 0.14R, the vanishing point
-  const flow = (0.045 + speed * 0.16) * (1 + beat * 0.9 + level * 0.3)
-  const ANGS = 40
+  /* ---- pass 2 — the combs: a fixed circular spectrum pulsing in place ----
+   * NOT a tunnel (the user: "it's not a tunnel as you're showing"; the
+   * frame-diff correlation confirmed zero drift — rows sit still and
+   * pulse). Four mirror-symmetric combs grow out of the four cardinal
+   * axes: a ladder of tick rows on FIXED concentric circles (log-spaced
+   * — bunching toward the center like the frame), every tick TANGENTIAL
+   * to its circle (horizontal at the N/S axes, VERTICAL at the E/W
+   * waists — perpendicular to its radius), each circle's ticks riding
+   * ONE spectrum band (outer circles carry the bass — the big bars
+   * beyond the ring are what slam on the drop). Slots mirror across
+   * each axis (one seeded decision per slot shared by ± sides) so the
+   * combs stay symmetric, the fan opens with radius, the diagonals stay
+   * nearly empty, and the ladder fades in from the vanishing point and
+   * dies past the ring at the frame edge. */
+  const rowsN = rows
+  const rIn = R * 0.16
+  const rOut = R * 1.5
+  const growth = Math.pow(rOut / rIn, 1 / Math.max(1, rowsN - 1))
+  const axes = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]
+  const SLOTS = 6
   const rnd = mulberry32(0x5eed | 0)
-  const bandAtU = (u: number): number => bands[Math.round((1 - Math.abs(2 * u - 1)) * (bn - 1))] ?? 0
-  // the whole wall's brightness rides the smoothed level (a whisper in
-  // the quiet, the blazing swarm on the drop)
-  const wallBright = 0.3 + 0.7 * glowLevel
-  // where a point at angle θ leaves the frame rect (radius from center)
-  const rExitAt = (theta: number): number => {
-    const ca = Math.abs(Math.cos(theta))
-    const sa = Math.abs(Math.sin(theta))
-    return Math.min(ca > 1e-4 ? W / 2 / ca : Infinity, sa > 1e-4 ? H / 2 / sa : Infinity)
-  }
-  const halfDiag = Math.hypot(W, H) / 2
-  for (let k = 0; k < rows; k++) {
-    // flow toward the camera: dk decreases over time, wrapping 1 → 0
-    const dk = ((k / rows - t * flow) % 1 + 1) % 1
-    // perspective-biased depth: rows stack up near the camera (the
-    // reference's biggest dashes fill the outer band) and the flight
-    // ACCELERATES outward like a real perspective fly-through —
-    // constant dk-speed reads as accelerating screen speed
-    const d = dNear + Math.pow(dk, 2.2) * (dFar - dNear)
-    const s = 1 / (1 + d * PERSP)
-    const r = R * K * s
-    // fade-in near the vanishing point (the far wrap lands tiny) + a
-    // camera-plane backup fade (the waist rungs on very wide frames)
-    const envIn = r < R * 0.1 ? clamp01((r - R * 0.03) / (R * 0.07)) : 1
-    const envCam = s > 0.9 ? clamp01((0.97 - s) / 0.07) : 1
-    if (envIn * envCam < 0.02) continue
-    // the structural rib arc every few depths — the tube's faint groove
-    // rings filling the whole frame out past the corners (24 segments so
-    // the rib carries the circular ramp like everything else)
+  for (let k = 0; k < rowsN; k++) {
+    const t = rowsN <= 1 ? 1 : k / (rowsN - 1)
+    const r = rIn * Math.pow(growth, k)
+    // radial envelope: near the vanishing point the ladder is barely a
+    // hint (the frame's inner ticks are dim dots — the combs really start
+    // past the inner third), and it dies past the ring at the frame edge
+    // — the outer band is the show
+    const env = clamp01((r - R * 0.3) / (R * 0.28)) * (r > R * 1.32 ? clamp01((R * 1.5 - r) / (R * 0.18)) : 1)
+    if (env < 0.02) continue
+    const band = bands[Math.round((1 - t) * (bn - 1))] ?? 0
+    // the faint structural grooves — every few radii a full circle fills
+    // the frame out past the corners (24 segments so the groove carries
+    // the circular ramp like everything else)
     if (k % 3 === 0) {
-      const envRib = envIn * envCam * (r > halfDiag * 0.78 ? clamp01((halfDiag * 0.95 - r) / (halfDiag * 0.17)) : 1)
-      const aRib = envRib * Math.pow(s, 1.8) * 0.13 * (0.4 + 0.6 * glowLevel)
+      const aRib = env * 0.11 * (0.4 + 0.6 * glowLevel)
       if (aRib > 0.004) {
-        ctx.lineWidth = Math.max(0.6, 2.2 * S * s * thickK)
+        ctx.lineWidth = Math.max(0.6, 2.2 * S * thickK)
         for (let sg = 0; sg < 24; sg++) {
           const a0 = (sg / 24) * TAU
           const u = ((((a0 + Math.PI / 2) / TAU) % 1) + 1) % 1
@@ -4816,95 +4794,97 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
         }
       }
     }
-    for (let i = 0; i < ANGS; i++) {
-      // two pulls per slot in a fixed order — deterministic per frame
-      const jit = (rnd() - 0.5) * (TAU / ANGS) * 0.55
+    // the comb: opening angle widens with radius (the fan the frame
+    // shows), slots mirror across each axis
+    const dMax = 0.15 + 0.35 * t
+    for (let sIdx = 0; sIdx <= SLOTS; sIdx++) {
+      // two pulls per slot in a fixed order — deterministic per frame,
+      // shared by both mirror sides so the combs stay symmetric
       const keepRoll = rnd()
-      const theta = (i / ANGS) * TAU - Math.PI / 2 + jit
-      const sinA = Math.abs(Math.sin(theta))
-      // broken dash groups: dense at the cardinal sectors, sparse dots
-      // toward the waists (the reference's swarm gathers at the N/S/E/W);
-      // the NEAR band tightens further onto the cardinals — the
-      // reference's outer region is nearly empty at the waists
-      const nearK = s > 0.55 ? 0.3 + 0.7 * Math.pow(sinA, 1.2) : 1
-      const pKeep = (0.34 + 0.52 * Math.pow(sinA, 1.4)) * nearK
-      if (keepRoll > pKeep) continue
-      const u = ((((theta + Math.PI / 2) / TAU) % 1) + 1) % 1
-      const band = bandAtU(u)
-      // the rung: a HORIZONTAL dash on the wall (the reference's tell —
-      // every tick is horizontal wherever it sits), length peaking at
-      // the cardinal sectors, growing with the band and with the
-      // perspective scale as it nears the camera
-      const half = R * 0.155 * (1 + band * 0.55) * Math.pow(s, 0.85) * (0.16 + 0.84 * Math.pow(sinA, 1.7))
-      if (half < 0.6) continue
-      const x = cx + Math.cos(theta) * r
-      const y = cy + Math.sin(theta) * r
-      // exit fade at the rung's own angle: it dies where its center
-      // crosses the frame edge, so the top/bottom bars blaze out past
-      // the ring and the waist bars run wide before dying
-      const rExit = rExitAt(theta)
-      const env = envIn * envCam * (r > rExit * 0.86 ? clamp01((rExit * 1.04 - r) / (rExit * 0.18)) : 1)
-      if (env < 0.02) continue
-      const lw = Math.max(1, R * 0.034 * Math.pow(s, 0.75) * thickK)
-      const hot = s * 0.42 + band * 0.15
-      const a = env * Math.pow(s, 0.75) * (0.28 + 0.72 * band) * 0.85 * wallBright
+      const jit = (rnd() - 0.5) * 0.5
+      const keepP = sIdx === 0 ? 0.92 : 0.44 + 0.4 * (1 - sIdx / SLOTS)
+      if (keepRoll > keepP) continue
+      const dOff = dMax * (sIdx / SLOTS) + jit * (dMax / SLOTS)
+      // the tick: a TANGENTIAL chord (perpendicular to the radius —
+      // vertical at the waists), arc length riding the circle's band,
+      // kicking with the beat (the reference's pulse to every beat)
+      const half = r * (0.032 + 0.036 * t) * (0.4 + 0.85 * band) * (1 + beat * 0.25)
+      if (half < 0.7) continue
+      const lw = Math.max(1, R * 0.017 * (0.55 + 0.55 * t) * thickK)
+      const hot = 0.15 * t + 0.25 * band + 0.25 * beat
+      const a = env * (0.28 + 0.72 * band) * (0.45 + 0.55 * glowLevel) * (0.42 + 0.58 * t) * 0.95
       if (a < 0.004) continue
-      if (cfg.glow && glowAmt > 0.004) {
-        ctx.strokeStyle = rgbaAt(u, hot, a * 0.22 * glowAmt)
-        ctx.lineWidth = lw * 2.6
-        ctx.beginPath()
-        ctx.moveTo(x - half * 1.15, y)
-        ctx.lineTo(x + half * 1.15, y)
-        ctx.stroke()
+      for (const sgn of [1, -1]) {
+        for (const ax of axes) {
+          const theta = ax + sgn * dOff
+          const u = ((((theta + Math.PI / 2) / TAU) % 1) + 1) % 1
+          const ca = Math.cos(theta)
+          const sa = Math.sin(theta)
+          const x = cx + ca * r
+          const y = cy + sa * r
+          const tx = -sa
+          const ty = ca
+          if (cfg.glow && glowAmt > 0.004) {
+            ctx.strokeStyle = rgbaAt(u, hot, a * 0.16 * glowAmt)
+            ctx.lineWidth = lw * 2.2
+            ctx.beginPath()
+            ctx.moveTo(x - tx * half * 1.15, y - ty * half * 1.15)
+            ctx.lineTo(x + tx * half * 1.15, y + ty * half * 1.15)
+            ctx.stroke()
+          }
+          ctx.strokeStyle = rgbaAt(u, hot, a)
+          ctx.lineWidth = lw
+          ctx.beginPath()
+          ctx.moveTo(x - tx * half, y - ty * half)
+          ctx.lineTo(x + tx * half, y + ty * half)
+          ctx.stroke()
+        }
       }
-      ctx.strokeStyle = rgbaAt(u, hot, a)
-      ctx.lineWidth = lw
-      ctx.beginPath()
-      ctx.moveTo(x - half, y)
-      ctx.lineTo(x + half, y)
-      ctx.stroke()
     }
-    // the waist dot rows — glowing dots riding the horizontal centerline
-    // from the vanishing point THROUGH the ring and out just past it
-    // (the reference's clean dotted waist lines)
-    for (const side of [0, Math.PI]) {
-      const u = side === 0 ? 0.25 : 0.75
-      const band = bandAtU(u)
-      const env = envIn * envCam * (r > R ? clamp01((R * 1.18 - r) / (R * 0.18)) : 1)
-      if (env < 0.02) continue
-      const ds = Math.max(0.8, R * 0.017 * Math.pow(s, 0.9))
-      const a = env * Math.pow(s, 1.2) * (0.3 + 0.4 * band) * wallBright
-      if (a < 0.004) continue
-      const x = cx + Math.cos(side) * r
-      if (cfg.glow && glowAmt > 0.004) {
-        ctx.fillStyle = rgbaAt(u, 0.2, a * 0.3 * glowAmt)
-        ctx.beginPath()
-        ctx.arc(x, cy, ds * 2.2, 0, TAU)
-        ctx.fill()
-      }
-      ctx.fillStyle = rgbaAt(u, 0.25, a)
+  }
+  // the lone diagonal dots — a sparse fixed sprinkle between the combs
+  // (the frame's scattered sparkles, static and dim)
+  const rndDots = mulberry32(0xd07 | 0)
+  for (let d = 0; d < 16; d++) {
+    const diag = (d % 4) * (TAU / 4) + TAU / 8 + (rndDots() - 0.5) * 0.55
+    const rD = R * (0.45 + rndDots() * 0.85)
+    const u = ((((diag + Math.PI / 2) / TAU) % 1) + 1) % 1
+    const ds = Math.max(0.8, R * 0.011)
+    const a = 0.22 * (0.4 + 0.6 * glowLevel)
+    const x = cx + Math.cos(diag) * rD
+    const y = cy + Math.sin(diag) * rD
+    if (cfg.glow && glowAmt > 0.004) {
+      ctx.fillStyle = rgbaAt(u, 0.1, a * 0.3 * glowAmt)
       ctx.beginPath()
-      ctx.arc(x, cy, ds, 0, TAU)
+      ctx.arc(x, y, ds * 2.1, 0, TAU)
       ctx.fill()
     }
+    ctx.fillStyle = rgbaAt(u, 0.15, a)
+    ctx.beginPath()
+    ctx.arc(x, y, ds, 0, TAU)
+    ctx.fill()
   }
 
   /* ---- pass 3 — the portal ring ----
-   * The neon tube at its fixed porthole radius the whole swarm streams
-   * past: each pass strokes FOUR continuous
+   * The neon tube at its fixed radius, the anchor the combs grow past:
+   * each pass strokes FOUR continuous
    * arcs (between the four drifting gaps) with a CONIC GRADIENT carrying
    * the circular ramp — one smooth tube per pass (no segment seams: 72
    * short strokes either bead like pills or hairline-crack, both read
    * wrong at this line width; the conic sweep paints the exact ramp),
    * stacked halo→body→core→sheath in the wall's fade language (falling
    * width, rising alpha — the Gaussian cross-section, no hard edges).
-   * The gap centers drift with the clock and widen with the kick (quiet
-   * frames break the ring into stacked arcs, drops close it into a full
-   * circle), the round caps softening every cut; extra hot stops whiten
-   * the waists (the reference's pale side segments). */
+   * The gap centers drift with the clock and the ring is BROKEN in the
+   * quiet (the video's quiet frames show stacked arcs) and CLOSES into
+   * a full circle on a kick, the round caps softening every cut; extra
+   * hot stops whiten the waists and blaze with the beat (the drop
+   * frames' white-hot side bloom). */
   const arcRot = t * 0.22 * (0.3 + speed)
-  const gapAng = 0.05 + beat * (0.12 + 0.18 * beat)
+  // gaps open in the quiet, slam shut on the drop (the video: quiet =
+  // broken arcs, drop = full blazing circle)
+  const gapAng = 0.035 + 0.15 * (1 - Math.max(beat, glowLevel))
   const ringA = 0.22 + 0.78 * Math.pow(glowLevel, 1.2)
+  const waistBlaze = 0.3 + 0.7 * Math.max(beat, glowLevel * 0.5)
   // the conic ramp: u=0 at the TOP (start angle −π/2, sweeping clockwise
   // — the same u every other element reads), one stop pair at each waist
   // pushed toward white (the reference's pale side segments)
@@ -4923,7 +4903,8 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     ctx.lineWidth = Math.max(1, tubeW * wK)
     ctx.strokeStyle = ringGradient(hot, ringA * aK, waistHot)
     // the four arcs between the gaps — each gap center drifts with the
-    // clock, the cut widening with the beat; round caps soften the ends
+    // clock, the cuts wide in the quiet and nearly gone on the drop;
+    // round caps soften the ends
     const edge = gapAng * 1.5
     for (let q = 0; q < 4; q++) {
       const gc = arcRot + q * (Math.PI / 2)
@@ -4933,9 +4914,9 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     }
   }
   if (cfg.glow && glowAmt > 0.004) drawRingPass(3.4, 0.15 * glowAmt, 0, 0)
-  drawRingPass(1.9, 0.32, 0, 0)
-  drawRingPass(0.85, 0.88, 0.22, 0.3)
-  drawRingPass(0.32, 0.5, 0.7, 0.25)
+  drawRingPass(1.9, 0.32, 0, waistBlaze * 0.4)
+  drawRingPass(0.85, 0.88, 0.22, 0.3 + waistBlaze * 0.55)
+  drawRingPass(0.32, 0.5, 0.7, 0.25 + waistBlaze * 0.35)
 
   ctx.restore()
   blitLightContent(rc.ctx, content.canvas)
