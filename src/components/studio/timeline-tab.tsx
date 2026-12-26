@@ -52,6 +52,7 @@ import {
 } from '@/lib/visualizer/look-automation'
 import { useStudioStore } from '@/store/studio'
 import { getPreviewControls } from '@/components/studio/engine-registry'
+import { BgCueFraming } from '@/components/studio/bg-cue-framing'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -68,6 +69,25 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { MicroLabel, formatTime, sectionShell, ImageDropzone, SliderRow } from '@/components/studio/controls'
 import { cn } from '@/lib/utils'
+
+/**
+ * Bring one of the expanded dialog's below-the-fold editors into view.
+ * The selected-section editor and the background cue editor render beneath
+ * the strip, and the dialog's fixed height pushes them off-screen whenever
+ * the window runs short — so the strip's Editing badge (and a block's
+ * Enter key) scroll their editor to the top of the dialog instead of the
+ * tap landing on nothing. No-ops while the editor is already fully
+ * visible, so quick selections never fight the scroll.
+ */
+function revealEditor(kind: 'bg' | 'section'): void {
+  const el = document.querySelector(`[data-editor-surface="${kind}-expanded"]`)
+  if (!el) return
+  const host = el.closest('[data-slot="dialog-content"]')
+  const hr = host?.getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  if (hr && r.top >= hr.top + 8 && r.bottom <= hr.bottom - 8) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 /** Demo fallback while no track is loaded — matches the preview's clock. */
 const FALLBACK_DURATION = 60
@@ -946,6 +966,7 @@ function TimelineStrip({
                         e.stopPropagation()
                         onSelect({ track: section, id: sec.id })
                         onSeek(sec.time)
+                        revealEditor('section')
                       }}
                       className={cn(
                         'relative flex h-full cursor-grab flex-col justify-center overflow-hidden rounded-md border px-2 py-0.5 text-left transition-colors touch-none active:cursor-grabbing',
@@ -955,10 +976,21 @@ function TimelineStrip({
                       )}
                     >
                       {expanded && isSelected ? (
-                        <span className="absolute left-2 top-1 z-30 flex items-center gap-1 rounded bg-zinc-950/85 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-zinc-100">
+                        <button
+                          type="button"
+                          aria-label="Editing this section — jump the playhead to its start and reveal its editor below"
+                          title="Editing — jump here and open the editor below"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onSeek(sec.time)
+                            revealEditor('section')
+                          }}
+                          className="absolute left-2 top-1 z-30 flex cursor-pointer items-center gap-1 rounded bg-zinc-950/85 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-zinc-100 transition-colors hover:bg-zinc-800"
+                        >
                           <PencilLine className="size-2.5" aria-hidden />
                           Editing
-                        </span>
+                        </button>
                       ) : null}
                       {/* Edge trim handles — the left edge retimes this
                           section, the right edge sets its EARLY END on any
@@ -1110,6 +1142,7 @@ function TimelineStrip({
                     e.stopPropagation()
                     onSelectBg(cue.id)
                     onSeek(cue.time)
+                    revealEditor('bg')
                   }}
                   className={cn(
                     'relative flex h-full cursor-grab flex-col justify-center overflow-hidden rounded-md border px-2 py-0.5 text-left transition-colors touch-none active:cursor-grabbing',
@@ -1120,10 +1153,22 @@ function TimelineStrip({
                   )}
                 >
                   {expanded && isSelected ? (
-                    <span className="absolute left-2 top-1 z-30 flex items-center gap-1 rounded bg-zinc-950/85 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-zinc-100">
+                    <button
+                      type="button"
+                      aria-label="Editing this image change — jump the playhead to its start and reveal the background cue editor below"
+                      title="Editing — jump here and open the editor below"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSelectBg(cue.id)
+                        onSeek(cue.time)
+                        revealEditor('bg')
+                      }}
+                      className="absolute left-2 top-1 z-30 flex cursor-pointer items-center gap-1 rounded bg-zinc-950/85 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-zinc-100 transition-colors hover:bg-zinc-800"
+                    >
                       <PencilLine className="size-2.5" aria-hidden />
                       Editing
-                    </span>
+                    </button>
                   ) : null}
                   {/* The right edge stretches the transition window —
                       the chip's width IS the swap's length on the lane. */}
@@ -2520,6 +2565,7 @@ function BackgroundCueEditor({
   bgModeOn,
   onPatch,
   onRemove,
+  surface = 'compact',
 }: {
   cue: BackgroundImageChange
   duration: number
@@ -2528,8 +2574,15 @@ function BackgroundCueEditor({
   bgModeOn: boolean
   onPatch: (partial: Partial<Omit<BackgroundImageChange, 'id'>>) => void
   onRemove: () => void
+  /** Where the editor is mounted. The expanded dialog's copy marks itself
+   *  so the strip's Editing badge (and the chip's Enter key) can scroll it
+   *  into view — it renders below the fold whenever the window runs short. */
+  surface?: 'compact' | 'expanded'
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null)
+  // The chain's first picture — the framing box previews it when this cue
+  // has no picture of its own yet.
+  const baseImageSrc = useStudioStore((s) => s.config.background.imageSrc)
 
   const pickFile = async (file: File | undefined | null) => {
     if (!file) return
@@ -2560,6 +2613,7 @@ function BackgroundCueEditor({
     <section
       className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3"
       aria-label="Background image change editor"
+      data-editor-surface={surface === 'expanded' ? 'bg-expanded' : 'bg-compact'}
     >
       <div className="flex h-5 items-center justify-between">
         <div className="flex items-center gap-1.5">
@@ -2653,6 +2707,20 @@ function BackgroundCueEditor({
             e.target.value = ''
           }}
         />
+      </div>
+
+      {/* The picture's framing — the background's one shared stage, editable
+          right here (the dialog is modal, so the preview's own drag surface
+          is unreachable while arranging; this is the same move / zoom, same
+          store fields, same cover-fit mapping). */}
+      <div className="space-y-1">
+        <MicroLabel>Framing</MicroLabel>
+        <BgCueFraming src={cue.imageSrc || baseImageSrc || ''} />
+        <p className="text-[10px] leading-snug text-zinc-600">
+          Drag to move · corner or scroll to zoom — exactly like moving the
+          image on the preview. The background is one stage, so the base
+          upload and every cue in the chain share this framing.
+        </p>
       </div>
 
       {/* Starts at + nudges + playhead */}
@@ -3074,7 +3142,11 @@ export function TimelineTab() {
       tgt.tagName === 'TEXTAREA' ||
       tgt.tagName === 'SELECT' ||
       tgt.isContentEditable ||
-      tgt.closest('[role="slider"]')
+      tgt.closest('[role="slider"]') ||
+      // The cue editor's framing stage owns its own keys (arrows nudge the
+      // picture's pan, +/− zoom) — the shelf's cue/section nudges and
+      // Delete must not fire underneath it.
+      tgt.closest('[data-framing-stage]')
     ) {
       return
     }
@@ -3326,7 +3398,11 @@ export function TimelineTab() {
 
       {/* Selected section editor (compact) */}
       {selSection && selTrack ? (
-        <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3" aria-label="Selected section editor">
+        <section
+          className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3"
+          aria-label="Selected section editor"
+          data-editor-surface="section-compact"
+        >
           <div className="flex h-5 items-center justify-between">
             <div className="flex items-center gap-1.5">
               <span className={cn('size-2 rounded-full', SECTION_DOT[selTrack])} aria-hidden />
@@ -3493,7 +3569,7 @@ export function TimelineTab() {
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogContent
           onKeyDown={onDialogKeyDown}
-          className="dark flex h-[100dvh] w-screen flex-col gap-3 overflow-y-auto rounded-none border-0 bg-background p-3 text-foreground sm:h-[min(800px,94vh)] sm:w-[min(1240px,96vw)] sm:max-w-[calc(100vw-2rem)] sm:overflow-hidden sm:rounded-xl sm:border sm:p-5"
+          className="dark flex h-[100dvh] w-screen flex-col gap-3 overflow-y-auto overflow-x-hidden rounded-none border-0 bg-background p-3 text-foreground sm:h-[min(800px,94vh)] sm:w-[min(1240px,96vw)] sm:max-w-[calc(100vw-2rem)] sm:rounded-xl sm:border sm:p-5"
         >
           <DialogHeader className="shrink-0 gap-1">
             <DialogTitle className="flex items-center gap-2 text-base text-zinc-100">
@@ -3508,8 +3584,10 @@ export function TimelineTab() {
               right edge in and the base look returns from that moment,
               opening a gap until the next block (or the song&apos;s end). The
               rose Background lane schedules image swaps: drag a cue to
-              retime it, drag its right edge to stretch the transition, and
-              pick the picture + transition in the editor below. Link
+              retime it, drag its right edge to stretch the transition. The
+              background cue editor sits below the strip (scroll to it, or
+              tap a cue&apos;s Editing badge): the picture, its framing, the
+              timing and the transition. Link
               the lanes to move all four look tracks together, unlink to
               move one; Alt-drag duplicates, the corner buttons duplicate
               and delete. Automation lanes drive dials like the
@@ -3765,7 +3843,7 @@ export function TimelineTab() {
 
             {/* Selected section: identity + timing */}
             {selSection && selTrack ? (
-              <div className="space-y-2">
+              <div className="space-y-2" data-editor-surface="section-expanded">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <span className={cn('size-2 rounded-full', SECTION_DOT[selTrack])} aria-hidden />
@@ -3978,6 +4056,7 @@ export function TimelineTab() {
               cue={bgSelected}
               duration={duration}
               bgModeOn={bgModeOn}
+              surface="expanded"
               onPatch={(partial) => patchBgCue(bgSelected.id, partial)}
               onRemove={() => deleteBgCue(bgSelected.id)}
             />
