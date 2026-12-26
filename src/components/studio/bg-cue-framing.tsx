@@ -23,6 +23,9 @@ type DragState =
   | { kind: 'move'; px: number; py: number; x: number; y: number }
   | { kind: 'scale'; px: number; py: number; cx: number; cy: number; startDist: number; scale: number }
 
+/** The framing triple this stage reads and writes. */
+type Framing = { x: number; y: number; scale: number }
+
 /**
  * The background picture's framing, editable in place — the mini stage
  * the Background cue editor carries so the picture can be moved and
@@ -30,17 +33,68 @@ type DragState =
  * The mapping is the renderer's own cover-fit math (fit × zoom, centered
  * plus the normalized pan, flips honored), so what this box shows is what
  * the preview draws (minus the beat / zoom-motion wobble, which is
- * performance, not framing). Writes the very same background x / y /
- * scale the preview's drag surface writes — the background is ONE stage,
- * so the base upload and every scheduled cue ride the same framing.
+ * performance, not framing).
+ *
+ * TWO TARGETS. Without `cueId` the stage edits the Background tab's base
+ * framing (the shared config fields), exactly like the preview's drag
+ * surface. With `cueId` the stage edits THAT cue's own framing — every
+ * image in the chain keeps its own focal point — reading the cue's
+ * x / y / scale and falling back to the base framing for any field the
+ * cue hasn't claimed yet (undefined = inherit). The first write seeds all
+ * three fields from the inherited values, so grabbing a drag never jumps
+ * the picture, and the cue owns its framing from then on.
  */
-export function BgCueFraming({ src }: { src: string }) {
+export function BgCueFraming({
+  src,
+  cueId,
+  cueFraming,
+}: {
+  src: string
+  /** When set, framing writes go to this Background-lane cue's own fields
+   *  instead of the shared base background. */
+  cueId?: string
+  /** The cue's current framing (possibly undefined fields = inherit). */
+  cueFraming?: { x?: number; y?: number; scale?: number }
+}) {
   const patchBackground = useStudioStore((s) => s.patchBackground)
-  const x = useStudioStore((s) => s.config.background.x ?? 0)
-  const y = useStudioStore((s) => s.config.background.y ?? 0)
-  const scale = useStudioStore((s) => s.config.background.scale ?? 1)
-  const flipX = useStudioStore((s) => !!s.config.background.flipX)
-  const flipY = useStudioStore((s) => !!s.config.background.flipY)
+  const patchBackgroundImageChange = useStudioStore((s) => s.patchBackgroundImageChange)
+  const baseBg = useStudioStore((s) => s.config.background)
+
+  /** The framing on display: the cue's claimed fields, inherited from the
+   *  base for the rest — or just the base when no cue is attached. */
+  const shown: Framing = {
+    x: cueFraming?.x ?? baseBg.x ?? 0,
+    y: cueFraming?.y ?? baseBg.y ?? 0,
+    scale: cueFraming?.scale ?? baseBg.scale ?? 1,
+  }
+
+  /** The framing as the store holds it RIGHT NOW (drags read the live
+   *  state, not the render snapshot). */
+  const live = useCallback((): Framing => {
+    const bg = useStudioStore.getState().config.background
+    if (!cueId) return { x: bg.x ?? 0, y: bg.y ?? 0, scale: bg.scale ?? 1 }
+    const cur = bg.imageChanges?.find((c) => c.id === cueId)
+    return {
+      x: cur?.x ?? bg.x ?? 0,
+      y: cur?.y ?? bg.y ?? 0,
+      scale: cur?.scale ?? bg.scale ?? 1,
+    }
+  }, [cueId])
+
+  /** Write the framing to this stage's target. Cue writes carry the full
+   *  triple seeded from the inherited values, so the cue's framing starts
+   *  exactly where the picture sits and the drag never jumps. */
+  const write = useCallback(
+    (p: Partial<Framing>) => {
+      if (!cueId) {
+        patchBackground(p)
+        return
+      }
+      const seed = live()
+      patchBackgroundImageChange(cueId, { ...seed, ...p })
+    },
+    [cueId, live, patchBackground, patchBackgroundImageChange],
+  )
 
   const boxRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
@@ -63,45 +117,50 @@ export function BgCueFraming({ src }: { src: string }) {
     return () => ro.disconnect()
   }, [])
 
-  const onPointerDownMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return
-    e.preventDefault()
-    e.stopPropagation()
-    // A stale text selection turns the drag into a selection drag and the
-    // browser fires pointercancel — clear it so the move always starts
-    // (the preview surface's own trick).
-    document.getSelection()?.removeAllRanges()
-    const surface = boxRef.current
-    if (!surface) return
-    surface.setPointerCapture(e.pointerId)
-    const bg = useStudioStore.getState().config.background
-    dragRef.current = { kind: 'move', px: e.clientX, py: e.clientY, x: bg.x ?? 0, y: bg.y ?? 0 }
-    setActive(true)
-  }, [])
+  const onPointerDownMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return
+      e.preventDefault()
+      e.stopPropagation()
+      // A stale text selection turns the drag into a selection drag and the
+      // browser fires pointercancel — clear it so the move always starts
+      // (the preview surface's own trick).
+      document.getSelection()?.removeAllRanges()
+      const surface = boxRef.current
+      if (!surface) return
+      surface.setPointerCapture(e.pointerId)
+      const f = live()
+      dragRef.current = { kind: 'move', px: e.clientX, py: e.clientY, x: f.x, y: f.y }
+      setActive(true)
+    },
+    [live],
+  )
 
-  const onPointerDownScale = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return
-    e.preventDefault()
-    e.stopPropagation()
-    document.getSelection()?.removeAllRanges()
-    const surface = boxRef.current
-    if (!surface) return
-    surface.setPointerCapture(e.pointerId)
-    const rect = surface.getBoundingClientRect()
-    const bg = useStudioStore.getState().config.background
-    const cx = rect.left + rect.width / 2
-    const cy = rect.top + rect.height / 2
-    dragRef.current = {
-      kind: 'scale',
-      px: e.clientX,
-      py: e.clientY,
-      cx,
-      cy,
-      startDist: Math.max(12, Math.hypot(e.clientX - cx, e.clientY - cy)),
-      scale: bg.scale ?? 1,
-    }
-    setActive(true)
-  }, [])
+  const onPointerDownScale = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return
+      e.preventDefault()
+      e.stopPropagation()
+      document.getSelection()?.removeAllRanges()
+      const surface = boxRef.current
+      if (!surface) return
+      surface.setPointerCapture(e.pointerId)
+      const rect = surface.getBoundingClientRect()
+      const cx = rect.left + rect.width / 2
+      const cy = rect.top + rect.height / 2
+      dragRef.current = {
+        kind: 'scale',
+        px: e.clientX,
+        py: e.clientY,
+        cx,
+        cy,
+        startDist: Math.max(12, Math.hypot(e.clientX - cx, e.clientY - cy)),
+        scale: live().scale,
+      }
+      setActive(true)
+    },
+    [live],
+  )
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -112,13 +171,13 @@ export function BgCueFraming({ src }: { src: string }) {
       if (drag.kind === 'move') {
         const nx = clamp(drag.x + (e.clientX - drag.px) / rect.width, -XY_LIMIT, XY_LIMIT)
         const ny = clamp(drag.y + (e.clientY - drag.py) / rect.height, -XY_LIMIT, XY_LIMIT)
-        patchBackground({ x: nx, y: ny })
+        write({ x: nx, y: ny })
       } else {
         const dist = Math.max(12, Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy))
-        patchBackground({ scale: clamp((dist / drag.startDist) * drag.scale, MIN_SCALE, MAX_SCALE) })
+        write({ scale: clamp((dist / drag.startDist) * drag.scale, MIN_SCALE, MAX_SCALE) })
       }
     },
-    [patchBackground],
+    [write],
   )
 
   const endDrag = useCallback(() => {
@@ -136,9 +195,8 @@ export function BgCueFraming({ src }: { src: string }) {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      const bg = useStudioStore.getState().config.background
-      const next = (bg.scale ?? 1) * Math.exp(-e.deltaY / 600)
-      patchBackground({ scale: clamp(next, MIN_SCALE, MAX_SCALE) })
+      const next = live().scale * Math.exp(-e.deltaY / 600)
+      write({ scale: clamp(next, MIN_SCALE, MAX_SCALE) })
     }
     surface.addEventListener('wheel', onWheel, { passive: false })
     return () => surface.removeEventListener('wheel', onWheel)
@@ -147,26 +205,26 @@ export function BgCueFraming({ src }: { src: string }) {
   /** Keyboard framing: arrows nudge the pan, + / − zooms — the box is
      focusable, so the framing is reachable without a pointer at all. */
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const bg = useStudioStore.getState().config.background
+    const f = live()
     const step = e.shiftKey ? NUDGE_BIG : NUDGE
     if (e.key === 'ArrowLeft') {
       e.preventDefault()
-      patchBackground({ x: clamp((bg.x ?? 0) - step, -XY_LIMIT, XY_LIMIT) })
+      write({ x: clamp(f.x - step, -XY_LIMIT, XY_LIMIT) })
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
-      patchBackground({ x: clamp((bg.x ?? 0) + step, -XY_LIMIT, XY_LIMIT) })
+      write({ x: clamp(f.x + step, -XY_LIMIT, XY_LIMIT) })
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      patchBackground({ y: clamp((bg.y ?? 0) - step, -XY_LIMIT, XY_LIMIT) })
+      write({ y: clamp(f.y - step, -XY_LIMIT, XY_LIMIT) })
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      patchBackground({ y: clamp((bg.y ?? 0) + step, -XY_LIMIT, XY_LIMIT) })
+      write({ y: clamp(f.y + step, -XY_LIMIT, XY_LIMIT) })
     } else if (e.key === '+' || e.key === '=') {
       e.preventDefault()
-      patchBackground({ scale: clamp((bg.scale ?? 1) * ZOOM_STEP, MIN_SCALE, MAX_SCALE) })
+      write({ scale: clamp(f.scale * ZOOM_STEP, MIN_SCALE, MAX_SCALE) })
     } else if (e.key === '-' || e.key === '_') {
       e.preventDefault()
-      patchBackground({ scale: clamp((bg.scale ?? 1) / ZOOM_STEP, MIN_SCALE, MAX_SCALE) })
+      write({ scale: clamp(f.scale / ZOOM_STEP, MIN_SCALE, MAX_SCALE) })
     }
   }
 
@@ -191,15 +249,15 @@ export function BgCueFraming({ src }: { src: string }) {
   let frame: React.CSSProperties | undefined
   if (have) {
     const fit = Math.max(box.w / img.w, box.h / img.h)
-    const s = fit * scale
+    const s = fit * shown.scale
     const dw = img.w * s
     const dh = img.h * s
     frame = {
       width: `${dw}px`,
       height: `${dh}px`,
-      left: `${box.w / 2 + x * box.w - dw / 2}px`,
-      top: `${box.h / 2 + y * box.h - dh / 2}px`,
-      transform: `scale(${flipX ? -1 : 1}, ${flipY ? -1 : 1})`,
+      left: `${box.w / 2 + shown.x * box.w - dw / 2}px`,
+      top: `${box.h / 2 + shown.y * box.h - dh / 2}px`,
+      transform: `scale(${baseBg.flipX ? -1 : 1}, ${baseBg.flipY ? -1 : 1})`,
     }
   }
 

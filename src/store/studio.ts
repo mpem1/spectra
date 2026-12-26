@@ -381,6 +381,10 @@ const BG_IMAGE_TRANSITIONS: BackgroundImageTransition[] = [
 function sanitizeBgImageChanges(input: unknown): BackgroundImageChange[] {
   if (!Array.isArray(input)) return []
   const out: BackgroundImageChange[] = []
+  /** Optional number field: coerced + clamped when present, undefined
+   *  (inherit the base framing) when absent or garbage. */
+  const num = (v: unknown, lo: number, hi: number): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined
   for (const raw of input) {
     if (typeof raw !== 'object' || raw === null) continue
     const c = raw as Record<string, unknown>
@@ -401,6 +405,9 @@ function sanitizeBgImageChanges(input: unknown): BackgroundImageChange[] {
       transition,
       duration,
       name: typeof c.name === 'string' && c.name.trim() ? c.name : 'Image change',
+      x: num(c.x, -1, 1),
+      y: num(c.y, -1, 1),
+      scale: num(c.scale, 0.1, 5),
     })
   }
   return out.sort((a, b) => a.time - b.time)

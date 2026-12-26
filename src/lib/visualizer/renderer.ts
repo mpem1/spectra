@@ -1029,14 +1029,23 @@ function drawBackground(
         activeIdx = i
       }
     }
-    // One stage, many pictures: a shared draw for any image in the chain,
-    // with per-call overrides for the transitions (pan offset as a canvas
-    // fraction, extra scale, extra blur on top of the dial, draw alpha).
-    // Everything else — cover-fit, user zoom/pan/flip, media blur, beat
-    // bounce/shake/blur, the zoom motion — is the stage's own state and
-    // rides every picture identically.
+    // One stage, many pictures — but every picture frames ITSELF: the base
+    // upload rides the Background tab's own x / y / scale, each cue's
+    // picture rides its own (undefined fields inherit the base's, so old
+    // cues read unchanged). The beat / zoom-motion / media-blur stage
+    // effects still ride every picture the same way — only the focal
+    // point (pan + zoom) is per picture.
+    const framingFor = (cue: (typeof changes)[number] | null): BackgroundConfig =>
+      cue && (cue.x !== undefined || cue.y !== undefined || cue.scale !== undefined)
+        ? { ...bg, x: cue.x ?? bg.x, y: cue.y ?? bg.y, scale: cue.scale ?? bg.scale }
+        : bg
+    // A shared draw for any image in the chain, with per-call overrides
+    // for the transitions (pan offset as a canvas fraction, extra scale,
+    // extra blur on top of the dial, draw alpha) stacked on top of the
+    // picture's own framing.
     const drawLayer = (
       src: string,
+      framing: BackgroundConfig,
       o?: { dx?: number; dy?: number; scaleMul?: number; alpha?: number; blurAdd?: number },
     ): void => {
       const img = getBackgroundImage(src)
@@ -1045,15 +1054,15 @@ function drawBackground(
         o && ((o.dx ?? 0) !== 0 || (o.dy ?? 0) !== 0 || o.scaleMul !== undefined || o.blurAdd)
       const layerBg = overridden
         ? {
-            ...bg,
-            x: bg.x + (o?.dx ?? 0),
-            y: bg.y + (o?.dy ?? 0),
-            scale: bg.scale * (o?.scaleMul ?? 1),
+            ...framing,
+            x: framing.x + (o?.dx ?? 0),
+            y: framing.y + (o?.dy ?? 0),
+            scale: framing.scale * (o?.scaleMul ?? 1),
             // drawMediaCover maps blur 0..1 → up to 40px·S; the transition's
             // extra blur rides the same dial space (0.9 ≈ 36px at e = 0).
-            blur: Math.min(1, bg.blur + (o?.blurAdd ?? 0)),
+            blur: Math.min(1, framing.blur + (o?.blurAdd ?? 0)),
           }
-        : bg
+        : framing
       if (o?.alpha !== undefined) {
         ctx.save()
         ctx.globalAlpha = clamp01(o.alpha)
@@ -1065,16 +1074,21 @@ function drawBackground(
     }
     if (!active) {
       // The base picture — exactly the plain image background as always.
-      drawLayer(bg.imageSrc)
+      drawLayer(bg.imageSrc, bg)
+    } else if (!active.imageSrc) {
+      // A picture-less cue holds the previous picture on the stage (the
+      // Remove control's own promise) instead of dropping the frame dark.
+      drawLayer(activeIdx > 0 ? changes[activeIdx - 1].imageSrc : bg.imageSrc, framingFor(activeIdx > 0 ? changes[activeIdx - 1] : null))
     } else {
-      const prevSrc = activeIdx > 0 ? changes[activeIdx - 1].imageSrc : bg.imageSrc
+      const prev = activeIdx > 0 ? changes[activeIdx - 1] : null
+      const prevSrc = prev ? prev.imageSrc : bg.imageSrc
       // Smoothstep — one easing for every transition (fast ramp mid-way,
       // soft landings at both ends).
       const p = clamp01((frame.time - active.time) / Math.max(0.05, active.duration))
       const e = p * p * (3 - 2 * p)
       const tr = active.transition
       if (e >= 1) {
-        drawLayer(active.imageSrc)
+        drawLayer(active.imageSrc, framingFor(active))
       } else if (tr === 'slide-left' || tr === 'slide-right' || tr === 'slide-up' || tr === 'slide-down') {
         // The push: both pictures translate together so the seam between
         // them sweeps across the frame — cover-fit means no gap ever opens.
@@ -1082,15 +1096,15 @@ function drawBackground(
         const oldDy = tr === 'slide-up' ? -e : tr === 'slide-down' ? e : 0
         const newDx = tr === 'slide-left' ? 1 - e : tr === 'slide-right' ? -(1 - e) : 0
         const newDy = tr === 'slide-up' ? 1 - e : tr === 'slide-down' ? -(1 - e) : 0
-        drawLayer(prevSrc, { dx: oldDx, dy: oldDy })
-        drawLayer(active.imageSrc, { dx: newDx, dy: newDy })
+        drawLayer(prevSrc, framingFor(prev), { dx: oldDx, dy: oldDy })
+        drawLayer(active.imageSrc, framingFor(active), { dx: newDx, dy: newDy })
       } else {
         // The overlays: the previous picture stays put underneath while
         // the new one arrives over it.
-        drawLayer(prevSrc)
-        if (tr === 'zoom') drawLayer(active.imageSrc, { alpha: e, scaleMul: 1 + (1 - e) * 0.22 })
-        else if (tr === 'blur') drawLayer(active.imageSrc, { alpha: e, blurAdd: (1 - e) * 0.9 })
-        else drawLayer(active.imageSrc, { alpha: e })
+        drawLayer(prevSrc, framingFor(prev))
+        if (tr === 'zoom') drawLayer(active.imageSrc, framingFor(active), { alpha: e, scaleMul: 1 + (1 - e) * 0.22 })
+        else if (tr === 'blur') drawLayer(active.imageSrc, framingFor(active), { alpha: e, blurAdd: (1 - e) * 0.9 })
+        else drawLayer(active.imageSrc, framingFor(active), { alpha: e })
       }
     }
     // Shade fader — darkens the photo so the visualizer pops.

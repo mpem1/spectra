@@ -15,6 +15,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Scan,
   Trash2,
   Waypoints,
@@ -2709,17 +2710,36 @@ function BackgroundCueEditor({
         />
       </div>
 
-      {/* The picture's framing — the background's one shared stage, editable
-          right here (the dialog is modal, so the preview's own drag surface
-          is unreachable while arranging; this is the same move / zoom, same
-          store fields, same cover-fit mapping). */}
+      {/* The picture's OWN framing — every image in the chain keeps its
+          own focal point (the dialog is modal, so the preview's own drag
+          surface is unreachable while arranging; this is the same move /
+          zoom, same cover-fit mapping, writing the cue's x / y / scale).
+          Fields the cue hasn't claimed inherit the base framing; the reset
+          hands them back. */}
       <div className="space-y-1">
-        <MicroLabel>Framing</MicroLabel>
-        <BgCueFraming src={cue.imageSrc || baseImageSrc || ''} />
+        <div className="flex items-center justify-between">
+          <MicroLabel>Framing</MicroLabel>
+          {cue.imageSrc && (cue.x !== undefined || cue.y !== undefined || cue.scale !== undefined) ? (
+            <button
+              type="button"
+              aria-label="Drop this picture's own framing — follow the Background tab's base framing again"
+              onClick={() => onPatch({ x: undefined, y: undefined, scale: undefined })}
+              className="flex h-6 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 text-[10px] text-zinc-400 transition-colors hover:border-rose-500/60 hover:text-rose-200"
+            >
+              <RotateCcw className="size-3" aria-hidden />
+              Follow base
+            </button>
+          ) : null}
+        </div>
+        <BgCueFraming
+          src={cue.imageSrc || baseImageSrc || ''}
+          cueId={cue.imageSrc ? cue.id : undefined}
+          cueFraming={cue.imageSrc ? { x: cue.x, y: cue.y, scale: cue.scale } : undefined}
+        />
         <p className="text-[10px] leading-snug text-zinc-600">
-          Drag to move · corner or scroll to zoom — exactly like moving the
-          image on the preview. The background is one stage, so the base
-          upload and every cue in the chain share this framing.
+          {cue.imageSrc
+            ? 'Drag to move · corner or scroll to zoom — this picture keeps its own framing. Untouched it follows the base image\'s framing; move it here to give it a focal point of its own.'
+            : "The base image's framing, editable here. Pick this cue's own picture first and it gets a framing of its own."}
         </p>
       </div>
 

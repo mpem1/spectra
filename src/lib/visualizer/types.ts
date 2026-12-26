@@ -566,6 +566,16 @@ export interface BackgroundImageChange {
   duration: number
   /** Lane chip label */
   name: string
+  /** THIS picture's own framing — horizontal offset as a fraction of
+   *  canvas width (0 = centered). Every image in the chain can sit on its
+   *  own focal point; undefined = inherit the Background tab's base
+   *  framing (old saves and untouched cues read exactly as before). */
+  x?: number
+  /** Vertical offset as a fraction of canvas height (0 = centered) */
+  y?: number
+  /** Zoom multiplier on top of cover-fit for THIS picture (1 = just
+   *  covers the canvas); undefined = inherit the base zoom */
+  scale?: number
 }
 
 export interface BackgroundConfig {
