@@ -32,6 +32,7 @@ import type {
   TimelineSection,
 } from '@/lib/visualizer/types'
 import {
+  applyLookTimeline,
   captureLookSection,
   freeSectionTime,
   newSectionId,
@@ -199,6 +200,20 @@ function fileToDataUrl(file: File, kind = 'image'): Promise<string> {
 
 function clampTime(t: number, duration: number): number {
   return Math.max(0, Math.min(duration - 0.01, t))
+}
+
+/** The section holding `t` on one lane — the engine's exact rule (the last
+ *  start at or before t, voided once past an explicit early end; ties go
+ *  to the later array entry). Names a capture's provenance: the look
+ *  PLAYING at the playhead is this block's look when one is live here. */
+function liveSectionAt(list: LookSection[], t: number): LookSection | null {
+  let live: LookSection | null = null
+  for (let i = 0; i < list.length; i++) {
+    const sec = list[i]
+    if (sec.time > t + 1e-6) break
+    live = sec.end != null && t > sec.end + 1e-6 ? null : sec
+  }
+  return live
 }
 
 /** A picked section: which lane + the section id inside it. */
@@ -1088,38 +1103,44 @@ function TimelineStrip({
                 width: '100%',
               }}
             >
-              {/* Base zone: everything before this lane's first section */}
-              {expanded && list.length > 0 && list[0].time > 0.01 ? (
+              {/* Base zone: everything before this lane's first section.
+                  Rendered in BOTH strip sizes — a base gap at the very
+                  start (a block dropped at 0:00.5 with nothing at 0:00) is
+                  exactly the "underlying default" a glance can't explain. */}
+              {list.length > 0 && list[0].time > 0.01 ? (
                 <div
                   className="absolute bottom-0 top-0 rounded-md border border-dashed border-zinc-700/80 bg-zinc-900/50"
                   style={{ left: '2px', width: `${Math.max(0, list[0].time * pxPerSec - 4)}px` }}
                 >
-                  <span className="absolute bottom-0.5 left-1.5 text-[9px] uppercase tracking-wide text-zinc-500">
-                    Base
-                  </span>
+                  {expanded ? (
+                    <span className="absolute bottom-0.5 left-1.5 text-[9px] uppercase tracking-wide text-zinc-500">
+                      Base
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
 
               {/* Base zones in the GAPS: after any early-ended block the
                   element hands back to the base look until the next block
                   (or the song's end) — the leftover territory gets a base
-                  zone too, so a gap is visible at a glance. */}
-              {expanded &&
-                list.map((gapSec, gi) => {
-                  const gapNaturalEnd =
-                    gi === list.length - 1 ? duration : list[gi + 1].time
-                  const gapEnd =
-                    gapSec.end != null ? Math.min(gapSec.end, gapNaturalEnd) : gapNaturalEnd
-                  if (gapEnd >= gapNaturalEnd - 0.01) return null
-                  return (
-                    <div
-                      key={`base-${gapSec.id}`}
-                      className="absolute bottom-0 top-0 rounded-md border border-dashed border-zinc-700/80 bg-zinc-900/50"
-                      style={{
-                        left: `${gapEnd * pxPerSec + 2}px`,
-                        width: `${Math.max(0, (gapNaturalEnd - gapEnd) * pxPerSec - 4)}px`,
-                      }}
-                    >
+                  zone too, so a gap is visible at a glance. Both strip
+                  sizes; the label rides the expanded strip only. */}
+              {list.map((gapSec, gi) => {
+                const gapNaturalEnd =
+                  gi === list.length - 1 ? duration : list[gi + 1].time
+                const gapEnd =
+                  gapSec.end != null ? Math.min(gapSec.end, gapNaturalEnd) : gapNaturalEnd
+                if (gapEnd >= gapNaturalEnd - 0.01) return null
+                return (
+                  <div
+                    key={`base-${gapSec.id}`}
+                    className="absolute bottom-0 top-0 rounded-md border border-dashed border-zinc-700/80 bg-zinc-900/50"
+                    style={{
+                      left: `${gapEnd * pxPerSec + 2}px`,
+                      width: `${Math.max(0, (gapNaturalEnd - gapEnd) * pxPerSec - 4)}px`,
+                    }}
+                  >
+                    {expanded ? (
                       <span
                         className={cn(
                           'absolute bottom-0.5 text-[9px] uppercase tracking-wide text-zinc-500',
@@ -1128,9 +1149,10 @@ function TimelineStrip({
                       >
                         Base
                       </span>
-                    </div>
-                  )
-                })}
+                    ) : null}
+                  </div>
+                )
+              })}
 
               {/* Blocks — drag the body to move (Alt drags a copy), drag an
                   edge to trim the hold within this lane, corner buttons
@@ -1148,6 +1170,22 @@ function TimelineStrip({
                 const isSelected = selected?.track === section && selected.id === sec.id
                 const live = liveRing && active[section] === sec.id
                 const palette = SECTION_BLOCK[section]
+                // Exact-time ties: the engine hands the moment to the LATER
+                // array entry and the earlier one goes inert until it moves
+                // — an invisible, silent landmine. Name it on both chips so
+                // a hover explains why "nothing changes" when one is edited.
+                const tiedLaterIdx = list.findIndex(
+                  (o, oi) => oi > i && Math.abs(o.time - sec.time) < 1e-9,
+                )
+                const tiedEarlierIdx = list.findIndex(
+                  (o, oi) => oi < i && Math.abs(o.time - sec.time) < 1e-9,
+                )
+                const tieNote =
+                  tiedLaterIdx >= 0
+                    ? ` — tied with "${list[tiedLaterIdx].name}" at the same start: only the later block plays until one of them moves`
+                    : tiedEarlierIdx >= 0
+                      ? ` — covering "${list[tiedEarlierIdx].name}", which is tied at the same start and plays nothing`
+                      : ''
                 return (
                   <div
                     key={sec.id}
@@ -1166,8 +1204,8 @@ function TimelineStrip({
                       data-cue-chip
                       role="button"
                       tabIndex={0}
-                      aria-label={`${TIMELINE_SECTION_LABELS[section]} section "${sec.name}" at ${formatTimeFine(sec.time)} — holds until ${formatTimeFine(effEnd)}${endedEarly ? ', the base look returns after and a gap opens before the next section' : ''}. Drag to move, drag an edge to trim, Enter selects and jumps.`}
-                      title={`${sec.name} — ${formatTimeFine(sec.time)} → ${formatTimeFine(effEnd)}${endedEarly ? ' · base look returns after' : ''}`}
+                      aria-label={`${TIMELINE_SECTION_LABELS[section]} section "${sec.name}" at ${formatTimeFine(sec.time)} — holds until ${formatTimeFine(effEnd)}${endedEarly ? ', the base look returns after and a gap opens before the next section' : ''}${tieNote}. Drag to move, drag an edge to trim, Enter selects and jumps.`}
+                      title={`${sec.name} — ${formatTimeFine(sec.time)} → ${formatTimeFine(effEnd)}${endedEarly ? ' · base look returns after' : ''}${tieNote}`}
                       onPointerDown={(e) => onBlockPointerDown(e, section, list, i)}
                       style={endedEarly ? { borderRightStyle: 'dashed' } : undefined}
                       onKeyDown={(e) => {
@@ -3323,14 +3361,21 @@ export function TimelineTab() {
     return Math.min(ctl?.getTime() ?? 0, Math.max(0, duration - 0.01))
   }
 
-  /** Capture ALL four tracks at the playhead — the full-look cue. */
+  /** Capture ALL four tracks at the playhead — the full-look cue. The
+   *  captured look is the one PLAYING at the playhead (live sections
+   *  overlaid on the panels' base), so "the current look" is literally
+   *  what the preview shows — a cue born while another block is live
+   *  holds THAT look, never the panels' hidden base. Moving the cue
+   *  anywhere (the beginning included) therefore follows the look it
+   *  was captured from. */
   const captureAllTracks = () => {
     const config = useStudioStore.getState().config
     const t = captureAt()
+    const live = applyLookTimeline(config, t)
     const name = `Cue ${totalCount + 1}`
     let firstId: SectionRef | null = null
     for (const section of TIMELINE_SECTION_ORDER) {
-      const sec = captureLookSection(config, section, name, t)
+      const sec = captureLookSection(live, section, name, t)
       addLookSection(section, sec)
       if (!firstId) firstId = { track: section, id: sec.id }
     }
@@ -3338,17 +3383,28 @@ export function TimelineTab() {
     if (!timeline.enabled) patchTimeline({ enabled: true })
     if (firstId) setSelected(firstId)
     setSeekSignal((s) => s + 1)
+    const playingNames = TIMELINE_SECTION_ORDER.map((s) => liveSectionAt(tracks[s], t)?.name ?? null)
+      .filter((n): n is string => !!n)
     toast.success(`${name} captured on all four tracks`, {
-      description: `Style, Color, Filters and Title card all switch at ${formatTimeFine(t)} — capture a single track below to move one element alone.`,
+      description:
+        playingNames.length > 0
+          ? `Holds the look playing at ${formatTimeFine(t)} — pulled from ${playingNames.join(' + ')}. The panels' dials stayed with the base look; Refresh re-captures from them.`
+          : `Style, Color, Filters and Title card all switch at ${formatTimeFine(t)} — capture a single track below to move one element alone.`,
     })
   }
 
-  /** Capture ONE track at the playhead — one element transitions alone. */
+  /** Capture ONE track at the playhead — one element transitions alone.
+   *  Captures the look PLAYING at the playhead: the live section's look
+   *  when one holds this track, the panels' base otherwise. A new item
+   *  always holds what the preview was showing at that moment, so moving
+   *  it anywhere (the beginning included) follows the look it was born
+   *  from — no hidden "underlying default" sneaks in underneath. */
   const captureOneTrack = (track: TimelineSection) => {
     const config = useStudioStore.getState().config
     const t = captureAt()
+    const liveSource = liveSectionAt(tracks[track], t)
     const sec = captureLookSection(
-      config,
+      applyLookTimeline(config, t),
       track,
       `${TIMELINE_SECTION_LABELS[track]} ${tracks[track].length + 1}`,
       t,
@@ -3358,7 +3414,9 @@ export function TimelineTab() {
     setSelected({ track, id: sec.id })
     setSeekSignal((s) => s + 1)
     toast.success(`${sec.name} captured`, {
-      description: `${TIMELINE_SECTION_LABELS[track]} switches at ${formatTimeFine(t)} — the other tracks keep playing untouched.`,
+      description: liveSource
+        ? `Holds the look playing at ${formatTimeFine(t)} — ${liveSource.name}'s look, not the panels' base dials. Refresh re-captures from the panels.`
+        : `${TIMELINE_SECTION_LABELS[track]} switches at ${formatTimeFine(t)} — the other tracks keep playing untouched.`,
     })
   }
 
@@ -3517,9 +3575,11 @@ export function TimelineTab() {
           its own timeline, plus the Background lane: place image changes
           along the song and pick how each one arrives (fade, slide, zoom,
           focus). On by default: nothing changes until a section, an
-          automation lane or a background cue lands on it. Capture one
-          track at the playhead to move just that element, or all four at
-          once. Hit Expand for the full editor.
+          automation lane or a background cue lands on it. Capture takes the
+          look PLAYING at the playhead — the preview's look, never a hidden
+          base — so a captured block follows that look wherever you move it.
+          Capture one track to move just that element, or all four at once.
+          Hit Expand for the full editor.
         </p>
 
         {/* NOW PLAYING — what each lane is showing under the playhead this
