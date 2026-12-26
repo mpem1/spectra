@@ -218,6 +218,187 @@ function sameActive(a: Record<TimelineSection, string | null>, b: Record<Timelin
   return TIMELINE_SECTION_ORDER.every((s) => a[s] === b[s])
 }
 
+/** Live-chip palette per lane — the readout names what's playing NOW. */
+const SECTION_NOW_CHIP: Record<TimelineSection, string> = {
+  style: 'border-emerald-400/60 bg-emerald-500/10 text-emerald-100 hover:border-emerald-300',
+  color: 'border-pink-400/60 bg-pink-500/10 text-pink-100 hover:border-pink-300',
+  filters: 'border-cyan-400/60 bg-cyan-500/10 text-cyan-100 hover:border-cyan-300',
+  lyrics: 'border-amber-400/60 bg-amber-500/10 text-amber-100 hover:border-amber-300',
+}
+const BG_NOW_CHIP = 'border-rose-400/60 bg-rose-500/10 text-rose-100 hover:border-rose-300'
+
+/**
+ * What the preview is playing THIS SECOND, one chip per lane. The strip
+ * shows the arrangement; this row answers the question the strip makes
+ * you squint at — "which block is live under the playhead right now?" —
+ * including the answer the strip can't draw: a lane sitting in a gap or
+ * before its first block is playing the BASE look. Clicking a chip
+ * selects that block (the same pick as clicking the block itself, minus
+ * the squint); a base chip is informational only — there's nothing to
+ * select. The Background chip follows the lane's own rule: it rests
+ * unless the background mode is Image.
+ */
+function NowPlayingRow({
+  tracks,
+  active,
+  bgCues,
+  bgActiveId,
+  bgModeOn,
+  timelineOn,
+  onSelect,
+  onSelectBg,
+}: {
+  tracks: Record<TimelineSection, LookSection[]>
+  active: Record<TimelineSection, string | null>
+  bgCues: BackgroundImageChange[]
+  bgActiveId: string | null
+  bgModeOn: boolean
+  timelineOn: boolean
+  onSelect: (ref: SectionRef) => void
+  onSelectBg: (id: string) => void
+}) {
+  return (
+    <div
+      className="space-y-1"
+      role="group"
+      aria-label="Now playing — what each lane is showing under the playhead right now"
+    >
+      <div className="flex items-center gap-1.5">
+        <span className="relative flex size-2" aria-hidden>
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-50" />
+          <span className="relative inline-flex size-2 rounded-full bg-emerald-400" />
+        </span>
+        <MicroLabel className="text-zinc-400">Now playing</MicroLabel>
+        {!timelineOn ? (
+          <span className="text-[10px] leading-none text-amber-300/80">
+            timeline off — the base look plays all the way through
+          </span>
+        ) : null}
+      </div>
+      <div className="grid grid-cols-5 gap-1.5">
+        {TIMELINE_SECTION_ORDER.map((section) => {
+          const liveId = timelineOn ? active[section] : null
+          const sec = liveId ? tracks[section].find((c) => c.id === liveId) ?? null : null
+          return (
+            <button
+              key={section}
+              type="button"
+              aria-label={
+                sec
+                  ? `Now playing on the ${TIMELINE_SECTION_LABELS[section]} lane: ${sec.name} — click to select it`
+                  : `The ${TIMELINE_SECTION_LABELS[section]} lane is playing the base look under the playhead`
+              }
+              title={
+                sec
+                  ? `Now playing: ${sec.name} — click to select this block`
+                  : 'Base look under the playhead — no block holds this lane at this moment'
+              }
+              onClick={sec ? () => onSelect({ track: section, id: sec.id }) : undefined}
+              disabled={!sec}
+              className={cn(
+                'flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-center transition-colors',
+                sec ? SECTION_NOW_CHIP[section] : 'border-dashed border-zinc-800 bg-zinc-950/50 text-zinc-500',
+                !sec && 'disabled:pointer-events-none',
+              )}
+            >
+              <span className="flex items-center gap-1 text-[8px] uppercase tracking-wide text-zinc-500">
+                <span
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    sec ? SECTION_DOT[section] : 'border border-zinc-600',
+                  )}
+                  aria-hidden
+                />
+                {TIMELINE_SECTION_LABELS[section]}
+              </span>
+              <span className="w-full truncate text-[10px] font-medium leading-none">
+                {sec ? sec.name : 'Base look'}
+              </span>
+            </button>
+          )
+        })}
+        {(() => {
+          const cue = bgModeOn && bgActiveId ? bgCues.find((c) => c.id === bgActiveId) ?? null : null
+          const resting = !bgModeOn
+          const label = resting ? 'Resting' : cue ? cue.name : 'Base image'
+          return (
+            <button
+              type="button"
+              aria-label={
+                resting
+                  ? 'The Background lane rests — it only plays when the background mode is Image'
+                  : cue
+                    ? `Now playing on the Background lane: ${cue.name} — click to select it`
+                    : 'The Background lane is showing the base image under the playhead'
+              }
+              title={
+                resting
+                  ? 'The Background lane rests unless the background mode is Image'
+                  : cue
+                    ? `Now playing: ${cue.name} — click to select this cue`
+                    : 'Base image under the playhead — no cue holds this lane at this moment'
+              }
+              onClick={cue ? () => onSelectBg(cue.id) : undefined}
+              disabled={!cue}
+              className={cn(
+                'flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-center transition-colors',
+                cue ? BG_NOW_CHIP : 'border-dashed border-zinc-800 bg-zinc-950/50 text-zinc-500',
+                !cue && 'disabled:pointer-events-none',
+              )}
+            >
+              <span className="flex items-center gap-1 text-[8px] uppercase tracking-wide text-zinc-500">
+                <span
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    cue ? BG_DOT : 'border border-zinc-600',
+                  )}
+                  aria-hidden
+                />
+                Background
+              </span>
+              <span className="w-full truncate text-[10px] font-medium leading-none">{label}</span>
+            </button>
+          )
+        })()}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The selected-block status box: answers "is THAT what's changing when I
+ * make adjustments?" in place. A section is a CAPTURED look — the panel
+ * dials always tune the base config, and a block only plays what was
+ * captured into it, so the bridge from "tweaked the dials" to "the block
+ * changed" is the editor's Refresh. The box names which side of that
+ * bridge the playhead is on right now.
+ */
+function SelectionLiveStatus({
+  isLive,
+  laneLiveName,
+  laneLabel,
+}: {
+  isLive: boolean
+  laneLiveName: string | null
+  laneLabel: string
+}) {
+  return (
+    <p
+      role="status"
+      className={cn(
+        'rounded-lg border px-2.5 py-2 text-[10px] leading-snug',
+        isLive
+          ? 'border-emerald-500/30 bg-emerald-500/[0.07] text-emerald-200/90'
+          : 'border-amber-500/30 bg-amber-500/[0.06] text-amber-200/80',
+      )}
+    >
+      {isLive
+        ? `Under the playhead — the preview is playing THIS block's look right now. Dial changes on the ${laneLabel} tab tune the base look, not this block: hit Refresh to pull your latest look into it.`
+        : `Not under the playhead — the preview is showing ${laneLiveName ? `\u201c${laneLiveName}\u201d` : 'the base look'} on this lane. Panel dials tune the base look, never this block: Refresh pulls your latest look into it, Jump moves the playhead here.`}
+    </p>
+  )
+}
+
 /* -------------------------------------------------------------------------- */
 /*                              the shared strip                              */
 /* -------------------------------------------------------------------------- */
@@ -819,6 +1000,9 @@ function TimelineStrip({
 
   /* --------------------------------- view ---------------------------------- */
 
+  // The Background lane's live state for its sticky label — a cue's
+  // picture is actually on screen (the lane rests otherwise).
+  const bgLaneLive = bgModeOn && !!bgActiveId && bgCues.some((c) => c.id === bgActiveId)
   const tickStep = pickTickStep(pxPerSec)
   const tickCount = Math.floor(duration / tickStep)
   const ticks: number[] = []
@@ -861,11 +1045,36 @@ function TimelineStrip({
         {/* One lane per element track */}
         {TIMELINE_SECTION_ORDER.map((section, laneIdx) => {
           const list = tracks[section]
+          // The lane's live state, straight from the active map (already
+          // gated by the master switch via liveRing): a held block lights
+          // the label's dot; a gap / pre-first-block / disabled timeline
+          // reads as base — hollow dot, muted text.
+          const laneLiveId = liveRing ? active[section] : null
+          const laneLive = !!laneLiveId && list.some((c) => c.id === laneLiveId)
           const laneLabel = (
             <span
               aria-hidden
-              className="absolute left-1 top-0.5 z-[25] rounded bg-zinc-950/80 px-1 text-[9px] font-medium uppercase tracking-wide text-zinc-500"
+              /* Sticky, not absolute — but ONLY in the expanded dialog: at
+                 zoom the lanes scroll sideways and a scrolled-off label
+                 can't tell you anything, so there the chip rides the
+                 strip's left edge. The compact strip never scrolls
+                 horizontally, and the mobile shell pins the preview +
+                 player as a sticky z-30 page header — a sticky label here
+                 would tie with that layer and paint OVER the pinned
+                 player, so compact keeps the plain absolute label (which
+                 the strip's own overflow-hidden clips). */
+              className={cn(
+                'pointer-events-none ml-1 inline-block whitespace-nowrap rounded px-1 text-[9px] font-medium uppercase tracking-wide',
+                expanded ? 'sticky left-1 top-0 z-30 bg-zinc-950/90' : 'absolute left-1 top-0.5 z-[25] bg-zinc-950/80',
+                laneLive ? 'text-zinc-100' : 'text-zinc-400',
+              )}
             >
+              <span
+                className={cn(
+                  'mr-1 inline-block size-1.5 rounded-full align-middle',
+                  laneLive ? cn('animate-pulse', SECTION_DOT[section]) : 'border border-zinc-600',
+                )}
+              />
               {TIMELINE_SECTION_LABELS[section]}
             </span>
           )
@@ -1024,15 +1233,33 @@ function TimelineStrip({
                           style={{ background: SECTION_HEX[section] }}
                         />
                       </div>
-                      <span
+                      <div
                         className={cn(
-                          'truncate font-medium leading-tight',
-                          expanded ? 'pr-4 text-[11px]' : 'text-[10px]',
+                          'flex min-w-0 items-center gap-1',
+                          expanded && 'pr-4',
                           expanded && isSelected && 'pr-16',
                         )}
                       >
-                        {sec.name}
-                      </span>
+                        <span
+                          className={cn(
+                            'truncate font-medium leading-tight',
+                            expanded ? 'text-[11px]' : 'text-[10px]',
+                          )}
+                        >
+                          {sec.name}
+                        </span>
+                        {/* The LIVE badge rides the name row — unlike the
+                            live ring it survives selection, so a selected
+                            block shows Editing (top-left) AND Live (here):
+                            editing target and under-the-playhead are two
+                            different facts and both stay visible. */}
+                        {expanded && live ? (
+                          <span className="flex shrink-0 items-center gap-0.5 rounded bg-zinc-950/85 px-1 py-px text-[8px] font-semibold uppercase tracking-wide text-emerald-300">
+                            <span className="size-1 animate-pulse rounded-full bg-emerald-400" aria-hidden />
+                            Live
+                          </span>
+                        ) : null}
+                      </div>
                       {expanded ? (
                         <span className="truncate text-[10px] tabular-nums leading-none opacity-70">
                           {formatTimeFine(sec.time)} → {formatTimeFine(effEnd)}
@@ -1102,8 +1329,22 @@ function TimelineStrip({
         >
           <span
             aria-hidden
-            className="absolute left-1 top-0.5 z-[25] rounded bg-zinc-950/80 px-1 text-[9px] font-medium uppercase tracking-wide text-zinc-500"
+            /* Same live-aware treatment as the look lanes — sticky in the
+               expanded dialog only (see the lane-label note above: the
+               compact strip sits under the mobile shell's sticky header,
+               where a sticky label would paint over the pinned player). */
+            className={cn(
+              'pointer-events-none ml-1 inline-block whitespace-nowrap rounded px-1 text-[9px] font-medium uppercase tracking-wide',
+              expanded ? 'sticky left-1 top-0 z-30 bg-zinc-950/90' : 'absolute left-1 top-0.5 z-[25] bg-zinc-950/80',
+              bgLaneLive ? 'text-zinc-100' : 'text-zinc-400',
+            )}
           >
+            <span
+              className={cn(
+                'mr-1 inline-block size-1.5 rounded-full align-middle',
+                bgLaneLive ? cn('animate-pulse', BG_DOT) : 'border border-zinc-600',
+              )}
+            />
             Background
           </span>
           {!bgModeOn && bgCues.length > 0 ? (
@@ -2903,6 +3144,17 @@ export function TimelineTab() {
       : selNaturalEnd
     : 0
   const selectedSpan = selSection ? Math.max(0, selectedEnd - selSection.time) : 0
+  // Is the SELECTED block the one playing under the playhead right now —
+  // and when not, what IS playing on its lane (the editors' status box
+  // names it, so "is that what's changing when I make adjustments?" has
+  // an in-place answer).
+  const selIsLive =
+    !!selSection && !!selTrack && timeline.enabled && active[selTrack] === selSection.id
+  const selLaneLiveName = selTrack
+    ? timeline.enabled && active[selTrack]
+      ? tracks[selTrack].find((c) => c.id === active[selTrack])?.name ?? null
+      : null
+    : null
 
   /* ------------------------------- transport ------------------------------- */
 
@@ -3270,6 +3522,20 @@ export function TimelineTab() {
           once. Hit Expand for the full editor.
         </p>
 
+        {/* NOW PLAYING — what each lane is showing under the playhead this
+            second (block name, or Base look in a gap). Click a chip to
+            select that block. */}
+        <NowPlayingRow
+          tracks={tracks}
+          active={active}
+          bgCues={bgCues}
+          bgActiveId={bgActiveId}
+          bgModeOn={bgModeOn}
+          timelineOn={timeline.enabled}
+          onSelect={selectSection}
+          onSelectBg={selectBg}
+        />
+
         {/* Capture all + clear */}
         <div className="grid grid-cols-[1fr_auto] gap-1.5">
           <button
@@ -3403,7 +3669,11 @@ export function TimelineTab() {
           {SNAP_STEP}s), drag its edges to trim the hold, Alt-drag to copy.
           A block's right edge ends its hold early — the base look returns
           and a gap opens until the next block on the lane (or the song's
-          end). Two blocks with a gap between them never have to touch.
+          end). Two blocks with a gap between them never have to touch. The
+          pulse ring marks what's playing under the playhead; clicking a
+          block only aims the editor below — the panel dials keep tuning the
+          base look, and Refresh (in the editor) pulls your latest look into
+          the selected block.
         </p>
 
         {totalCount === 0 ? (
@@ -3471,6 +3741,14 @@ export function TimelineTab() {
               </button>
             </div>
           </div>
+
+          {/* Is THIS what's changing when I make adjustments? — the status
+              box answers it in place (see SelectionLiveStatus). */}
+          <SelectionLiveStatus
+            isLive={selIsLive}
+            laneLiveName={selLaneLiveName}
+            laneLabel={TIMELINE_SECTION_LABELS[selTrack]}
+          />
 
           <div className="space-y-1">
             <MicroLabel>Name</MicroLabel>
@@ -3613,7 +3891,11 @@ export function TimelineTab() {
               and delete. Automation lanes drive dials like the
               perspective tilt over song time — they pop out into their own
               full-width editor from the Automation card below. Exports
-              switch on the exact same frames.
+              switch on the exact same frames. The Now playing row names
+              what each lane is playing this second; a block's Editing
+              badge means the editor below writes to it — dialing the
+              panels tunes the base look, and Refresh pulls that into the
+              selected block.
             </DialogDescription>
           </DialogHeader>
 
@@ -3743,6 +4025,11 @@ export function TimelineTab() {
                     aria-hidden
                   />
                   <span className="truncate font-semibold">Now editing: {selSection.name}</span>
+                  {selIsLive ? (
+                    <span className="shrink-0 rounded bg-emerald-500/15 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-emerald-300">
+                      live
+                    </span>
+                  ) : null}
                   <span className="shrink-0 tabular-nums text-zinc-400">
                     {formatTimeFine(selSection.time)} → {formatTimeFine(selectedEnd)}
                   </span>
@@ -3760,6 +4047,19 @@ export function TimelineTab() {
               </span>
             </div>
           </div>
+
+          {/* NOW PLAYING — the strip's live legenda, above the lanes: five
+              chips naming what each lane is playing this second. */}
+          <NowPlayingRow
+            tracks={tracks}
+            active={active}
+            bgCues={bgCues}
+            bgActiveId={bgActiveId}
+            bgModeOn={bgModeOn}
+            timelineOn={timeline.enabled}
+            onSelect={selectSection}
+            onSelectBg={selectBg}
+          />
 
           {/* The big strip */}
           <TimelineStrip
@@ -3912,6 +4212,14 @@ export function TimelineTab() {
                     </button>
                   </div>
                 </div>
+
+                {/* The same in-place answer the compact editor carries —
+                    this dialog is where the arranging actually happens. */}
+                <SelectionLiveStatus
+                  isLive={selIsLive}
+                  laneLiveName={selLaneLiveName}
+                  laneLabel={TIMELINE_SECTION_LABELS[selTrack]}
+                />
 
                 <input
                   type="text"
