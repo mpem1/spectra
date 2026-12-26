@@ -6,6 +6,8 @@ import {
   GRADIENT_PRESETS,
   resolveLayersConfig,
   type BackgroundConfig,
+  type BackgroundImageChange,
+  type BackgroundImageTransition,
   type DiscConfig,
   type ExportProgress,
   type ExportQuality,
@@ -131,6 +133,13 @@ type StudioState = {
 
   patchVisualizer: (partial: Partial<VisualizerConfig>) => void
   patchBackground: (partial: Partial<BackgroundConfig>) => void
+  /** The timeline's Background lane: add a scheduled image change
+   *  (inserted sorted by time) */
+  addBackgroundImageChange: (change: BackgroundImageChange) => void
+  /** Patch one scheduled image change (time edits re-sort the lane) */
+  patchBackgroundImageChange: (id: string, partial: Partial<Omit<BackgroundImageChange, 'id'>>) => void
+  /** Remove one scheduled image change */
+  removeBackgroundImageChange: (id: string) => void
   patchLyrics: (partial: Partial<LyricsConfig>) => void
   patchTitle: (partial: Partial<TitleConfig>) => void
   patchDisc: (partial: Partial<DiscConfig>) => void
@@ -353,6 +362,50 @@ function sortSections(sections: LookSection[]): LookSection[] {
   return [...sections].sort((a, b) => a.time - b.time)
 }
 
+/** The Background lane's transitions, the only values the renderer knows. */
+const BG_IMAGE_TRANSITIONS: BackgroundImageTransition[] = [
+  'fade',
+  'slide-left',
+  'slide-right',
+  'slide-up',
+  'slide-down',
+  'zoom',
+  'blur',
+]
+
+/** Defensive normalize for the timeline's Background cues arriving from
+ *  older saves / share links / IndexedDB: every field coerced to type,
+ *  garbage entries dropped, the list sorted ascending by time. An absent
+ *  or broken list is an EMPTY lane — the base picture then plays the
+ *  whole way through, exactly like before the feature existed. */
+function sanitizeBgImageChanges(input: unknown): BackgroundImageChange[] {
+  if (!Array.isArray(input)) return []
+  const out: BackgroundImageChange[] = []
+  for (const raw of input) {
+    if (typeof raw !== 'object' || raw === null) continue
+    const c = raw as Record<string, unknown>
+    if (typeof c.id !== 'string' || !c.id) continue
+    if (typeof c.imageSrc !== 'string') continue
+    const time = typeof c.time === 'number' && Number.isFinite(c.time) ? Math.max(0, c.time) : 0
+    const duration =
+      typeof c.duration === 'number' && Number.isFinite(c.duration)
+        ? Math.min(6, Math.max(0.1, c.duration))
+        : 0.6
+    const transition = BG_IMAGE_TRANSITIONS.includes(c.transition as BackgroundImageTransition)
+      ? (c.transition as BackgroundImageTransition)
+      : 'fade'
+    out.push({
+      id: c.id,
+      time,
+      imageSrc: c.imageSrc,
+      transition,
+      duration,
+      name: typeof c.name === 'string' && c.name.trim() ? c.name : 'Image change',
+    })
+  }
+  return out.sort((a, b) => a.time - b.time)
+}
+
 export const useStudioStore = create<StudioState>()((set, get) => ({
   config: structuredClone(DEFAULT_STUDIO_CONFIG),
   activeTab: 'style',
@@ -381,6 +434,46 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
   patchBackground: (partial) =>
     set((s) => ({
       config: { ...s.config, background: { ...s.config.background, ...partial } },
+    })),
+
+  // The Background lane's CRUD: the list stays sorted ascending by time
+  // on every write (the renderer scans it in order; the lane draws it
+  // left-to-right), so a retimed cue slides to its slot automatically.
+  addBackgroundImageChange: (change) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        background: {
+          ...s.config.background,
+          imageChanges: [...(s.config.background.imageChanges ?? []), change].sort(
+            (a, b) => a.time - b.time,
+          ),
+        },
+      },
+    })),
+
+  patchBackgroundImageChange: (id, partial) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        background: {
+          ...s.config.background,
+          imageChanges: (s.config.background.imageChanges ?? [])
+            .map((c) => (c.id === id ? { ...c, ...partial } : c))
+            .sort((a, b) => a.time - b.time),
+        },
+      },
+    })),
+
+  removeBackgroundImageChange: (id) =>
+    set((s) => ({
+      config: {
+        ...s.config,
+        background: {
+          ...s.config.background,
+          imageChanges: (s.config.background.imageChanges ?? []).filter((c) => c.id !== id),
+        },
+      },
     })),
 
   patchLyrics: (partial) =>
@@ -886,6 +979,10 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
                 ),
               }
             : {}),
+          // The timeline's Background lane: saves from before it carry no
+          // list (an empty lane), arrivals are coerced field-by-field and
+          // sorted — a broken entry never takes the background down.
+          imageChanges: sanitizeBgImageChanges(config.background?.imageChanges),
         },
         lyrics: { ...DEFAULT_STUDIO_CONFIG.lyrics, ...config.lyrics },
         title: {

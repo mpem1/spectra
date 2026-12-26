@@ -5,6 +5,8 @@ import {
   CalendarClock,
   Copy,
   Crosshair,
+  ImagePlus,
+  Images,
   Link2,
   Link2Off,
   Maximize2,
@@ -20,7 +22,14 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { AutomationKeyframe, AutomationLane, LookSection, TimelineSection } from '@/lib/visualizer/types'
+import type {
+  AutomationKeyframe,
+  AutomationLane,
+  BackgroundImageChange,
+  BackgroundImageTransition,
+  LookSection,
+  TimelineSection,
+} from '@/lib/visualizer/types'
 import {
   captureLookSection,
   freeSectionTime,
@@ -57,7 +66,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
-import { MicroLabel, formatTime, sectionShell } from '@/components/studio/controls'
+import { MicroLabel, formatTime, sectionShell, ImageDropzone, SliderRow } from '@/components/studio/controls'
 import { cn } from '@/lib/utils'
 
 /** Demo fallback while no track is loaded — matches the preview's clock. */
@@ -106,7 +115,9 @@ const SECTION_BLOCK: Record<TimelineSection, { base: string; selected: string; l
   },
 }
 
-/** Lane geometry (px): ruler strip then four lanes of blocks. */
+/** Lane geometry (px): ruler strip then five lanes of blocks (the four
+ *  element tracks + the Background lane). */
+const LANE_COUNT = 5
 const LANE_GEOMETRY = {
   compact: { ruler: 14, laneH: 22, gap: 2 },
   expanded: { ruler: 20, laneH: 48, gap: 4 },
@@ -131,6 +142,38 @@ function formatTimeFine(seconds: number): string {
   const s = Math.floor(seconds)
   const d = Math.floor((seconds - s) * 10)
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}.${d}`
+}
+
+/** The Background lane's own identity — rose, matching the Background
+ *  section's accent everywhere else in the editor. */
+const BG_DOT = 'bg-rose-400'
+const BG_HEX = '#fb7185'
+const BG_BLOCK = {
+  base: 'border-rose-400/40 bg-rose-500/10 text-rose-100/90 hover:border-rose-300/70',
+  selected: 'border-rose-300 bg-rose-400/25 text-rose-50 shadow-[0_0_0_2px_rgba(251,113,133,0.4)]',
+  liveRing: 'ring-2 ring-rose-300/70',
+}
+
+/** The transitions a Background cue can ride in on — the same set the
+ *  renderer implements (one easing, song-time pure). */
+const BG_TRANSITIONS: { id: BackgroundImageTransition; label: string; hint: string }[] = [
+  { id: 'fade', label: 'Fade', hint: 'crossfade' },
+  { id: 'slide-left', label: 'Slide left', hint: 'pushes out left' },
+  { id: 'slide-right', label: 'Slide right', hint: 'pushes out right' },
+  { id: 'slide-up', label: 'Slide up', hint: 'pushes out upward' },
+  { id: 'slide-down', label: 'Slide down', hint: 'pushes out downward' },
+  { id: 'zoom', label: 'Zoom in', hint: 'settles from a push' },
+  { id: 'blur', label: 'Focus', hint: 'pulls into focus' },
+]
+
+/** Read a File into a data URL (for the canvas + project persistence). */
+function fileToDataUrl(file: File, kind = 'image'): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error(`Could not read the ${kind} file`))
+    reader.readAsDataURL(file)
+  })
 }
 
 function clampTime(t: number, duration: number): number {
@@ -186,6 +229,18 @@ interface StripProps {
   onDuplicate: (track: TimelineSection, section: LookSection, at?: number) => string | null
   /** Delete a section by track + id (the corner trash button on blocks). */
   onDelete: (track: TimelineSection, id: string) => void
+  /* ---- the Background lane (scheduled image changes) ---- */
+  bgCues: BackgroundImageChange[]
+  bgSelectedId: string | null
+  /** The cue whose picture is on screen right now (last cue at/before the playhead). */
+  bgActiveId: string | null
+  /** True while the Background mode is 'image' — the lane's cues render
+   *  dimmed otherwise (the renderer leaves them dormant). */
+  bgModeOn: boolean
+  onSelectBg: (id: string | null) => void
+  onBgPatch: (id: string, partial: Partial<Omit<BackgroundImageChange, 'id'>>) => void
+  onBgDelete: (id: string) => void
+  onBgActiveChange: (id: string | null) => void
 }
 
 /** One block gesture in flight. */
@@ -208,6 +263,16 @@ interface DragState {
    *  block so a body drag moves the WHOLE block (the end rides the same
    *  delta). Null = the end does not move with this gesture. */
   endAtStart: number | null
+}
+
+/** One Background-cue gesture in flight: retime the cue ('time') or
+ *  stretch its transition window ('dur'). */
+interface BgDragState {
+  id: string
+  mode: 'time' | 'dur'
+  startX: number
+  startTime: number
+  startDur: number
 }
 
 /** How far the WHOLE arrangement may slide before something leaves the
@@ -261,17 +326,26 @@ function TimelineStrip({
   onActiveChange,
   onDuplicate,
   onDelete,
+  bgCues,
+  bgSelectedId,
+  bgActiveId,
+  bgModeOn,
+  onSelectBg,
+  onBgPatch,
+  onBgDelete,
+  onBgActiveChange,
 }: StripProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
   const playheadRef = useRef<HTMLDivElement | null>(null)
   const bubbleRef = useRef<HTMLSpanElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
+  const bgDragRef = useRef<BgDragState | null>(null)
   const [viewW, setViewW] = useState(320)
 
   const expanded = variant === 'expanded'
   const geom = LANE_GEOMETRY[variant]
-  const contentH = geom.ruler + 4 * (geom.laneH + geom.gap) - geom.gap
+  const contentH = geom.ruler + LANE_COUNT * (geom.laneH + geom.gap) - geom.gap
   const contentW = expanded ? Math.max(viewW, viewW * zoom) : viewW
   const pxPerSec = contentW / Math.max(0.1, duration)
   const pxPerSecRef = useRef(pxPerSec)
@@ -287,6 +361,14 @@ function TimelineStrip({
   useEffect(() => {
     activeRef.current = active
   }, [active])
+  const bgCuesRef = useRef(bgCues)
+  useEffect(() => {
+    bgCuesRef.current = bgCues
+  }, [bgCues])
+  const bgActiveRef = useRef(bgActiveId)
+  useEffect(() => {
+    bgActiveRef.current = bgActiveId
+  }, [bgActiveId])
 
   /* ------------------------- measurement + rAF clock ----------------------- */
 
@@ -327,6 +409,18 @@ function TimelineStrip({
         activeRef.current = act
         onActiveChange(act)
       }
+      // The Background lane's live cue: the last image change at or before
+      // the playhead — its picture is the one on screen (state only changes
+      // when the playhead crosses a cue time).
+      const cues = bgCuesRef.current
+      let bgAct: string | null = null
+      for (let i = 0; i < cues.length; i++) {
+        if (cues[i].time <= t + 1e-6) bgAct = cues[i].id
+      }
+      if (bgAct !== bgActiveRef.current) {
+        bgActiveRef.current = bgAct
+        onBgActiveChange(bgAct)
+      }
       // While playing, keep the playhead inside the visible viewport.
       if (expanded && ctl?.isPlaying() && scrollRef.current) {
         const el = scrollRef.current
@@ -337,7 +431,7 @@ function TimelineStrip({
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [expanded, onActiveChange])
+  }, [expanded, onActiveChange, onBgActiveChange])
 
   // Zoom changes re-anchor at the playhead, so zooming dives into where you
   // are. viewW rides along so the anchor also re-runs once the container has
@@ -498,6 +592,48 @@ function TimelineStrip({
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onUp)
+  }
+
+  // The Background lane's gestures — the same window-listener pattern, two
+  // modes: the chip's BODY retimes the cue (snapped like every block), its
+  // RIGHT edge stretches the transition window (0.1–6 s, the colored span
+  // the chip draws). Neither gesture touches the look tracks.
+  const beginBgDrag = (state: BgDragState) => {
+    bgDragRef.current = state
+    const onMove = (ev: PointerEvent) => {
+      const drag = bgDragRef.current
+      if (!drag) return
+      const dx = (ev.clientX - drag.startX) / pxPerSecRef.current
+      if (drag.mode === 'time') {
+        let t = drag.startTime + dx
+        if (snap) t = Math.round(t / SNAP_STEP) * SNAP_STEP
+        onBgPatch(drag.id, { time: clampTime(t, duration) })
+      } else {
+        onBgPatch(drag.id, { duration: Math.min(6, Math.max(0.1, drag.startDur + dx)) })
+      }
+    }
+    const onUp = () => {
+      bgDragRef.current = null
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const onBgChipPointerDown = (e: React.PointerEvent, cue: BackgroundImageChange) => {
+    e.stopPropagation()
+    onSelectBg(cue.id)
+    beginBgDrag({ id: cue.id, mode: 'time', startX: e.clientX, startTime: cue.time, startDur: cue.duration })
+  }
+
+  const onBgEdgePointerDown = (e: React.PointerEvent, cue: BackgroundImageChange) => {
+    e.stopPropagation()
+    e.preventDefault()
+    onSelectBg(cue.id)
+    beginBgDrag({ id: cue.id, mode: 'dur', startX: e.clientX, startTime: cue.time, startDur: cue.duration })
   }
 
   // Dragging the block's BODY moves the section along its whole lane —
@@ -671,15 +807,15 @@ function TimelineStrip({
     <div
       ref={scrollRef}
       role="group"
-      aria-label="Look timeline lanes — one lane per element track. Click or drag to scrub, drag a block to move it (all lanes together while linked), drag a block's left edge to retime it and its right edge to end the hold early — the base look returns and a gap opens until the next block or the song's end. Alt-drag or the corner buttons duplicate or delete"
+      aria-label="Look timeline lanes — four element tracks plus the Background image lane. Click or drag to scrub, drag a block to move it (all lanes together while linked), drag a block's left edge to retime it and its right edge to end the hold early — the base look returns and a gap opens until the next block or the song's end. Background cues drag to retime, their right edge stretches the transition. Alt-drag or the corner buttons duplicate or delete"
       onPointerDown={onStripPointerDown}
       className={cn(
         'cursor-crosshair select-none rounded-lg border border-zinc-800 bg-zinc-950/70',
         expanded
           ? 'slim-scrollbar shrink-0 overflow-x-auto overflow-y-hidden sm:flex-1'
-          : 'relative h-[112px] overflow-hidden',
+          : 'relative overflow-hidden',
       )}
-      style={expanded ? { minHeight: contentH + 16 } : undefined}
+      style={expanded ? { minHeight: contentH + 16 } : { height: `${contentH + 2}px` }}
     >
       <div
         ref={contentRef}
@@ -917,6 +1053,140 @@ function TimelineStrip({
             </div>
           )
         })}
+
+        {/* The Background lane — scheduled image changes with transitions.
+            A cue is a point event plus a transition window: the chip's body
+            drags to retime, its right edge stretches the transition, and
+            the chip spans the swap (so the lane reads like the look tracks:
+            colored span = what is happening to the picture there). */}
+        <div
+          className="absolute left-0"
+          style={{
+            top: `${laneTop(variant, 4)}px`,
+            height: `${geom.laneH}px`,
+            width: '100%',
+          }}
+        >
+          <span
+            aria-hidden
+            className="absolute left-1 top-0.5 z-[25] rounded bg-zinc-950/80 px-1 text-[9px] font-medium uppercase tracking-wide text-zinc-500"
+          >
+            Background
+          </span>
+          {!bgModeOn && bgCues.length > 0 ? (
+            <span
+              aria-hidden
+              className="absolute right-2 top-0.5 z-[25] rounded bg-zinc-950/80 px-1 text-[9px] text-zinc-600"
+            >
+              cues apply when the Background mode is Image
+            </span>
+          ) : null}
+          {bgCues.map((cue, i) => {
+            const isSelected = bgSelectedId === cue.id
+            const live = bgModeOn && bgActiveId === cue.id
+            const w = Math.max(expanded ? 72 : 14, cue.duration * pxPerSec)
+            const empty = !cue.imageSrc
+            return (
+              <div
+                key={cue.id}
+                className="group absolute bottom-0 top-0"
+                style={{
+                  left: `${cue.time * pxPerSec}px`,
+                  width: `calc(${w}px - 4px)`,
+                  minWidth: expanded ? '72px' : '14px',
+                  zIndex: isSelected ? 26 : live ? 15 : 10 + i,
+                }}
+              >
+                <div
+                  data-cue-chip
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Background image change "${cue.name}" at ${formatTimeFine(cue.time)} — ${BG_TRANSITIONS.find((t) => t.id === cue.transition)?.label ?? cue.transition} over ${cue.duration.toFixed(1)}s. Drag to retime, drag the right edge to stretch the transition, Enter selects and jumps.`}
+                  title={`${cue.name} — ${formatTimeFine(cue.time)} · ${BG_TRANSITIONS.find((t) => t.id === cue.transition)?.label ?? cue.transition} ${cue.duration.toFixed(1)}s`}
+                  onPointerDown={(e) => onBgChipPointerDown(e, cue)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter') return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    onSelectBg(cue.id)
+                    onSeek(cue.time)
+                  }}
+                  className={cn(
+                    'relative flex h-full cursor-grab flex-col justify-center overflow-hidden rounded-md border px-2 py-0.5 text-left transition-colors touch-none active:cursor-grabbing',
+                    expanded ? 'gap-0' : 'flex-row items-center gap-1.5',
+                    isSelected ? BG_BLOCK.selected : BG_BLOCK.base,
+                    live && !isSelected && BG_BLOCK.liveRing,
+                    !bgModeOn && 'opacity-50',
+                  )}
+                >
+                  {expanded && isSelected ? (
+                    <span className="absolute left-2 top-1 z-30 flex items-center gap-1 rounded bg-zinc-950/85 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-zinc-100">
+                      <PencilLine className="size-2.5" aria-hidden />
+                      Editing
+                    </span>
+                  ) : null}
+                  {/* The right edge stretches the transition window —
+                      the chip's width IS the swap's length on the lane. */}
+                  <div
+                    aria-hidden
+                    onPointerDown={(e) => onBgEdgePointerDown(e, cue)}
+                    className="absolute inset-y-0 right-0 flex cursor-ew-resize items-center justify-end"
+                    style={{ width: expanded ? '12px' : '10px' }}
+                  >
+                    <span
+                      className="h-[55%] w-1 rounded-full opacity-30 transition-opacity group-hover:opacity-90"
+                      style={{ background: BG_HEX }}
+                    />
+                  </div>
+                  {expanded ? (
+                    <span className="flex items-center gap-1.5 pr-4">
+                      <span
+                        className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded border border-rose-300/30 bg-zinc-950/60"
+                        aria-hidden
+                      >
+                        {cue.imageSrc ? (
+                          <img src={cue.imageSrc} alt="" className="size-full object-cover" />
+                        ) : (
+                          <Images className="size-3 text-rose-300/70" />
+                        )}
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate text-[11px] font-medium leading-tight">
+                          {empty ? 'Pick an image' : cue.name}
+                        </span>
+                        <span className="truncate text-[10px] tabular-nums leading-none opacity-70">
+                          {formatTimeFine(cue.time)} · {BG_TRANSITIONS.find((t) => t.id === cue.transition)?.label ?? cue.transition} {cue.duration.toFixed(1)}s
+                        </span>
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-[9px] tabular-nums leading-none opacity-70">
+                      {formatTimeFine(cue.time)}
+                    </span>
+                  )}
+                </div>
+                {expanded ? (
+                  <button
+                    type="button"
+                    aria-label={`Delete background image change ${cue.name}`}
+                    title="Delete this image change"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onBgDelete(cue.id)
+                    }}
+                    className={cn(
+                      'absolute right-1 top-1 z-10 flex size-7 items-center justify-center rounded-md border border-zinc-950/40 bg-zinc-950/85 text-rose-300 transition-colors hover:border-rose-400 hover:bg-rose-500/25 hover:text-rose-200',
+                      isSelected ? 'opacity-90' : 'opacity-60 group-hover:opacity-100',
+                    )}
+                  >
+                    <Trash2 className="size-4" aria-hidden />
+                  </button>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
 
         {/* Playhead + time bubble */}
         <div
@@ -2234,6 +2504,256 @@ function AutomationSection({ duration }: { duration: number }) {
 }
 
 /* -------------------------------------------------------------------------- */
+/*                          the background cue editor                         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One Background lane cue: the picture it swaps in, the moment it starts,
+ * how the new picture arrives (the seven transitions the renderer
+ * implements) and how long the swap takes. Rendered wherever the cue is
+ * being edited — the sidebar card (compact) and the expanded dialog —
+ * with the rose accent the Background section carries everywhere else.
+ */
+function BackgroundCueEditor({
+  cue,
+  duration,
+  bgModeOn,
+  onPatch,
+  onRemove,
+}: {
+  cue: BackgroundImageChange
+  duration: number
+  /** True while the Background mode is 'image' — otherwise the cue rests
+   *  (still fully editable; the hint explains when it plays). */
+  bgModeOn: boolean
+  onPatch: (partial: Partial<Omit<BackgroundImageChange, 'id'>>) => void
+  onRemove: () => void
+}) {
+  const fileRef = useRef<HTMLInputElement | null>(null)
+
+  const pickFile = async (file: File | undefined | null) => {
+    if (!file) return
+    if (file.type === 'image/gif') {
+      toast.error('GIFs play through the Video background mode', {
+        description: 'Pick a still image (PNG, JPG, WebP, AVIF) for the cue.',
+      })
+      return
+    }
+    if (!file.type.startsWith('image/')) {
+      toast.error('That file is not an image', {
+        description: 'The cue needs a still picture — PNG, JPG, WebP or AVIF.',
+      })
+      return
+    }
+    try {
+      const imageSrc = await fileToDataUrl(file)
+      onPatch({ imageSrc })
+      toast.success('Picture loaded into the cue')
+    } catch {
+      toast.error('Could not read that file')
+    }
+  }
+
+  const nudge = (dt: number) => onPatch({ time: clampTime(cue.time + dt, duration) })
+
+  return (
+    <section
+      className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3"
+      aria-label="Background image change editor"
+    >
+      <div className="flex h-5 items-center justify-between">
+        <div className="flex items-center gap-1.5">
+          <span className={cn('size-2 rounded-full', BG_DOT)} aria-hidden />
+          <MicroLabel className="text-zinc-400">Background image</MicroLabel>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="Jump the playhead to this image change"
+            onClick={() => {
+              const ctl = getPreviewControls()
+              if (ctl) ctl.seek(clampTime(cue.time, duration))
+            }}
+            className="flex h-7 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+          >
+            <Crosshair className="size-3" aria-hidden />
+            Jump
+          </button>
+          <button
+            type="button"
+            aria-label="Delete this image change"
+            onClick={onRemove}
+            className="flex h-7 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-rose-400/80 transition-colors hover:border-rose-500/60 hover:text-rose-300"
+          >
+            <Trash2 className="size-3.5" aria-hidden />
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <MicroLabel>Name</MicroLabel>
+        <input
+          type="text"
+          value={cue.name}
+          aria-label="Image change name"
+          onChange={(e) => onPatch({ name: e.target.value })}
+          className="h-9 w-full rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-sm text-zinc-200 outline-none focus:border-rose-500/60"
+        />
+      </div>
+
+      {/* The cue's picture */}
+      <div className="space-y-1">
+        <MicroLabel>Picture</MicroLabel>
+        {cue.imageSrc ? (
+          <div className="flex items-center gap-2">
+            <img
+              src={cue.imageSrc}
+              alt="The picture this cue swaps in"
+              className="h-16 w-28 shrink-0 rounded-md border border-zinc-800 object-cover"
+            />
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                aria-label="Replace this cue's picture"
+                onClick={() => fileRef.current?.click()}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[11px] text-zinc-300 transition-colors hover:border-rose-500/60 hover:text-rose-200"
+              >
+                <ImagePlus className="size-3.5" aria-hidden />
+                Replace
+              </button>
+              <button
+                type="button"
+                aria-label="Remove this cue's picture — the cue holds the previous picture until a new one is picked"
+                onClick={() => onPatch({ imageSrc: '' })}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[11px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+              >
+                <Trash2 className="size-3.5" aria-hidden />
+                Remove
+              </button>
+            </div>
+          </div>
+        ) : (
+          <ImageDropzone
+            label="Choose the image"
+            hint="PNG · JPG · WebP · AVIF"
+            accent="rose"
+            ariaLabel="Choose the image this cue swaps in"
+            onClick={() => fileRef.current?.click()}
+          />
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          hidden
+          accept="image/png,image/jpeg,image/webp,image/avif"
+          aria-label="Background cue image file"
+          onChange={(e) => {
+            void pickFile(e.target.files?.[0])
+            e.target.value = ''
+          }}
+        />
+      </div>
+
+      {/* Starts at + nudges + playhead */}
+      <div className="space-y-1">
+        <MicroLabel>Starts at</MicroLabel>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            type="number"
+            min={0}
+            max={duration}
+            step={0.1}
+            value={Number(cue.time.toFixed(2))}
+            aria-label="Image change start time in seconds"
+            onChange={(e) => {
+              const v = Number(e.target.value)
+              if (Number.isFinite(v)) onPatch({ time: clampTime(v, duration) })
+            }}
+            className="h-9 w-24 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-sm tabular-nums text-zinc-200 outline-none focus:border-rose-500/60"
+          />
+          {[-1, -0.1, 0.1, 1].map((dt) => (
+            <button
+              key={dt}
+              type="button"
+              aria-label={`Move the image change ${Math.abs(dt)} seconds ${dt < 0 ? 'earlier' : 'later'}`}
+              onClick={() => nudge(dt)}
+              className="h-8 rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 text-[10px] tabular-nums text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+            >
+              {dt < 0 ? '−' : '+'}
+              {Math.abs(dt) < 1 ? '0.1' : '1'}s
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="Set this image change to the current playhead"
+            onClick={() => {
+              const ctl = getPreviewControls()
+              onPatch({ time: clampTime(ctl?.getTime() ?? cue.time, duration) })
+            }}
+            className="flex h-8 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[10px] text-zinc-400 transition-colors hover:border-rose-500/60 hover:text-rose-300"
+          >
+            <Crosshair className="size-3" aria-hidden />
+            At playhead
+          </button>
+        </div>
+      </div>
+
+      {/* The transition picker */}
+      <div className="space-y-1">
+        <MicroLabel>Transition</MicroLabel>
+        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="How the new picture arrives">
+          {BG_TRANSITIONS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-label={`${t.label} transition — ${t.hint}`}
+              aria-pressed={cue.transition === t.id}
+              title={t.hint}
+              onClick={() => onPatch({ transition: t.id })}
+              className={cn(
+                'h-8 rounded-md border text-[11px] transition-colors',
+                cue.transition === t.id
+                  ? 'border-rose-400 bg-rose-500/20 font-semibold text-rose-200'
+                  : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200',
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* The swap's length */}
+      <SliderRow
+        label="Transition length"
+        value={cue.duration}
+        min={0.1}
+        max={6}
+        step={0.1}
+        onChange={(v) => onPatch({ duration: v })}
+        format={(v) => `${v.toFixed(1)}s`}
+      />
+      <p className="text-[10px] leading-snug text-zinc-600">
+        The swap runs {cue.duration.toFixed(1)}s from{' '}
+        {formatTimeFine(cue.time)} and settles at{' '}
+        {formatTimeFine(cue.time + cue.duration)} — the previous picture
+        {cue.transition === 'fade' || cue.transition === 'zoom' || cue.transition === 'blur'
+          ? ' stays put underneath while the new one arrives over it.'
+          : ' pushes out as the new one slides in.'}
+      </p>
+
+      {!bgModeOn ? (
+        <p className="rounded-lg border border-rose-500/30 bg-rose-500/[0.06] px-2.5 py-2 text-[10px] leading-snug text-rose-200/80">
+          The Background mode is not Image right now — this cue (and the
+          whole lane) rests until the Background mode is Image again.
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
 /*                                   the tab                                  */
 /* -------------------------------------------------------------------------- */
 
@@ -2248,15 +2768,22 @@ function AutomationSection({ duration }: { duration: number }) {
  */
 export function TimelineTab() {
   const timeline = useStudioStore((s) => s.config.timeline)
+  const background = useStudioStore((s) => s.config.background)
   const audioMeta = useStudioStore((s) => s.audioMeta)
   const patchTimeline = useStudioStore((s) => s.patchTimeline)
+  const patchBackground = useStudioStore((s) => s.patchBackground)
   const addLookSection = useStudioStore((s) => s.addLookSection)
   const patchLookSection = useStudioStore((s) => s.patchLookSection)
   const removeLookSection = useStudioStore((s) => s.removeLookSection)
   const shiftLookTimeline = useStudioStore((s) => s.shiftLookTimeline)
+  const addBackgroundImageChange = useStudioStore((s) => s.addBackgroundImageChange)
+  const patchBackgroundImageChange = useStudioStore((s) => s.patchBackgroundImageChange)
+  const removeBackgroundImageChange = useStudioStore((s) => s.removeBackgroundImageChange)
 
   const [selected, setSelected] = useState<SectionRef | null>(null)
+  const [bgSelectedId, setBgSelectedId] = useState<string | null>(null)
   const [active, setActive] = useState<Record<TimelineSection, string | null>>(EMPTY_ACTIVE)
+  const [bgActiveId, setBgActiveId] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [snap, setSnap] = useState(true)
@@ -2266,6 +2793,9 @@ export function TimelineTab() {
   const duration = audioMeta?.duration && audioMeta.duration > 0.5 ? audioMeta.duration : FALLBACK_DURATION
   const tracks = timeline.tracks
   const linked = timeline.linkTracks
+  const bgCues = useMemo(() => background.imageChanges ?? [], [background.imageChanges])
+  const bgModeOn = background.mode === 'image'
+  const bgSelected = bgSelectedId ? bgCues.find((c) => c.id === bgSelectedId) ?? null : null
   const totalCount = TIMELINE_SECTION_ORDER.reduce((n, s) => n + tracks[s].length, 0)
   const selTrack = selected?.track ?? null
   const selSection = selected ? tracks[selected.track].find((c) => c.id === selected.id) ?? null : null
@@ -2388,6 +2918,64 @@ export function TimelineTab() {
     [removeLookSection],
   )
 
+  /* ----------------------- the Background image lane ----------------------- */
+
+  const patchBgCue = useCallback(
+    (id: string, partial: Partial<Omit<BackgroundImageChange, 'id'>>) => {
+      patchBackgroundImageChange(id, partial)
+    },
+    [patchBackgroundImageChange],
+  )
+
+  const deleteBgCue = useCallback(
+    (id: string) => {
+      removeBackgroundImageChange(id)
+      setBgSelectedId((prev) => (prev === id ? null : prev))
+    },
+    [removeBackgroundImageChange],
+  )
+
+  // One editor at a time: picking a look section closes the background
+  // cue editor and vice versa (the strip chips, the section list and the
+  // keyboard shelf all route through these two).
+  const selectSection = useCallback((ref: SectionRef | null) => {
+    setSelected(ref)
+    if (ref) setBgSelectedId(null)
+  }, [])
+
+  const selectBg = useCallback((id: string | null) => {
+    setBgSelectedId(id)
+    if (id) setSelected(null)
+  }, [])
+
+  /** Place a background image change at the playhead. The cue is born
+   *  holding the CURRENT background picture (nothing jumps on screen —
+   *  the swap happens when the editor picks the new image), and adding
+   *  the first cue arms the Image mode if another mode was active — a
+   *  background image change IS an image background. */
+  const addBackgroundCue = () => {
+    const t = captureAt()
+    const bg = useStudioStore.getState().config.background
+    const cue: BackgroundImageChange = {
+      id: newSectionId(),
+      time: t,
+      imageSrc: bg.mode === 'image' ? bg.imageSrc : '',
+      transition: 'fade',
+      duration: 0.6,
+      name: `Image ${bgCues.length + 1}`,
+    }
+    if (bg.mode !== 'image') patchBackground({ mode: 'image' })
+    addBackgroundImageChange(cue)
+    setBgSelectedId(cue.id)
+    setSeekSignal((s) => s + 1)
+    toast.success(`${cue.name} placed at ${formatTimeFine(t)}`, {
+      description:
+        bg.mode === 'image' && bg.imageSrc
+          ? 'It holds the current picture for now — open the editor below and pick the image this cue swaps in.'
+          : 'Pick the picture this cue swaps in from the editor below.',
+    })
+  }
+
   /* -------------------------------- actions -------------------------------- */
 
   const captureAt = () => {
@@ -2490,6 +3078,25 @@ export function TimelineTab() {
     ) {
       return
     }
+    // The Background cue's keys (before the section shelf — only one editor
+    // is live at a time): Delete removes the cue, arrows nudge its time.
+    if (bgSelected) {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        e.stopPropagation()
+        removeBackgroundImageChange(bgSelected.id)
+        setBgSelectedId(null)
+        return
+      }
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      e.preventDefault()
+      e.stopPropagation()
+      const dt = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1)
+      patchBackgroundImageChange(bgSelected.id, {
+        time: clampTime(bgSelected.time + dt, duration),
+      })
+      return
+    }
     if (!selSection || !selTrack) return
     // stopPropagation keeps the preview's window-level handlers out (they
     // listen on window, which fires AFTER React's root listener —
@@ -2538,7 +3145,7 @@ export function TimelineTab() {
 
   return (
     <div className="space-y-4">
-      <section className={sectionShell('amber', undefined, timeline.enabled && totalCount > 0)}>
+      <section className={sectionShell('amber', undefined, (timeline.enabled && totalCount > 0) || bgCues.length > 0)}>
         <div className="flex h-7 items-center justify-between">
           <div className="flex items-center gap-2">
             <CalendarClock className="size-3.5 text-amber-500" aria-hidden />
@@ -2562,11 +3169,13 @@ export function TimelineTab() {
           </div>
         </div>
         <p className="text-[11px] leading-snug text-zinc-600">
-          Four tracks — Style, Color, Filters, Title card — each with its
-          own timeline. On by default: nothing changes until a section or
-          an automation lane lands on it. Capture one track at the playhead
-          to move just that element, or all four at once. Hit Expand for
-          the full editor.
+          Four look tracks — Style, Color, Filters, Title card — each with
+          its own timeline, plus the Background lane: place image changes
+          along the song and pick how each one arrives (fade, slide, zoom,
+          focus). On by default: nothing changes until a section, an
+          automation lane or a background cue lands on it. Capture one
+          track at the playhead to move just that element, or all four at
+          once. Hit Expand for the full editor.
         </p>
 
         {/* Capture all + clear */}
@@ -2616,8 +3225,9 @@ export function TimelineTab() {
           </AlertDialog>
         </div>
 
-        {/* Per-track quick capture — one element at a time */}
-        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Capture one track at the playhead">
+        {/* Per-track quick capture — one element at a time (the fifth button
+            places a background image change at the playhead) */}
+        <div className="grid grid-cols-5 gap-1.5" role="group" aria-label="Capture one track at the playhead">
           {TIMELINE_SECTION_ORDER.map((section) => (
             <button
               key={section}
@@ -2631,6 +3241,16 @@ export function TimelineTab() {
               {TIMELINE_SECTION_LABELS[section]}
             </button>
           ))}
+          <button
+            type="button"
+            aria-label="Place a background image change at the playhead"
+            title="Background image change at the playhead — the picture swaps with a transition"
+            onClick={addBackgroundCue}
+            className="flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950/70 text-[10px] text-zinc-400 transition-colors hover:border-rose-500/60 hover:text-rose-200"
+          >
+            <span className={cn('size-2 rounded-full', BG_DOT)} aria-hidden />
+            Background
+          </button>
         </div>
 
         {/* Link the lanes — move all four together or each on its own */}
@@ -2669,13 +3289,21 @@ export function TimelineTab() {
           liveRing={timeline.enabled}
           seekSignal={seekSignal}
           onSeek={seekTo}
-          onSelect={setSelected}
+          onSelect={selectSection}
           onSectionPatch={onSectionPatch}
           onShiftAll={onShiftAll}
           linked={timeline.linkTracks}
           onActiveChange={setActive}
           onDuplicate={duplicateSection}
           onDelete={deleteSection}
+          bgCues={bgCues}
+          bgSelectedId={bgSelectedId}
+          bgActiveId={bgActiveId}
+          bgModeOn={bgModeOn}
+          onSelectBg={selectBg}
+          onBgPatch={patchBgCue}
+          onBgDelete={deleteBgCue}
+          onBgActiveChange={setBgActiveId}
         />
 
         <p className="text-[10px] leading-snug text-zinc-600">
@@ -2838,6 +3466,17 @@ export function TimelineTab() {
         </section>
       ) : null}
 
+      {/* Background cue editor (compact) — the rose lane's picked cue */}
+      {bgSelected ? (
+        <BackgroundCueEditor
+          cue={bgSelected}
+          duration={duration}
+          bgModeOn={bgModeOn}
+          onPatch={(partial) => patchBgCue(bgSelected.id, partial)}
+          onRemove={() => deleteBgCue(bgSelected.id)}
+        />
+      ) : null}
+
       {/* Automation lanes — keyframe-driven dials (perspective direction /
           depth and the rest of the Style sliders) over song time */}
       <AutomationSection duration={duration} />
@@ -2862,15 +3501,18 @@ export function TimelineTab() {
               Arrange looks along the song
             </DialogTitle>
             <DialogDescription className="text-xs text-zinc-500">
-              Four lanes, four independent timelines: each block switches ONLY
+              Four look lanes, four independent timelines: each block switches ONLY
               its own element (Style / Color / Filters / the title card) from
               its start until the next block on the same lane — so one
               element can transition alone. ANY block can end early: drag its
               right edge in and the base look returns from that moment,
-              opening a gap until the next block (or the song&apos;s end). Link
-              the lanes to move all four together, unlink to move one;
-              Alt-drag duplicates, the corner buttons duplicate and delete.
-              Automation lanes drive dials like the
+              opening a gap until the next block (or the song&apos;s end). The
+              rose Background lane schedules image swaps: drag a cue to
+              retime it, drag its right edge to stretch the transition, and
+              pick the picture + transition in the editor below. Link
+              the lanes to move all four look tracks together, unlink to
+              move one; Alt-drag duplicates, the corner buttons duplicate
+              and delete. Automation lanes drive dials like the
               perspective tilt over song time — they pop out into their own
               full-width editor from the Automation card below. Exports
               switch on the exact same frames.
@@ -2903,6 +3545,16 @@ export function TimelineTab() {
                   {TIMELINE_SECTION_LABELS[section]}
                 </button>
               ))}
+              <button
+                type="button"
+                aria-label="Place a background image change at the playhead"
+                title="Background image change at the playhead — the picture swaps with a transition"
+                onClick={addBackgroundCue}
+                className="flex h-9 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950/70 px-2 text-[11px] text-zinc-400 transition-colors hover:border-rose-500/60 hover:text-rose-200"
+              >
+                <span className={cn('size-2 rounded-full', BG_DOT)} aria-hidden />
+                Background
+              </button>
             </div>
 
             <button
@@ -3023,13 +3675,21 @@ export function TimelineTab() {
             liveRing={timeline.enabled}
             seekSignal={seekSignal}
             onSeek={seekTo}
-            onSelect={setSelected}
+            onSelect={selectSection}
             onSectionPatch={onSectionPatch}
             onShiftAll={onShiftAll}
             linked={timeline.linkTracks}
             onActiveChange={setActive}
             onDuplicate={duplicateSection}
             onDelete={deleteSection}
+            bgCues={bgCues}
+            bgSelectedId={bgSelectedId}
+            bgActiveId={bgActiveId}
+            bgModeOn={bgModeOn}
+            onSelectBg={selectBg}
+            onBgPatch={patchBgCue}
+            onBgDelete={deleteBgCue}
+            onBgActiveChange={setBgActiveId}
           />
 
           {/* Legend + shortcuts */}
@@ -3044,6 +3704,10 @@ export function TimelineTab() {
                 {TIMELINE_SECTION_LABELS[s]} lane
               </span>
             ))}
+            <span className="flex items-center gap-1">
+              <span className={cn('size-2 rounded-full', BG_DOT)} aria-hidden />
+              Background lane
+            </span>
             <span className="ml-auto hidden md:inline">
               Drag block edges to trim · a block&apos;s right edge ends its
               hold early (gap to the next) · Alt-drag copies (unlink first)
@@ -3079,7 +3743,7 @@ export function TimelineTab() {
                         role="listitem"
                         aria-label={`${TIMELINE_SECTION_LABELS[track]} section ${sec.name} at ${formatTimeFine(sec.time)} — select and jump`}
                         onClick={() => {
-                          setSelected({ track, id: sec.id })
+                          selectSection({ track, id: sec.id })
                           seekTo(sec.time)
                         }}
                         className={cn(
@@ -3307,6 +3971,17 @@ export function TimelineTab() {
               </p>
             </div>
           </div>
+
+          {/* Background cue editor (expanded) — the rose lane's picked cue */}
+          {bgSelected ? (
+            <BackgroundCueEditor
+              cue={bgSelected}
+              duration={duration}
+              bgModeOn={bgModeOn}
+              onPatch={(partial) => patchBgCue(bgSelected.id, partial)}
+              onRemove={() => deleteBgCue(bgSelected.id)}
+            />
+          ) : null}
         </DialogContent>
       </Dialog>
     </div>

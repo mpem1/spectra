@@ -1004,33 +1004,103 @@ function drawBackground(
     // filter) — in the live preview AND in every export path.
     ctx.fillStyle = '#0a0a0a'
     ctx.fillRect(0, 0, W, H)
-    const img = getBackgroundImage(bg.imageSrc)
-    if (img) {
-      // Cover-fit base scale, then user zoom/pan/flip/blur (shared with the
-      // video/GIF background), then the zoom motion's push + focus drift,
-      // then the shade fader on top.
-      drawMediaCover(
-        ctx,
-        img,
-        img.naturalWidth,
-        img.naturalHeight,
-        bg,
-        W,
-        H,
-        S,
-        beat,
-        frame.time,
-        motion,
-      )
-      // Shade fader — darkens the photo so the visualizer pops.
-      const shade = clamp01(bg.shade ?? 0)
-      if (shade > 0) {
-        ctx.fillStyle = `rgba(0, 0, 0, ${shade})`
-        ctx.fillRect(0, 0, W, H)
+    /* ---- the Background lane: scheduled image changes ----
+     * The timeline's Background cue list hands the picture along the
+     * song: the FIRST cue transitions from the base image (the
+     * Background tab's own upload), each later cue from the previous
+     * cue's image. Resolution is a pure function of frame.time (song
+     * time — the same clock the look timeline and the lyrics ride), so
+     * the preview, the scrub and every export frame land on the exact
+     * same picture. During a cue's transition window the PREVIOUS
+     * picture keeps playing the stage (the shared pan / zoom / beat /
+     * zoom-motion transforms — one background stage, two pictures),
+     * while the new picture arrives with its picked transition:
+     * fade = crossfade, zoom = settles from a 1.22× push, blur = pulls
+     * into focus, slides = a true push (old exits one way, new enters
+     * from the other, the seam never gaps at cover-fit). An image that
+     * is still decoding just doesn't draw yet — the previous picture
+     * holds the stage until it's ready (no dark flash). */
+    const changes = [...(bg.imageChanges ?? [])].sort((a, b) => a.time - b.time)
+    let active: (typeof changes)[number] | null = null
+    let activeIdx = -1
+    for (let i = 0; i < changes.length; i++) {
+      if (changes[i].time <= frame.time + 1e-6) {
+        active = changes[i]
+        activeIdx = i
       }
     }
-    // Image still decoding — the base fill above is the dark fallback;
-    // the next frame picks the image up.
+    // One stage, many pictures: a shared draw for any image in the chain,
+    // with per-call overrides for the transitions (pan offset as a canvas
+    // fraction, extra scale, extra blur on top of the dial, draw alpha).
+    // Everything else — cover-fit, user zoom/pan/flip, media blur, beat
+    // bounce/shake/blur, the zoom motion — is the stage's own state and
+    // rides every picture identically.
+    const drawLayer = (
+      src: string,
+      o?: { dx?: number; dy?: number; scaleMul?: number; alpha?: number; blurAdd?: number },
+    ): void => {
+      const img = getBackgroundImage(src)
+      if (!img) return
+      const overridden =
+        o && ((o.dx ?? 0) !== 0 || (o.dy ?? 0) !== 0 || o.scaleMul !== undefined || o.blurAdd)
+      const layerBg = overridden
+        ? {
+            ...bg,
+            x: bg.x + (o?.dx ?? 0),
+            y: bg.y + (o?.dy ?? 0),
+            scale: bg.scale * (o?.scaleMul ?? 1),
+            // drawMediaCover maps blur 0..1 → up to 40px·S; the transition's
+            // extra blur rides the same dial space (0.9 ≈ 36px at e = 0).
+            blur: Math.min(1, bg.blur + (o?.blurAdd ?? 0)),
+          }
+        : bg
+      if (o?.alpha !== undefined) {
+        ctx.save()
+        ctx.globalAlpha = clamp01(o.alpha)
+        drawMediaCover(ctx, img, img.naturalWidth, img.naturalHeight, layerBg, W, H, S, beat, frame.time, motion)
+        ctx.restore()
+      } else {
+        drawMediaCover(ctx, img, img.naturalWidth, img.naturalHeight, layerBg, W, H, S, beat, frame.time, motion)
+      }
+    }
+    if (!active) {
+      // The base picture — exactly the plain image background as always.
+      drawLayer(bg.imageSrc)
+    } else {
+      const prevSrc = activeIdx > 0 ? changes[activeIdx - 1].imageSrc : bg.imageSrc
+      // Smoothstep — one easing for every transition (fast ramp mid-way,
+      // soft landings at both ends).
+      const p = clamp01((frame.time - active.time) / Math.max(0.05, active.duration))
+      const e = p * p * (3 - 2 * p)
+      const tr = active.transition
+      if (e >= 1) {
+        drawLayer(active.imageSrc)
+      } else if (tr === 'slide-left' || tr === 'slide-right' || tr === 'slide-up' || tr === 'slide-down') {
+        // The push: both pictures translate together so the seam between
+        // them sweeps across the frame — cover-fit means no gap ever opens.
+        const oldDx = tr === 'slide-left' ? -e : tr === 'slide-right' ? e : 0
+        const oldDy = tr === 'slide-up' ? -e : tr === 'slide-down' ? e : 0
+        const newDx = tr === 'slide-left' ? 1 - e : tr === 'slide-right' ? -(1 - e) : 0
+        const newDy = tr === 'slide-up' ? 1 - e : tr === 'slide-down' ? -(1 - e) : 0
+        drawLayer(prevSrc, { dx: oldDx, dy: oldDy })
+        drawLayer(active.imageSrc, { dx: newDx, dy: newDy })
+      } else {
+        // The overlays: the previous picture stays put underneath while
+        // the new one arrives over it.
+        drawLayer(prevSrc)
+        if (tr === 'zoom') drawLayer(active.imageSrc, { alpha: e, scaleMul: 1 + (1 - e) * 0.22 })
+        else if (tr === 'blur') drawLayer(active.imageSrc, { alpha: e, blurAdd: (1 - e) * 0.9 })
+        else drawLayer(active.imageSrc, { alpha: e })
+      }
+    }
+    // Shade fader — darkens the photo so the visualizer pops.
+    const shade = clamp01(bg.shade ?? 0)
+    if (shade > 0) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${shade})`
+      ctx.fillRect(0, 0, W, H)
+    }
+    // A picture still decoding (base or cue) simply doesn't draw yet —
+    // the dark base above shows and the next frame picks it up.
   } else if (bg.mode === 'video') {
     // Animated background — looping muted video, or a GIF decoded into
     // deterministic frames. Both use the same cover-fit media transform as

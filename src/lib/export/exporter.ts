@@ -280,6 +280,19 @@ async function prepareExportAssets(
       onNotice?.('Background image could not be loaded — exporting with a dark background.')
     }
   }
+  // The timeline's Background lane: every scheduled picture must be
+  // decoded before frame 0 too — a cue's transition reads its image
+  // synchronously mid-render, and a miss would hold the previous
+  // picture past the cue (the preview's decode-late look, frozen
+  // into the export).
+  for (const change of config.background.imageChanges ?? []) {
+    if (!change.imageSrc) continue
+    try {
+      await loadBackgroundImage(change.imageSrc)
+    } catch {
+      onNotice?.('A timeline background image could not be loaded — its cue keeps the previous picture.')
+    }
+  }
   if (config.disc?.enabled && config.disc.imageSrc) {
     try {
       await loadBackgroundImage(config.disc.imageSrc)

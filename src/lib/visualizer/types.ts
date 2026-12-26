@@ -533,6 +533,41 @@ export interface VisualizerConfig {
 
 export type BackgroundMode = 'solid' | 'gradient' | 'transparent' | 'image' | 'video'
 
+/** How a timeline image cue brings its new picture in (Background lane).
+ *  Every read is a pure function of song time, so the live preview, the
+ *  scrub and every export frame land on the exact same picture. */
+export type BackgroundImageTransition =
+  | 'fade'
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up'
+  | 'slide-down'
+  | 'zoom'
+  | 'blur'
+
+/** One scheduled background image change on the timeline: at `time`
+ *  seconds the current picture hands over to this cue's image over
+ *  `duration` seconds using the picked transition. The FIRST cue
+ *  transitions from the Background tab's own image (the base picture);
+ *  each later cue transitions from the previous cue's picture, so the
+ *  lane is a chain of pictures along the song. Cues apply when the
+ *  background mode is 'image' — in every other mode the lane rests
+ *  (dormant, kept for when the user switches back). */
+export interface BackgroundImageChange {
+  id: string
+  /** Song time the transition INTO this image starts, seconds */
+  time: number
+  /** The image shown from this cue onward (data URL, cached by the same
+   *  background-image cache the base picture uses) */
+  imageSrc: string
+  /** How the new picture arrives */
+  transition: BackgroundImageTransition
+  /** Transition length in seconds (0.1..6) */
+  duration: number
+  /** Lane chip label */
+  name: string
+}
+
 export interface BackgroundConfig {
   mode: BackgroundMode
   /** Solid color (used when mode = solid) */
@@ -637,6 +672,10 @@ export interface BackgroundConfig {
    *  randomized 50–150% of it so the timing never falls into a rhythm.
    *  Deterministic, so exports replay the exact flicker times. */
   flickerInterval: number
+  /** The Background lane's scheduled image changes (the timeline feature).
+   *  Sorted ascending by time (the store keeps the order); optional so
+   *  saves from before the lane read as an empty list everywhere. */
+  imageChanges?: BackgroundImageChange[]
 }
 
 /* ----------------------------------- Lyrics ---------------------------------- */
@@ -3678,6 +3717,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
     flickerInterval: 2.5,
     // The background video's own sound stays muted until the user opts in.
     videoAudio: false,
+    // No scheduled image changes until the timeline's Background lane gets one.
+    imageChanges: [],
   },
   lyrics: {
     enabled: false,
