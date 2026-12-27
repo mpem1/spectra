@@ -4505,19 +4505,11 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   const grainAmt = clamp(cfg.tubeGrain ?? 0.1, 0, 0.5)
 
   // The rays' spectrum (the light styles' smoothed sampler — idle sculpt
-  // included), then level / bass read off the same bands so every element
-  // moves as one stage.
+  // included); level reads off the same bands to steer the ring's glow.
   const bands = lightBands('tube', rays, frame, sens, 3.1 + t * (0.2 + speed * 0.6) * 0.35)
   let sum = 0
-  let bsum = 0
-  const bn = Math.max(1, Math.round(rays * 0.22))
-  for (let i = 0; i < rays; i++) {
-    const b = bands[i] ?? 0
-    sum += b
-    if (i < bn) bsum += b
-  }
+  for (let i = 0; i < rays; i++) sum += bands[i] ?? 0
   const level = clamp01(sum / rays)
-  const bass = clamp01((bsum / bn) * 1.15)
 
   // The ring's brightness rides a smoothed level (stamp-guarded like the
   // bands, so the invert stencil's second run reads the same pulse).
@@ -4530,12 +4522,15 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   }
   const glowLevel = ps.glow
 
-  // Geometry — the ring centers on the canvas, its radius breathing with
-  // the bass (the reference's pulse to every beat) — subtly, like the
-  // portal: the whole-stage pump is not the reaction the user wants.
+  // Geometry — the ring centers on the canvas at a FIXED radius (the size
+  // dial, nothing else). The bass/level scale pump is gone: it read as the
+  // WHOLE visual bouncing with the beat (the user: "i dont like how you
+  // tube and portal whole visual bounces with the beat still") — the size
+  // is not the reaction; the reaction lives in the ring's own fracture and
+  // the ray dots' band responses (pass 2 / pass 3).
   const cx = W / 2
   const cy = H / 2
-  const R = Math.min(W, H) * 0.335 * sizeK * (1 + bass * 0.05 + level * 0.025)
+  const R = Math.min(W, H) * 0.335 * sizeK
   const tubeW = Math.max(3, R * 0.062) * thickK
   const TAU = Math.PI * 2
 
@@ -4865,6 +4860,8 @@ function circularRampRGB(
  * same config + frame → same pixels in preview and export.
  */
 const portalPulseState = new Map<string, { stamp: number; glow: number }>()
+/** The ring-closure smoother's per-frame state (see drawPortalStyle). */
+const portalCloseState = new Map<string, { stamp: number; close: number }>()
 
 function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
   const { width: W, height: H } = rc
@@ -4890,20 +4887,12 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const grainAmt = clamp(cfg.portalGrain ?? 0.1, 0, 0.5)
 
   // The wall's spectrum (the light styles' smoothed sampler — idle sculpt
-  // included), then level / bass read off the same bands so every element
-  // moves as one stage.
+  // included); level reads off the same bands to steer the ring's glow.
   const bands = lightBands('portal', 48, frame, sens, 2.4 + t * (0.2 + speed * 0.6) * 0.3)
   const bn = bands.length
   let sum = 0
-  let bsum = 0
-  const bnLow = Math.max(1, Math.round(bn * 0.22))
-  for (let i = 0; i < bn; i++) {
-    const b = bands[i] ?? 0
-    sum += b
-    if (i < bnLow) bsum += b
-  }
+  for (let i = 0; i < bn; i++) sum += bands[i] ?? 0
   const level = clamp01(sum / bn)
-  const bass = clamp01((bsum / bnLow) * 1.15)
 
   // The mouth ring's brightness rides a smoothed level (stamp-guarded like
   // the bands — the invert stencil's second run reads the same pulse).
@@ -4918,24 +4907,41 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
 
   // Geometry — the vanishing point sits on the canvas center; the ring is
   // near frame-filling like the reference (its diameter ≈ the canvas
-  // height), breathing only SUBTLY with the bass and level. The user
-  // rejected the whole-stage pump ("i dont want it to move forward like
-  // that by default") — the size is not the reaction; the reaction is the
-  // ring's arcs sliding towards each other to COMPLETE the circle on the
-  // beat (pass 3).
+  // height) at a FIXED radius (the size dial, nothing else). Both scale
+  // couplings are gone — the subtle bass/level pump still read as the
+  // WHOLE visual bouncing with the beat (the user: "i dont like how you
+  // tube and portal whole visual bounces with the beat still") — the size
+  // is not the reaction; the reaction is the ring's arcs sliding towards
+  // each other to COMPLETE the circle on the beat (pass 3).
   const cx = W / 2
   const cy = H / 2
-  const R = Math.min(W, H) * 0.38 * sizeK * (1 + bass * 0.055 + level * 0.02)
+  const R = Math.min(W, H) * 0.38 * sizeK
   const tubeW = Math.max(3, R * 0.058) * thickK
   const TAU = Math.PI * 2
 
   // The kick — the app's own onset detector on the clean sub channel (the
   // same one the tube ring's fracture rides): a real low-end SLAM pulls
   // the mouth ring's four arcs towards each other until they touch — a
-  // seamless full circle — then the cuts ease back open (hold 0.3s, then
-  // a 0.25s linear release — the reference's beat strobe). State lives per
-  // canvas + key; a time regression (seek / loop restart) resets it.
-  const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'portalRing').env
+  // seamless full circle — then the cuts ease back open (a short hold,
+  // then the detector's 0.25s linear release — short enough that a
+  // four-on-the-floor pattern breathes open between kicks). State lives
+  // per canvas + key; a time regression (seek / loop restart) resets it.
+  const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.26, 'portalRing').env
+  // The completion motion gets a ~70ms exponential attack of its own: the
+  // kick env SNAPS to 1 on the fire frame, and an instant snap would read
+  // as a strobe, not as the arcs SLIDING towards each other. The smoother
+  // is stamp-guarded like the pulse state (the invert stencil's second run
+  // in the same frame must read the same closure, not a second step); the
+  // release rides the env's own linear fall back down through the same
+  // curve, so the cuts ease open again.
+  let cs = portalCloseState.get('portal')
+  if (!cs || cs.stamp !== t) {
+    const prev = cs ?? { stamp: NaN, close: 0 }
+    const dt = Number.isFinite(prev.stamp) ? clamp(t - prev.stamp, 0.001, 0.1) : 0.016
+    cs = { stamp: t, close: prev.close + (beat - prev.close) * (1 - Math.exp(-dt / 0.07)) }
+    portalCloseState.set('portal', cs)
+  }
+  const close = cs.close
 
   /* ---- colors ----
    * The tube's circular ramp, three sources, one orientation format — a
@@ -5132,15 +5138,19 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
    * the waists and blaze with the beat (the drop frames' white-hot side
    * bloom). */
   const arcRot = t * 0.22 * (0.3 + speed)
-  // The completion gesture — the cuts are WIDE by default (the video's
-  // quiet frames: stacked broken arcs; the old gate mixed glowLevel into
-  // the max, so loud passages kept the circle closed and the beat had
-  // nothing left to do). The overall level only tightens the resting gap
-  // a touch; the BEAT pulls every cut's ends towards each other until
-  // they meet — a seamless full circle through the 0.3s slam (a −0.006
-  // bias lets the quarters overlap past a hairline seam), then easing
-  // back open on the release.
-  const gapAng = (0.165 - 0.05 * glowLevel) * Math.pow(1 - beat, 1.6)
+  // The completion gesture — the ring rests BROKEN into four arcs (wide
+  // fixed cuts — the video's quiet frames' stacked arcs) and the BEAT is
+  // the only thing that closes it: the smoothed closure (see the kick
+  // block) pulls both ends of every cut towards each other, the ends
+  // ACCELERATING as they approach (the 1.6 power — slow departure, fast
+  // meet) until they touch at a seamless full circle through the slam (a
+  // −0.006 closed bias lets the quarters overlap past a hairline seam),
+  // then the cuts ease back open on the release. The resting width is
+  // FIXED — no level mixing (the old gate let loud passages pre-close the
+  // circle, and the beat had nothing left to do).
+  const GAP_REST = 0.3 // rad of cut on EACH end — a ~34° gap per cut
+  const GAP_CLOSED = -0.006
+  const edge = GAP_CLOSED + (GAP_REST - GAP_CLOSED) * Math.pow(1 - close, 1.6)
   const ringA = 0.22 + 0.78 * Math.pow(glowLevel, 1.2)
   const waistBlaze = 0.3 + 0.7 * Math.max(beat, glowLevel * 0.5)
   // the conic ramp: u=0 at the TOP (start angle −π/2, sweeping clockwise
@@ -5161,9 +5171,9 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     ctx.lineWidth = Math.max(1, tubeW * wK)
     ctx.strokeStyle = ringGradient(hot, ringA * aK, waistHot)
     // the four arcs between the gaps — each gap center drifts with the
-    // clock, the cuts wide by default and CLOSED on the kick; the −0.006
-    // bias overlaps the quarters past a hairline seam when they meet
-    const edge = gapAng * 1.5 - 0.006
+    // clock, the cuts resting wide and sliding CLOSED on the kick (see
+    // edge above); the −0.006 closed bias overlaps the quarters past a
+    // hairline seam when they meet
     for (let q = 0; q < 4; q++) {
       const gc = arcRot + q * (Math.PI / 2)
       ctx.beginPath()
