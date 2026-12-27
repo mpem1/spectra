@@ -4535,13 +4535,21 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   const TAU = Math.PI * 2
 
   // The beat — the app's own kick-onset detector (the same one the
-  // background zoom flicker rides) listening to the clean sub channel: a
+  // background zoom flicker rides) listening to the clean sub channel,
+  // paced by the Sensitivity dial (same mapping as the portal ring): a
   // real low-end SLAM fires the envelope (hold 0.3s, then a 0.25s linear
   // release — the reference's arc strobe holds the beat), while sustained
   // bass and the idle sculpt's hum never fire (their level is flat — no
   // rise, no fracture, the ring stays whole). State lives per canvas + key,
   // and a time regression (seek / loop restart) resets it.
-  const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'tubeRing').env
+  const beat = flipGateKick(
+    ctx,
+    clamp01(frame.sub),
+    frame.time,
+    clamp01((cfg.sensitivity ?? 1.2) / 2.2),
+    0.3,
+    'tubeRing',
+  ).env
 
   /* ---- colors ----
    * The circular ramp, three sources, one orientation format — a pole at
@@ -4881,13 +4889,20 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const sizeK = clamp(cfg.portalSize ?? 1, 0.55, 1.35)
   const grainAmt = clamp(cfg.portalGrain ?? 0.1, 0, 0.5)
 
-  // AUDIO CONTRACT — the user pinned it down after the level pump and
-  // then the level→glow coupling both read as unwanted reactions ("why
-  // is it still just getting brighter with the music"): the ONLY thing
-  // in this style that listens to the music is the ring's kick detector
-  // below. No spectrum bands, no level smoother — every brightness is a
-  // fixed constant and every motion except the ring closure rides the
-  // clock.
+  // AUDIO CONTRACT — the user pinned it down after the level pump, the
+  // level→glow coupling and the spectrum combs all read as unwanted
+  // reactions ("why is it still just getting brighter with the music", "i
+  // just want it to have the 4 areas of broken circle to expand toward
+  // eachother with the beat"): the ONLY thing in this style that listens
+  // to the music is the ring's kick detector below — and the ONLY change
+  // it drives is the arc geometry (the cuts sliding closed), never any
+  // brightness. No spectrum bands, no level smoother — every brightness
+  // is a fixed constant and every motion except the ring closure rides
+  // the clock. The SENSITIVITY dial (0.1..3) paces the detector itself:
+  // mapped onto its 0..1 strictness curve (the 1.2 default lands on the
+  // historical hard-coded 0.55), so the dial finally does something on
+  // this style — lower = only true slams close the circle, higher = every
+  // hit does.
   const cx = W / 2
   const cy = H / 2
   const R = Math.min(W, H) * 0.38 * sizeK
@@ -4895,25 +4910,41 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const TAU = Math.PI * 2
 
   // The kick — the app's own onset detector on the clean sub channel (the
-  // same one the tube ring's fracture rides): a real low-end SLAM pulls
-  // the mouth ring's four arcs towards each other until they touch — a
-  // seamless full circle — then the cuts ease back open (a short hold,
-  // then the detector's 0.25s linear release — short enough that a
-  // four-on-the-floor pattern breathes open between kicks). State lives
-  // per canvas + key; a time regression (seek / loop restart) resets it.
-  const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.26, 'portalRing').env
-  // The completion motion gets a ~70ms exponential attack of its own: the
+  // same one the tube ring's fracture rides), paced by the Sensitivity
+  // dial (see the audio contract): a real low-end SLAM pulls the mouth
+  // ring's four arcs towards each other until they touch — a seamless
+  // full circle — then the cuts ease back open. The envelope is SHORT on
+  // purpose (0.14s hold, then a 0.2s release): on four-on-the-floor music
+  // a kick lands every ~0.5s, and the old 0.26s+0.25s envelope was still
+  // ~90% open when the next kick arrived — the circle SAT complete and
+  // nothing visibly moved (the user: "you not having the proper part i
+  // want moving you are only moving the part i dont care whether or not
+  // it moves"). Short enough that the broken circle re-opens between
+  // every kick and the four arcs read expanding toward each other per
+  // beat. State lives per canvas + key; a time regression (seek / loop
+  // restart) resets it.
+  const beat = flipGateKick(
+    ctx,
+    clamp01(frame.sub),
+    frame.time,
+    clamp01((cfg.sensitivity ?? 1.2) / 2.2),
+    0.14,
+    'portalRing',
+    0.2,
+  ).env
+  // The completion motion gets a ~50ms exponential attack of its own: the
   // kick env SNAPS to 1 on the fire frame, and an instant snap would read
   // as a strobe, not as the arcs SLIDING towards each other. The smoother
   // is stamp-guarded (the invert stencil's second run in the same frame
   // must read the same closure, not a second step); the release rides the
   // env's own linear fall back down through the same curve, so the cuts
-  // ease open again.
+  // ease open again and the resting broken circle is back before the
+  // next kick.
   let cs = portalCloseState.get('portal')
   if (!cs || cs.stamp !== t) {
     const prev = cs ?? { stamp: NaN, close: 0 }
     const dt = Number.isFinite(prev.stamp) ? clamp(t - prev.stamp, 0.001, 0.1) : 0.016
-    cs = { stamp: t, close: prev.close + (beat - prev.close) * (1 - Math.exp(-dt / 0.07)) }
+    cs = { stamp: t, close: prev.close + (beat - prev.close) * (1 - Math.exp(-dt / 0.05)) }
     portalCloseState.set('portal', cs)
   }
   const close = cs.close
@@ -5112,9 +5143,10 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
    * ends of each cut TOWARDS EACH OTHER until they meet — a seamless full
    * circle at the slam, held, then easing back open (the user: "the
    * circular lines moving towards eachother to complete the circle with
-   * the beat"); the round caps soften every cut; extra hot stops whiten
-   * the waists and blaze with the beat (the drop frames' white-hot side
-   * bloom). */
+   * the beat"); the round caps soften every cut; the waist stops keep
+   * their pale sheen at a FIXED blend — nothing in this pass brightens
+   * with the music (see the audio contract), the beat only moves the
+   * cuts. */
   const arcRot = t * 0.22 * (0.3 + speed)
   // The completion gesture — the ring rests BROKEN into four arcs (wide
   // fixed cuts — the video's quiet frames' stacked arcs) and the BEAT is
@@ -5126,15 +5158,16 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   // then the cuts ease back open on the release. The resting width is
   // FIXED — no level mixing (the old gate let loud passages pre-close the
   // circle, and the beat had nothing left to do).
-  const GAP_REST = 0.3 // rad of cut on EACH end — a ~34° gap per cut
+  const GAP_REST = 0.34 // rad of cut on EACH end — a ~39° gap per cut
   const GAP_CLOSED = -0.006
   const edge = GAP_CLOSED + (GAP_REST - GAP_CLOSED) * Math.pow(1 - close, 1.6)
-  // Fixed brightness — no level coupling (the user: "why is it still just
-  // getting brighter with the music"). The waists flare ONLY with the
-  // closure itself: the whitening is the completion gesture's own bloom,
-  // firing at the same instant the arcs meet, never with the song's level.
+  // Fixed brightness — no level coupling AND no beat coupling (the user:
+  // "i just want it to have the 4 areas of broken circle to expand toward
+  // eachother with the beat"): the ONLY audio-driven change in this style
+  // is the arc geometry above. The waists keep their pale sheen at a
+  // constant — the completion reads as MOTION alone.
+  const waistBlaze = 0.3
   const ringA = 0.85
-  const waistBlaze = 0.3 + 0.7 * close
   // the conic ramp: u=0 at the TOP (start angle −π/2, sweeping clockwise
   // — the same u every other element reads), one stop pair at each waist
   // pushed toward white (the reference's pale side segments)

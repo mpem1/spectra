@@ -413,8 +413,9 @@ export function flipGate(
   sens: number,
   holdSec: number,
   key = 'halftone',
+  releaseSec = FLIP_RELEASE,
 ): number {
-  return flipGateState(ctx, bass, time, sens, holdSec, key).env
+  return flipGateState(ctx, bass, time, sens, holdSec, key, releaseSec).env
 }
 
 /**
@@ -423,7 +424,11 @@ export function flipGate(
  * each kick — the background zoom motion's flicker snaps to a different
  * focus region per hit — key their per-kick choices off the count instead of
  * watching the envelope jump. Same inputs in, same count out, so exports
- * replay exactly the region hops the preview landed.
+ * replay exactly the region hops the preview landed. `releaseSec` overrides
+ * the default linear-release length (FLIP_RELEASE) — styles whose gesture
+ * must finish INSIDE one beat (the portal ring's completion on four-on-the-
+ * floor music) pass a shorter one; a longer envelope would still be near 1
+ * when the next kick lands and the gesture would never read.
  */
 export function flipGateKick(
   ctx: CanvasRenderingContext2D,
@@ -432,8 +437,9 @@ export function flipGateKick(
   sens: number,
   holdSec: number,
   key = 'halftone',
+  releaseSec: number = FLIP_RELEASE,
 ): { env: number; kicks: number } {
-  const st = flipGateState(ctx, bass, time, sens, holdSec, key)
+  const st = flipGateState(ctx, bass, time, sens, holdSec, key, releaseSec)
   return { env: st.env, kicks: st.kicks }
 }
 
@@ -444,6 +450,7 @@ function flipGateState(
   sens: number,
   holdSec: number,
   key = 'halftone',
+  releaseSec: number = FLIP_RELEASE,
 ): FlipGateState {
   let perCanvas = flipStates.get(ctx)
   if (!perCanvas) {
@@ -576,8 +583,9 @@ function flipGateState(
     // Hold dial at 0: still a full-strength flash on the kick frame itself.
     st.env = 1
   } else if (st.env > 0) {
-    // Release: instant attack (above), then a short linear fall back to rest.
-    st.env = Math.max(0, st.env - dt / FLIP_RELEASE)
+    // Release: instant attack (above), then a short linear fall back to rest
+    // (the caller's releaseSec — FLIP_RELEASE unless overridden).
+    st.env = Math.max(0, st.env - dt / releaseSec)
   }
   return st
 }
