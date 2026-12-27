@@ -4812,40 +4812,37 @@ function circularRampRGB(
  *
  *  - THE PORTAL RING — the smooth neon tube at its fixed radius, pink
  *    at the top flowing to teal at the bottom through the violet-blue
- *    sides; in the quiet it breaks into arcs (the gaps drift with the
- *    clock), on drops it closes into a full blazing circle whose WAIST
- *    segments burn white-hot (the drop frames' side bloom);
+ *    sides; it rests BROKEN into four arcs (the cuts drift with the
+ *    clock) and every kick slides the four arcs TOWARDS EACH OTHER
+ *    until they complete the circle (whose WAIST segments burn
+ *    white-hot at that same instant — the drop frames' side bloom);
  *  - THE COMBS — four mirror-symmetric combs growing out of the four
  *    cardinal axes: a ladder of tick rows on FIXED concentric circles
  *    (log-spaced, bunching toward the center like the frame), every
  *    tick TANGENTIAL to its circle — horizontal at the N/S axes,
  *    VERTICAL at the E/W waists, perpendicular to its radius (the
  *    design's real tell; the first builds' all-horizontal rungs were a
- *    misread of the top strip only). Each circle's ticks ride ONE
- *    spectrum band (outer circles carry the bass — the big bars beyond
- *    the ring are what slam on the drop), slots mirror across each
- *    axis so the combs stay symmetric, the fan opens with radius, and
- *    the diagonals stay nearly empty (a sprinkle of lone dots);
- *  - THE PULSE — nothing flies: rows sit still and PULSE in place
- *    (frame-diff confirmed, no drift), each tick's arc length and
- *    brightness riding its band, the smoothed level and the kick
- *    detector surging the whole stage on drops; the ladder fades in
- *    from the vanishing point and dies past the ring at the frame
- *    edge — the moving portion is the outer band, outside the ring;
+ *    misread of the top strip only). Slots mirror across each axis so
+ *    the combs stay symmetric, the fan opens with radius, and the
+ *    diagonals stay nearly empty (a sprinkle of lone dots);
+ *  - THE STILLNESS — the audio contract the user pinned: "i just want
+ *    it to have the 4 areas of broken circle to expand toward
+ *    eachother with the beat". The ONLY element that listens to the
+ *    music is the ring's kick detector; nothing brightens, dims,
+ *    scales or pulses with the level or the spectrum — every brightness
+ *    is a fixed constant, every other motion rides the clock (a slow
+ *    per-row shimmer keeps the ladder alive while paused).
  *  - the dressing: faint groove circles filling the frame out past the
  *    corners, huge echo arcs cycling through them, film grain finishing.
  *
- * Audio: every circle maps to one band of the smoothed spectrum (outer
- * = bass), mirrored across both axes so all four combs breathe as one;
- * the ring's brightness rides the smoothed level, its gaps close and
- * its waists whiten with the kick (the clean sub channel's onset
- * detector); paused / silent tracks fall back to the idle sculpt —
- * the stage keeps breathing.
+ * Audio: ONE listener — the clean sub channel's onset detector. A kick
+ * slides the ring's four arc cuts closed (see the completion gesture in
+ * the body); everything else is clock-driven, paused or playing.
  *
  * Shape & motion: a centered circular look like the vein tunnel / tube —
  * skips the vertical-orientation branch, answers no Mirror family /
- * Roundness / Gap; shares Sensitivity + the Glow switch (the halo
- * passes ride portalGlow).
+ * Roundness / Gap; shares the Glow switch (the halo passes ride
+ * portalGlow).
  *
  * Colors: 'signature' keeps the reference's magenta→teal sweep (the same
  * ramp the Tube burns); 'palette' samples the user's gradient around the
@@ -4853,20 +4850,18 @@ function circularRampRGB(
  * riding along.
  *
  * Determinism: rung jitter / skip come from mulberry32 pulled in a fixed
- * per-frame order (no Math.random), the level smoother lives in a
+ * per-frame order (no Math.random), the closure smoother lives in a
  * stamp-guarded slot (the invert stencil's second run in the same frame
- * reads the same pulse, not a second step), the kick detector keys on
+ * reads the same closure, not a second step), the kick detector keys on
  * the content snapshot's context, and every clock reads styleTime —
  * same config + frame → same pixels in preview and export.
  */
-const portalPulseState = new Map<string, { stamp: number; glow: number }>()
 /** The ring-closure smoother's per-frame state (see drawPortalStyle). */
 const portalCloseState = new Map<string, { stamp: number; close: number }>()
 
 function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConfig, S: number): void {
   const { width: W, height: H } = rc
   const t = frame.styleTime
-  const sens = clamp(cfg.sensitivity, 0, 3)
   const la = visualizerLayerAlpha(cfg)
   if (la <= 0.002) return
   // The whole neon stage sums through a full-res snapshot of its own
@@ -4886,33 +4881,13 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const sizeK = clamp(cfg.portalSize ?? 1, 0.55, 1.35)
   const grainAmt = clamp(cfg.portalGrain ?? 0.1, 0, 0.5)
 
-  // The wall's spectrum (the light styles' smoothed sampler — idle sculpt
-  // included); level reads off the same bands to steer the ring's glow.
-  const bands = lightBands('portal', 48, frame, sens, 2.4 + t * (0.2 + speed * 0.6) * 0.3)
-  const bn = bands.length
-  let sum = 0
-  for (let i = 0; i < bn; i++) sum += bands[i] ?? 0
-  const level = clamp01(sum / bn)
-
-  // The mouth ring's brightness rides a smoothed level (stamp-guarded like
-  // the bands — the invert stencil's second run reads the same pulse).
-  let ps = portalPulseState.get('portal')
-  if (!ps || ps.stamp !== t) {
-    const prev = ps ?? { stamp: NaN, glow: 0.35 }
-    const tgtGlow = clamp01(0.2 + level * 0.85)
-    ps = { stamp: t, glow: prev.glow + (tgtGlow - prev.glow) * 0.2 }
-    portalPulseState.set('portal', ps)
-  }
-  const glowLevel = ps.glow
-
-  // Geometry — the vanishing point sits on the canvas center; the ring is
-  // near frame-filling like the reference (its diameter ≈ the canvas
-  // height) at a FIXED radius (the size dial, nothing else). Both scale
-  // couplings are gone — the subtle bass/level pump still read as the
-  // WHOLE visual bouncing with the beat (the user: "i dont like how you
-  // tube and portal whole visual bounces with the beat still") — the size
-  // is not the reaction; the reaction is the ring's arcs sliding towards
-  // each other to COMPLETE the circle on the beat (pass 3).
+  // AUDIO CONTRACT — the user pinned it down after the level pump and
+  // then the level→glow coupling both read as unwanted reactions ("why
+  // is it still just getting brighter with the music"): the ONLY thing
+  // in this style that listens to the music is the ring's kick detector
+  // below. No spectrum bands, no level smoother — every brightness is a
+  // fixed constant and every motion except the ring closure rides the
+  // clock.
   const cx = W / 2
   const cy = H / 2
   const R = Math.min(W, H) * 0.38 * sizeK
@@ -4930,10 +4905,10 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   // The completion motion gets a ~70ms exponential attack of its own: the
   // kick env SNAPS to 1 on the fire frame, and an instant snap would read
   // as a strobe, not as the arcs SLIDING towards each other. The smoother
-  // is stamp-guarded like the pulse state (the invert stencil's second run
-  // in the same frame must read the same closure, not a second step); the
-  // release rides the env's own linear fall back down through the same
-  // curve, so the cuts ease open again.
+  // is stamp-guarded (the invert stencil's second run in the same frame
+  // must read the same closure, not a second step); the release rides the
+  // env's own linear fall back down through the same curve, so the cuts
+  // ease open again.
   let cs = portalCloseState.get('portal')
   if (!cs || cs.stamp !== t) {
     const prev = cs ?? { stamp: NaN, close: 0 }
@@ -4978,8 +4953,9 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   /* ---- pass 1 — the echo arcs outside the mouth ----
    * Three huge faint arcs cycle outward past the ring (the tunnel wall
    * nearer than the mouth — the depth cue the reference's corners carry),
-   * fading as they expand, their spans breathing with the clock. */
-  const echoK = 0.35 + glowLevel * 0.65
+   * fading as they expand, their spans breathing with the clock. Fixed
+   * brightness — no level coupling (see the audio contract). */
+  const echoK = 0.72
   const drawEcho = (rE: number, fade: number, span: number, a0: number, wK: number): void => {
     const midU = ((((a0 + span / 2 + Math.PI / 2) / TAU) % 1) + 1) % 1
     ctx.lineWidth = Math.max(1, tubeW * wK)
@@ -5001,20 +4977,20 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     drawEcho(rE, fade, span, a0, 0.5)
   }
 
-  /* ---- pass 2 — the combs: a fixed circular spectrum pulsing in place ----
+  /* ---- pass 2 — the combs: a fixed circular ladder breathing with the clock ----
    * NOT a tunnel (the user: "it's not a tunnel as you're showing"; the
-   * frame-diff correlation confirmed zero drift — rows sit still and
-   * pulse). Four mirror-symmetric combs grow out of the four cardinal
-   * axes: a ladder of tick rows on FIXED concentric circles (log-spaced
-   * — bunching toward the center like the frame), every tick TANGENTIAL
-   * to its circle (horizontal at the N/S axes, VERTICAL at the E/W
-   * waists — perpendicular to its radius), each circle's ticks riding
-   * ONE spectrum band (outer circles carry the bass — the big bars
-   * beyond the ring are what slam on the drop). Slots mirror across
-   * each axis (one seeded decision per slot shared by ± sides) so the
-   * combs stay symmetric, the fan opens with radius, the diagonals stay
-   * nearly empty, and the ladder fades in from the vanishing point and
-   * dies past the ring at the frame edge. */
+   * frame-diff correlation confirmed zero drift — rows sit still). Four
+   * mirror-symmetric combs grow out of the four cardinal axes: a ladder
+   * of tick rows on FIXED concentric circles (log-spaced — bunching
+   * toward the center like the frame), every tick TANGENTIAL to its
+   * circle (horizontal at the N/S axes, VERTICAL at the E/W waists —
+   * perpendicular to its radius). Slots mirror across each axis (one
+   * seeded decision per slot shared by ± sides) so the combs stay
+   * symmetric, the fan opens with radius, the diagonals stay nearly
+   * empty, and the ladder fades in from the vanishing point and dies
+   * past the ring at the frame edge. NO spectrum coupling (the audio
+   * contract): the ticks breathe on a slow per-row sine — alive while
+   * paused, deaf to the music. */
   const rowsN = rows
   const rIn = R * 0.16
   const rOut = R * 1.5
@@ -5031,12 +5007,14 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     // — the outer band is the show
     const env = clamp01((r - R * 0.3) / (R * 0.28)) * (r > R * 1.32 ? clamp01((R * 1.5 - r) / (R * 0.18)) : 1)
     if (env < 0.02) continue
-    const band = bands[Math.round((1 - t) * (bn - 1))] ?? 0
+    // the clock-driven shimmer: a slow sine per circle (radius phases it,
+    // the speed dial paces it) — the combs' only motion, no audio
+    const breath = 0.5 + 0.5 * Math.sin(t * (0.5 + speed) + r * 0.02)
     // the faint structural grooves — every few radii a full circle fills
     // the frame out past the corners (24 segments so the groove carries
     // the circular ramp like everything else)
     if (k % 3 === 0) {
-      const aRib = env * 0.11 * (0.4 + 0.6 * glowLevel)
+      const aRib = env * 0.08
       if (aRib > 0.004) {
         ctx.lineWidth = Math.max(0.6, 2.2 * S * thickK)
         for (let sg = 0; sg < 24; sg++) {
@@ -5061,13 +5039,13 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
       if (keepRoll > keepP) continue
       const dOff = dMax * (sIdx / SLOTS) + jit * (dMax / SLOTS)
       // the tick: a TANGENTIAL chord (perpendicular to the radius —
-      // vertical at the waists), arc length riding the circle's band,
-      // kicking with the beat (the reference's pulse to every beat)
-      const half = r * (0.032 + 0.036 * t) * (0.4 + 0.85 * band) * (1 + beat * 0.25)
+      // vertical at the waists), arc length and brightness breathing on
+      // the clock's shimmer only — the beat does NOT touch the combs
+      const half = r * (0.032 + 0.036 * t) * (0.62 + 0.42 * breath)
       if (half < 0.7) continue
       const lw = Math.max(1, R * 0.017 * (0.55 + 0.55 * t) * thickK)
-      const hot = 0.15 * t + 0.25 * band + 0.25 * beat
-      const a = env * (0.28 + 0.72 * band) * (0.45 + 0.55 * glowLevel) * (0.42 + 0.58 * t) * 0.95
+      const hot = 0.15 * t + 0.08 * breath
+      const a = env * (0.64 + 0.2 * breath) * (0.42 + 0.58 * t) * 0.95
       if (a < 0.004) continue
       for (const sgn of [1, -1]) {
         for (const ax of axes) {
@@ -5105,7 +5083,7 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     const rD = R * (0.45 + rndDots() * 0.85)
     const u = ((((diag + Math.PI / 2) / TAU) % 1) + 1) % 1
     const ds = Math.max(0.8, R * 0.011)
-    const a = 0.22 * (0.4 + 0.6 * glowLevel)
+    const a = 0.22
     const x = cx + Math.cos(diag) * rD
     const y = cy + Math.sin(diag) * rD
     if (cfg.glow && glowAmt > 0.004) {
@@ -5151,8 +5129,12 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const GAP_REST = 0.3 // rad of cut on EACH end — a ~34° gap per cut
   const GAP_CLOSED = -0.006
   const edge = GAP_CLOSED + (GAP_REST - GAP_CLOSED) * Math.pow(1 - close, 1.6)
-  const ringA = 0.22 + 0.78 * Math.pow(glowLevel, 1.2)
-  const waistBlaze = 0.3 + 0.7 * Math.max(beat, glowLevel * 0.5)
+  // Fixed brightness — no level coupling (the user: "why is it still just
+  // getting brighter with the music"). The waists flare ONLY with the
+  // closure itself: the whitening is the completion gesture's own bloom,
+  // firing at the same instant the arcs meet, never with the song's level.
+  const ringA = 0.85
+  const waistBlaze = 0.3 + 0.7 * close
   // the conic ramp: u=0 at the TOP (start angle −π/2, sweeping clockwise
   // — the same u every other element reads), one stop pair at each waist
   // pushed toward white (the reference's pale side segments)
