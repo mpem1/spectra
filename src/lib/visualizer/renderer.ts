@@ -3759,12 +3759,17 @@ function lightContent(
 /** The content snapshot blitted back onto the layer additively ('lighter' —
  *  additive is associative, so the pre-summed snapshot burns exactly like
  *  the same draws landing straight on the canvas), pixel-aligned through an
- *  identity transform, every other context state left untouched. */
+ *  identity transform. The caller's globalAlpha rides the blit — drawVisualizer
+ *  sets it to the Transparency dial's layer alpha, and the tilt's stage copy
+ *  carries the same baseline — so the dial fades the snapshot styles (spectrum,
+ *  prism, signal, tube, portal) exactly like it fades the straight-draw styles.
+ *  Forcing 1 here used to bypass the dial for every snapshot style (the user:
+ *  "the transparency doesnt change for portal or tube ... basically on off").
+ *  Every other context state left untouched. */
 function blitLightContent(ctx: CanvasRenderingContext2D, content: HTMLCanvasElement): void {
   ctx.save()
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalCompositeOperation = 'lighter'
-  ctx.globalAlpha = 1
   ctx.drawImage(content, 0, 0)
   ctx.restore()
 }
@@ -4836,19 +4841,22 @@ function circularRampRGB(
  *    diagonals stay nearly empty (a sprinkle of lone dots);
  *  - THE BEAT — one detector, two geometric responses, zero brightness
  *    changes: the kick's closure envelope slides the ring's four cuts
- *    shut AND fans the four combs open toward each other (the user:
- *    "the 4 areas of broken circle to expand toward eachother with the
- *    beat" — each row is a circle broken into four colored arc-areas;
- *    on the hit every fan spreads into the diagonal gaps and every tick
- *    stretches along its circle, so the four areas reach toward one
- *    another, then they all ease back open on the release);
- *  - THE SHAPE — the music's spectrum drives GEOMETRY, never brightness
- *    (the user, after the beat landed: "now shape and motion dont have
- *    an affect in the visualizer" — the b5150ba over-strip left the
- *    combs deaf): every row rides ONE band of the smoothed spectrum
- *    (outer rows = bass, what slams on the drop) and its ticks stretch
- *    along their circle with the band — a real circular spectrum
- *    analyzer, drawn with fixed alphas so nothing "gets brighter";
+ *    shut AND fans the four combs further open toward each other (the
+ *    user: "the 4 areas of broken circle to expand toward eachother with
+ *    the beat" — the slots slide around the circle into the diagonal
+ *    gaps, the four areas reaching toward one another, then easing back
+ *    open on the release; the ticks themselves never stretch — see THE
+ *    REACH below);
+ *  - THE REACH — the music's shape and the Sensitivity dial drive how
+ *    far each comb fans AROUND its axis toward the next color (GEOMETRY,
+ *    never brightness — the user, after the beat landed: "sensitivity
+ *    doesnt change how far the lines go towards the color next to it,
+ *    the way you have it is the pieces of the same color just overlap"):
+ *    the dial sets the resting spread, each row's spectrum band (outer
+ *    rows = bass, what slams on the drop) widens it with the music, the
+ *    kick fans all four further toward each other — and the spread
+ *    re-spaces the slots as it grows, so ticks never stretch into their
+ *    same-color neighbors;
  *  - THE STILLNESS — everything else the user pinned: no level pump, no
  *    level→glow, no per-band alphas — every brightness is a fixed
  *    constant, the remaining idle motion rides the clock (a slow
@@ -4857,10 +4865,10 @@ function circularRampRGB(
  *    corners, huge echo arcs cycling through them, film grain finishing.
  *
  * Audio: TWO listeners, both GEOMETRY-only — the clean sub channel's
- * onset detector (the ring closure + the comb fan, paced by
- * Sensitivity) and the per-row spectrum sampler (each row's tick
- * length rides its band, scaled by Sensitivity). Brightness never
- * reacts, paused or playing.
+ * onset detector (the ring closure + the comb reach fan, paced by
+ * Sensitivity) and the per-row spectrum sampler (each row's REACH widens
+ * with its band, scaled by Sensitivity). Brightness never reacts,
+ * paused or playing.
  *
  * Shape & motion: a centered circular look like the vein tunnel / tube —
  * skips the vertical-orientation branch, answers no Mirror family /
@@ -4915,15 +4923,17 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   // b5150ba strip left the combs deaf to everything but the kick. The
   // settled contract: the music's SHAPE and MOTION drive GEOMETRY only,
   // brightness never moves —
-  //   1. the per-row spectrum sampler below (each row's ticks stretch
-  //      with their band, outer rows = bass) answers the music's shape;
+  //   1. the per-row spectrum sampler below (each row's REACH widens with
+  //      its band, outer rows = bass) answers the music's shape;
   //   2. the kick detector answers its motion — the ring's four cuts
-  //      slide closed AND the four comb fans spread toward each other
-  //      (every tick stretching along its circle) on the hit;
+  //      slide closed AND the four comb fans spread further toward each
+  //      other (the reach extending around the circle) on the hit;
   // and every alpha / hot value stays a fixed constant. The SENSITIVITY
   // dial (0.1..3) does double duty: raw value scales the spectrum into
-  // the ticks, and its /2.2 mapping paces the kick detector's strictness
-  // curve (the 1.2 default lands on the historical hard-coded 0.55).
+  // the rows' reach, and its /2.2 mapping paces the kick detector's
+  // strictness curve AND sets the resting spread (the 1.2 default lands
+  // on the historical hard-coded 0.55 strictness and the historical
+  // full 0.5-rad fan).
   // The wall's spectrum — the light styles' smoothed sampler (the idle
   // sculpt keeps the ladder breathing while paused, its pattern morphing
   // on a Speed-paced clock). Slot 'portal' is stamp-guarded per frame,
@@ -4931,6 +4941,12 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   const sens = clamp(cfg.sensitivity, 0, 3)
   const bands = lightBands('portal', 48, frame, sens, 2.4 + t * (0.2 + speed * 0.6) * 0.3)
   const bn = bands.length
+  // The Sensitivity dial sets how far each comb fans around its axis toward
+  // the next color at rest (see pass 2's REACH note): mapped onto the same
+  // 0..1 curve the kick detector uses (the 1.2 default lands on the
+  // historical full 0.5-rad spread) — 0.54× of it at the dial floor, 1.73×
+  // at the top, where the combs reach past the diagonals toward each other.
+  const reachK = 0.5 + 0.9 * clamp01(sens / 2.2)
 
   const cx = W / 2
   const cy = H / 2
@@ -5051,15 +5067,21 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
    * past the ring at the frame edge. THE MUSIC moves them, GEOMETRY
    * only (alpha and hot stay fixed — no brightness pumping, see the
    * audio contract):
-   *  - SHAPE: every row rides one band of the smoothed spectrum (outer
-   *    rows = bass, what slams on the drop) and its ticks stretch along
-   *    their circle with the band — a real circular spectrum analyzer;
-   *  - MOTION: the kick closure envelope fans every comb open into the
-   *    diagonal gaps and stretches every tick further (the "4 areas of
-   *    broken circle expanding toward eachother" gesture), easing back
-   *    open on the release;
+   *  - REACH: how far each comb fans AROUND its axis toward the next
+   *    color is the reaction the user dialed Sensitivity for ("sensitivity
+   *    doesnt change how far the lines go towards the color next to it"):
+   *    the Sensitivity dial sets the resting spread, the row's band
+   *    (outer rows = bass, what slams) widens it with the music's shape,
+   *    and the kick closure envelope fans all four combs further toward
+   *    each other on the hit (the "4 areas of broken circle expanding
+   *    toward eachother" gesture), easing back open on the release. The
+   *    spread re-spaces the slots as it grows — the ticks NEVER stretch
+   *    into each other (the user: "the way you have it is the pieces of
+   *    the same color just overlap" — the old beat stretched every tick
+   *    along its circle until same-color neighbors piled up; a capped
+   *    spread keeps the reach a real reach, not a pile-up);
    *  - IDLE: a slow per-row clock sine (radius phases it, the Speed dial
-   *    paces it) keeps the ladder breathing while paused — and the idle
+   *    paces it) breathes every tick's length while paused — and the idle
    *    sculpt's pattern (the paused bands) morphs on the same clock. */
   const rowsN = rows
   const rIn = R * 0.16
@@ -5081,7 +5103,8 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
     const env = clamp01((r - R * 0.3) / (R * 0.28)) * (r > R * 1.32 ? clamp01((R * 1.5 - r) / (R * 0.18)) : 1)
     if (env < 0.02) continue
     // this row's spectrum band: outer rows carry the bass (the big bars
-    // beyond the ring are what slam on the drop), inner rows the highs
+    // beyond the ring are what slam on the drop), inner rows the highs —
+    // it widens the row's REACH below, never the tick length
     const band = bands[Math.round((1 - rowT) * (bn - 1))] ?? 0
     // the clock-driven shimmer: a slow sine per circle (radius phases it,
     // the speed dial paces it) — the combs' idle breathing; the BAND
@@ -5105,12 +5128,19 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
       }
     }
     // the comb: opening angle widens with radius (the fan the frame
-    // shows), slots mirror across each axis — and the BEAT fans all four
-    // combs open toward each other: the closure envelope widens every
-    // fan's spread, the slots sliding into the diagonal gaps until the
-    // four colored areas reach toward one another, then easing back with
-    // the release
-    const dMax = (0.15 + 0.35 * rowT) * (1 + 0.4 * close)
+    // shows) — and the REACH is the reaction the user asked for: the
+    // Sensitivity dial sets the resting spread toward the next color, the
+    // row's band widens it with the music's shape and the BEAT fans all
+    // four combs further toward each other on the closure envelope, then
+    // everything eases back with the release. Capped just past the
+    // diagonal: the combs reach TOWARD their neighbor and may just touch
+    // it at the extremes — the spread re-spaces the slots as it grows, so
+    // the ticks keep their separation instead of piling up (the old beat
+    // stretched every tick into its same-color neighbors instead).
+    const spread = Math.min(
+      (0.15 + 0.35 * rowT) * reachK * (0.78 + 0.32 * band) * (1 + 0.4 * close),
+      0.95,
+    )
     for (let sIdx = 0; sIdx <= SLOTS; sIdx++) {
       // two pulls per slot in a fixed order — deterministic per frame,
       // shared by both mirror sides so the combs stay symmetric
@@ -5118,16 +5148,14 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
       const jit = (rnd() - 0.5) * 0.5
       const keepP = sIdx === 0 ? 0.92 : 0.44 + 0.4 * (1 - sIdx / SLOTS)
       if (keepRoll > keepP) continue
-      const dOff = dMax * (sIdx / SLOTS) + jit * (dMax / SLOTS)
+      const dOff = spread * (sIdx / SLOTS) + jit * (spread / SLOTS)
       // the tick: a TANGENTIAL chord (perpendicular to the radius —
-      // vertical at the waists). Arc length = the shape reaction: it
-      // rides the row's BAND (0.4..1.25× — quiet band = short ticks,
-      // slam = long ones), breathes on the clock's shimmer and STRETCHES
-      // with the beat (the expansion gesture — each tick reaches further
-      // along its circle toward the neighboring area). Brightness stays
-      // fixed — the band moves the geometry, never the alpha.
-      const half =
-        r * (0.032 + 0.036 * rowT) * (0.4 + 0.85 * band) * (0.94 + 0.12 * breath) * (1 + 0.45 * close)
+      // vertical at the waists), arc length FIXED to the frame's dash
+      // scale and breathing only on the clock's shimmer — the reach moves
+      // the slots around the circle, the length never pumps (the user:
+      // "the pieces of the same color just overlap" — stretching was the
+      // pile-up). Brightness stays fixed too.
+      const half = r * (0.032 + 0.036 * rowT) * (0.62 + 0.42 * breath)
       if (half < 0.7) continue
       const lw = Math.max(1, R * 0.017 * (0.55 + 0.55 * rowT) * thickK)
       const hot = 0.15 * rowT + 0.08 * breath
