@@ -4530,22 +4530,26 @@ function drawTubeStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerConf
   }
   const glowLevel = ps.glow
 
-  // Geometry — the ring centers on the canvas, its radius breathing with
-  // the bass (the reference's pulse to every beat).
-  const cx = W / 2
-  const cy = H / 2
-  const R = Math.min(W, H) * 0.335 * sizeK * (1 + bass * 0.05 + level * 0.025)
-  const tubeW = Math.max(3, R * 0.062) * thickK
-  const TAU = Math.PI * 2
-
   // The beat — the app's own kick-onset detector (the same one the
   // background zoom flicker rides) listening to the clean sub channel: a
   // real low-end SLAM fires the envelope (hold 0.3s, then a 0.25s linear
   // release — the reference's arc strobe holds the beat), while sustained
   // bass and the idle sculpt's hum never fire (their level is flat — no
   // rise, no fracture, the ring stays whole). State lives per canvas + key,
-  // and a time regression (seek / loop restart) resets it.
+  // and a time regression (seek / loop restart) resets it. Computed before
+  // the geometry so the radius reads it.
   const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'tubeRing').env
+
+  // Geometry — the ring centers on the canvas and the WHOLE stage pumps
+  // with the music: small in the quiet (~0.9× the size dial), swelling
+  // with the bass to ~1.15× on a drop plus an extra kick-step on every
+  // slam — the same smaller-to-larger pulse the portal stage rides (the
+  // reference's "pulse to every beat", at a swing the eye actually sees).
+  const cx = W / 2
+  const cy = H / 2
+  const R = Math.min(W, H) * 0.335 * sizeK * (0.88 + bass * 0.2 + level * 0.05 + beat * 0.05)
+  const tubeW = Math.max(3, R * 0.062) * thickK
+  const TAU = Math.PI * 2
 
   /* ---- colors ----
    * The circular ramp, three sources, one orientation format — a pole at
@@ -4915,23 +4919,28 @@ function drawPortalStyle(rc: RenderContext, frame: AudioFrame, cfg: VisualizerCo
   }
   const glowLevel = ps.glow
 
-  // Geometry — the vanishing point sits on the canvas center; the ring
-  // is near frame-filling like the reference (its diameter ≈ the canvas
-  // height), breathing with the bass (the reference's pulse to every
-  // beat) and easing out a touch with the overall level. The swarm's
-  // outer band needs the room between the ring and the frame edge.
-  const cx = W / 2
-  const cy = H / 2
-  const R = Math.min(W, H) * 0.38 * sizeK * (1 + bass * 0.055 + level * 0.02)
-  const tubeW = Math.max(3, R * 0.058) * thickK
-  const TAU = Math.PI * 2
-
   // The kick — the app's own onset detector on the clean sub channel (the
   // same one the tube ring's fracture rides): a real low-end SLAM opens
-  // the mouth ring's gaps and surges the tunnel flight (hold 0.3s, then a
-  // 0.25s linear release — the reference's beat strobe). State lives per
-  // canvas + key; a time regression (seek / loop restart) resets it.
+  // the mouth ring's gaps, surges the tunnel flight and punches the stage
+  // scale (hold 0.3s, then a 0.25s linear release — the reference's beat
+  // strobe). State lives per canvas + key; a time regression (seek / loop
+  // restart) resets it. Computed before the geometry so the radius reads it.
   const beat = flipGateKick(ctx, clamp01(frame.sub), frame.time, 0.55, 0.3, 'portalRing').env
+
+  // Geometry — the vanishing point sits on the canvas center; the ring is
+  // near frame-filling like the reference (its diameter ≈ the canvas
+  // height) and the WHOLE stage pumps with the music: it sits small in
+  // the quiet (~0.9× its size dial) and swells with the bass to ~1.2× on
+  // a drop — the user: the portal must react "from smaller to larger",
+  // a radius swing the eye actually sees, not the old ±5% shimmer that
+  // only brightened. The overall level eases it out a touch more and
+  // every kick punches an extra step. Combs, echoes, ring and dots all
+  // derive from R, so one number inhales the whole portal.
+  const cx = W / 2
+  const cy = H / 2
+  const R = Math.min(W, H) * 0.38 * sizeK * (0.86 + bass * 0.24 + level * 0.06 + beat * 0.06)
+  const tubeW = Math.max(3, R * 0.058) * thickK
+  const TAU = Math.PI * 2
 
   /* ---- colors ----
    * The tube's circular ramp, three sources, one orientation format — a
